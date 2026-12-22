@@ -70,6 +70,32 @@ int main(void) {
     CHECK(!rules_is_blocked(&r, "x.good.doubleclick.net")); /* whitelist priority */
     CHECK(!rules_is_blocked(&r, "example.com"));
     CHECK(st.duplicates == 1);
+    /* v2.9 DoH 清单：专用域名全拦、白名单可单独放行、配置默认开 */
+    Rules doh; rules_init(&doh); rules_add_doh(&doh);
+    CHECK(rules_black_count(&doh) == sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS));
+    CHECK(rules_is_blocked(&doh, "dns.google"));
+    CHECK(rules_is_blocked(&doh, "mozilla.cloudflare-dns.com"));
+    CHECK(rules_is_blocked(&doh, "doh.pub"));
+    CHECK(rules_is_blocked(&doh, "x.dns.alidns.com"));
+    CHECK(!rules_is_blocked(&doh, "google.com"));
+    CHECK(!rules_is_blocked(&doh, "cloudflare.com"));
+    CHECK(!rules_is_blocked(&doh, "one.one.one.one"));
+    CHECK(!rules_is_blocked(&doh, "doh.dns.apple.com"));
+    rules_add_line(&doh, "@@dns.google", NULL);
+    CHECK(!rules_is_blocked(&doh, "dns.google")); /* 白名单优先放行 */
+    rules_free(&doh);
+    Config cfg9; config_defaults(&cfg9); CHECK(cfg9.block_doh == 1);
+    /* v2.9 arena：大量插入/删除/释放不崩，删除后可重插 */
+    Rules ar; rules_init(&ar);
+    for (int i = 0; i < 5000; i++) {
+        char ln[64]; snprintf(ln, sizeof(ln), "ad%d.example.com", i);
+        rules_add_line(&ar, ln, NULL);
+    }
+    CHECK(rules_black_count(&ar) == 5000);
+    rules_add_line(&ar, "ad42.example.com$badfilter", NULL);
+    CHECK(!rules_is_blocked(&ar, "ad42.example.com"));
+    CHECK(rules_is_blocked(&ar, "ad43.example.com"));
+    rules_free(&ar);
     /* minimize: subdomain redundant, white-covered removed */
     Rules in; rules_init(&in); MergeStats st2; memset(&st2, 0, sizeof(st2));
     const char *lines[] = {"ads.com","a.ads.com","b.a.ads.com","keep.com",
@@ -520,13 +546,16 @@ int main(void) {
         rd.bound_queue = 1111;
         rules_init(&rd.rules);
         CHECK(daemon_load_all(&rd) == 0);
-        CHECK(rules_black_count(&rd.rules) == 2);
+        /* 2 条规则 + v2.9 DoH 清单（block_doh 默认开） */
+        CHECK(rules_black_count(&rd.rules) ==
+              2 + sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS));
         CHECK(rd.cfg.queue_num == 1111);      /* queue change ignored */
         CHECK(rd.load_error == 0);
         write_text("/tmp/yh_reload_test/rules_light.txt", "");  /* truncated */
         CHECK(daemon_load_all(&rd) == -1);
         CHECK(rd.load_error == 1);
-        CHECK(rules_black_count(&rd.rules) == 2);              /* old kept */
+        CHECK(rules_black_count(&rd.rules) ==
+              2 + sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS)); /* old kept */
         CHECK(rules_is_blocked(&rd.rules, "ads.example.com"));
         unlink("/tmp/yh_reload_test/rules_light.txt");
         unlink("/tmp/yh_reload_test/rules.txt");

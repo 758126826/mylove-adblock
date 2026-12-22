@@ -127,21 +127,33 @@ int normalize_domain(const char *in, char *out, size_t outsz) {
 
 /* ---------------- string set (open addressing, tombstones) ---------------- */
 #define SET_TOMBSTONE ((char *)(uintptr_t)1)
+typedef struct ArenaBlock { struct ArenaBlock *next; size_t used, cap; char data[]; } ArenaBlock;
 typedef struct {
     char **slots;
     size_t cap, count, used; /* used = count + tombstones */
+    ArenaBlock *arena;       /* v2.9: strings packed in blocks, no per-string malloc overhead */
 } StrSet;
+static char *set_strdup(StrSet *s, const char *str) {
+    size_t n = strlen(str) + 1;
+    if (!s->arena || s->arena->used + n > s->arena->cap) {
+        size_t cap = n > 65536 ? n : 65536;
+        ArenaBlock *b = xmalloc(sizeof(ArenaBlock) + cap);
+        if (!b) return NULL;
+        b->next = s->arena; b->used = 0; b->cap = cap; s->arena = b;
+    }
+    char *dst = s->arena->data + s->arena->used;
+    memcpy(dst, str, n); s->arena->used += n;
+    return dst;
+}
 
 void set_init(StrSet *s) {
-    s->cap = 1024; s->count = 0; s->used = 0;
+    s->cap = 1024; s->count = 0; s->used = 0; s->arena = NULL;
     s->slots = xcalloc(s->cap, sizeof(char *));
     if (!s->slots) s->cap = 0; /* 分配失败：空集降级，不退出 */
 }
 void set_free(StrSet *s) {
-    if (!s->slots) return;
-    for (size_t i = 0; i < s->cap; i++)
-        if (s->slots[i] && s->slots[i] != SET_TOMBSTONE) free(s->slots[i]);
     free(s->slots); s->slots = NULL; s->cap = s->count = s->used = 0;
+    while (s->arena) { ArenaBlock *nx = s->arena->next; free(s->arena); s->arena = nx; }
 }
 static int set_grow(StrSet *s) {
     size_t ncap = s->cap ? s->cap * 2 : 1024;
@@ -173,7 +185,7 @@ int set_insert(StrSet *s, const char *str) {
     if (s->slots[j] && first_tomb == (size_t)-1) return 0;
     if (first_tomb != (size_t)-1) j = first_tomb;
     else s->used++;
-    s->slots[j] = xstrdup(str);
+    s->slots[j] = set_strdup(s, str);
     if (!s->slots[j]) { s->slots[j] = SET_TOMBSTONE; return 0; }
     s->count++;
     return 1;
@@ -193,8 +205,7 @@ int set_remove(StrSet *s, const char *str) {
     size_t j = fnv1a(str) & (s->cap - 1);
     for (size_t probe = 0; probe < s->cap && s->slots[j]; probe++) {
         if (s->slots[j] != SET_TOMBSTONE && strcmp(s->slots[j], str) == 0) {
-            free(s->slots[j]);
-            s->slots[j] = SET_TOMBSTONE;
+            s->slots[j] = SET_TOMBSTONE; /* arena memory reclaimed at set_free */
             s->count--;
             return 1;
         }
@@ -499,7 +510,8 @@ void rules_minimize(const Rules *in, Rules *out, MergeStats *st) {
     minimize_set(&out->black, &tmp.black, &in->black_imp, NULL, st, 0);
     set_free(&out->black);
     out->black = tmp.black;
-    tmp.black.slots = NULL; tmp.black.cap = tmp.black.count = tmp.black.used = 0;
+    tmp.black.slots = NULL; tmp.black.arena = NULL; /* ownership moved to out */
+    tmp.black.cap = tmp.black.count = tmp.black.used = 0;
     rules_free(&tmp);
 }
 
@@ -544,6 +556,8 @@ typedef struct {
     int block_dot;         /* script-layer iptables switch; engine
                               only stores/echoes it in runtime.state */
     int mp_ad;         /* 1 (default): extra official-account/mini-program ad domains */
+    int block_doh;     /* 1 (default): block known DoH provider hostnames so
+                          hostname-based DoH falls back to system DNS */
     int tcp_strict;        /* 1: incomplete TCP DNS segment -> DROP;
                               0 (default): let it through (no stream
                               reassembly; strict can break legit
@@ -552,7 +566,7 @@ typedef struct {
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
     c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
-    c->block_dot = 0; c->tcp_strict = 0; c->mp_ad = 1;
+    c->block_dot = 0; c->tcp_strict = 0; c->mp_ad = 1; c->block_doh = 1;
 }
 int config_load(Config *c, const char *path) {
     config_defaults(c);
@@ -574,6 +588,7 @@ int config_load(Config *c, const char *path) {
         else if (strcmp(k, "profile") == 0) c->profile_full = (strcmp(v, "full") == 0);
         else if (strcmp(k, "block_dot") == 0) c->block_dot = atoi(v) != 0;
         else if (strcmp(k, "tcp_strict") == 0) c->tcp_strict = atoi(v) != 0;
+        else if (strcmp(k, "block_doh") == 0) c->block_doh = atoi(v) != 0;
         else if (strcmp(k, "mp_ad") == 0 || strcmp(k, "tencent_ad") == 0 || strcmp(k, "wechat_ad") == 0) c->mp_ad = atoi(v) != 0;
         /* unknown keys are tolerated (script layer owns e.g. wifi_only) */
     }
@@ -1295,6 +1310,33 @@ static void rules_add_mp_ad(Rules *r) {
         rules_add_line(r, line, NULL);
     }
 }
+/* v2.9 阻止 DoH 绕过（默认开）：已知公共 DoH 服务商的专用域名。
+ * 只收 DoH 专用主机名，不收兼作其它服务的域名（如 one.one.one.one、
+ * doh.dns.apple.com 私人中继），避免误杀；白名单优先，用户可用
+ * @@域名 单独放行。应用硬编码 DoH IP 时 DNS 层仍拦不到，如实标注。 */
+static const char *DOH_DOMAINS[] = {
+    "dns.google", "dns64.dns.google",
+    "cloudflare-dns.com", "mozilla.cloudflare-dns.com",
+    "security.cloudflare-dns.com", "family.cloudflare-dns.com",
+    "dns.quad9.net", "dns11.quad9.net",
+    "dns.adguard-dns.com", "family.adguard-dns.com",
+    "unfiltered.adguard-dns.com",
+    "doh.opendns.com", "doh.familyshield.opendns.com",
+    "dns.nextdns.io", "doh.pub", "dns.alidns.com", "doh.360.cn",
+    "doh.dns.sb", "doh.cleanbrowsing.org",
+    "family-filter-dns.cleanbrowsing.org",
+    "adult-filter-dns.cleanbrowsing.org",
+    "dns.controld.com", "doh.mullvad.net", "dns.mullvad.net",
+    "doh.libredns.gr", "doh.twnic.tw", "use-application-dns.net",
+    "doh.iqiyi.com", "doh.ptqy.gitv.tv",
+};
+static void rules_add_doh(Rules *r) {
+    for (size_t i = 0; i < sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS); i++) {
+        char line[300];
+        snprintf(line, sizeof(line), "%s\n", DOH_DOMAINS[i]);
+        rules_add_line(r, line, NULL);
+    }
+}
 /* (Re)load config + rules + uid lists + log.
  * Reload safety (P1-6): if the new rule set fails to load or is
  * empty and a good set is already active, the old set is kept and
@@ -1313,6 +1355,7 @@ static int daemon_load_all(Daemon *d) {
     path_join(path, sizeof(path), d->data_dir, "custom_rules.txt");
     rules_load_file(&fresh, path, NULL); /* optional */
     if (d->cfg.mp_ad) rules_add_mp_ad(&fresh);
+    if (d->cfg.block_doh) rules_add_doh(&fresh);
     int fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
     if (fresh_ok) {
         rules_free(&d->rules);
@@ -2224,6 +2267,7 @@ int main(int argc, char **argv) {
         path_join(path, sizeof(path), data_dir, "custom_rules.txt");
         rules_load_file(&r, path, NULL);
         if (cfg.mp_ad) rules_add_mp_ad(&r);
+        if (cfg.block_doh) rules_add_doh(&r);
         char matched[MAX_DOMAIN + 1];
         int blocked = rules_match(&r, dom, matched, sizeof(matched));
         printf("%s\nmatched=%s\n", blocked ? "block" : "allow", matched);

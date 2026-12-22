@@ -26,7 +26,7 @@ window.ksu = {exec: async cmd => {
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
     running:!!window.__running, ready:!!window.__running, version:"v2.0", autostart:1, black:13209, white:0, queries:0,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
-    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, mp_ad:1, tencent_ad:1, wechat_ad:1, ui_style:'glass',
+    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, block_doh:1, mp_ad:1, tencent_ad:1, wechat_ad:1, ui_style:'glass',
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
   if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v2.0",
     running:true, pid:123, ready:true, autostart:1, autostart_off_marker:false,
@@ -41,6 +41,7 @@ window.ksu = {exec: async cmd => {
     desired:"on", watchdog_pid:456, queries:130, blocked:50,
     queries_delta:10, blocked_delta:5, profile:"light", mp_ad:1, tencent_ad:1, wechat_ad:1,
     checks:"gdt.qq.com=block;mp.weixin.qq.com=allow;"})};
+  if (cmd.includes(' upload-issue')) return {errno:0, stdout: JSON.stringify({ok:true, uploaded:true, receipt:'ML-20261222-0007'})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
     {allow:["com.example.chat"], block:[]})};
   if (cmd.includes(' get-icon')) return {errno:0, stdout: JSON.stringify(
@@ -159,6 +160,26 @@ setTimeout(async () => {
   const del = document.querySelector('[data-del="0"]');
   if (del) del.click(); await sleep(700);
   out.push('customDeleted=' + !window.__custom.includes('ads.test.com'));
+  // v2.9 一键清空：二次确认取消不删、确认后全清立即生效、按钮恢复
+  out.push('customClearBtns=' + (!!document.querySelector('#btnClearCustom') &&
+    !!document.querySelector('#btnClearCustomSettings')));
+  document.querySelector('#quickDomain').value = 'ads2.test.com';
+  document.querySelector('#btnQuickBlack').click();
+  await waitFor(() => window.__custom.includes('ads2.test.com'));
+  window.confirm = () => false;
+  document.querySelector('#btnClearCustom').click(); await sleep(300);
+  out.push('customClearCancel=' + window.__custom.includes('ads2.test.com'));
+  window.confirm = () => true;
+  document.querySelector('#btnClearCustom').click();
+  await waitFor(() => !window.__custom.includes('ads2.test.com') &&
+    !window.__custom.includes('good.test.com'));
+  await sleep(300);
+  out.push('customCleared=' + (!window.__custom.includes('test.com') &&
+    document.querySelector('#customCount').textContent.includes('共 0 条')));
+  const clearBtn = document.querySelector('#btnClearCustom');
+  out.push('customClearRestored=' + (!clearBtn.classList.contains('pressing') &&
+    !clearBtn.disabled));
+  out.push('customClearToast=' + document.querySelector('#toast').textContent.includes('已清空'));
   document.querySelector('[data-page="home"]').click(); await sleep(300);
   // 控制台真实记录 + Top 域名渲染
   const consoleText = document.querySelector('#console').textContent;
@@ -229,6 +250,7 @@ setTimeout(async () => {
   }
   out.push('styleCtlCall=' + window.__calls.some(c => c.includes('set-ui-style glass')));
   out.push('mpSwitchOn=' + (document.querySelector('#swMpAd') && document.querySelector('#swMpAd').checked === true));
+  out.push('dohSwitchOn=' + (document.querySelector('#swDoh') && document.querySelector('#swDoh').checked === true));
   // v2.5 无常驻高亮：无 primary 类、同组按钮默认底色一致
   out.push('noPrimaryClass=' + (document.querySelectorAll('.primary').length === 0));
   const allBtns = Array.from(document.querySelectorAll('button'));
@@ -255,6 +277,7 @@ setTimeout(async () => {
   out.push('issueCollectOnSend=' + (window.__calls.filter(c => c.includes(' selfcheck')).length === callsBefore + 1));
   const scText = document.querySelector('#diagView').textContent;
   out.push('selfcheckShown=' + (scText.includes('一键上传问题') && scText.includes('gdt.qq.com=block') && scText.includes('规则正在工作') && scText.includes('上传成功')));
+  out.push('issueReceiptShown=' + scText.includes('回执编号：ML-20261222-0007'));
   document.querySelector('[data-page="home"]').click(); await sleep(200);
   // 慢状态请求期间导航立即切换
   window.__slowStatus = true;
@@ -318,7 +341,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

@@ -407,7 +407,7 @@ ensure_defaults_inner() {
     fresh=0
     if [ ! -f "$DATA/config.conf" ]; then
         fresh=1
-        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
+        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\nblock_doh=1\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
     fi
     if [ -f "$MODDIR/seed_rules.txt" ]; then
         # v2.2：轻量云规则已同步过（有 manifest-light.state）就保留云版，
@@ -439,6 +439,7 @@ ensure_defaults_inner() {
         else echo 'update_network=wifi' >> "$DATA/config.conf"; fi
     fi
     ensure_key block_dot 0
+    ensure_key block_doh 1
     ensure_key tcp_strict 0
     # v2.6 改名迁移：公众号去广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
     if ! grep -qE '^mp_ad=' "$DATA/config.conf" 2>/dev/null; then
@@ -762,14 +763,14 @@ cmd_status() {
         esac
         top=$(state_raw top)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s"}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s"}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
         "$(state_get enobufs 0)" "$(state_get verdict_errors 0)" "$forge_ok" "$forge4" "$forge6" "$load_error" \
         "$(json_escape "$load_error_msg")" "$(json_escape "$top")" \
         "$(cfg_enum scope global global apps)" "$(cfg_bool block_quic 1)" \
-        "$(cfg_bool block_dot 0)" "$(cfg_bool tcp_strict 0)" "$(cfg_bool log 0)" \
+        "$(cfg_bool block_dot 0)" "$(cfg_bool block_doh 1)" "$(cfg_bool tcp_strict 0)" "$(cfg_bool log 0)" \
         "$(cfg_enum response zero zero nxdomain)" "$(stats_get updated "$profile")" "$profile" \
         "$light_black" "$full_black" "$allow_count" "$block_count" \
         "$(update_network_get)" \
@@ -1075,7 +1076,10 @@ cmd_upload_issue() {
     resp=$(printf '%s' "$payload" | curl -s --max-time 15 -X POST \
         -H 'Content-Type: application/json' --data-binary @- "$url" 2>/dev/null)
     case "$resp" in
-        *'"ok":true'*) printf '{"ok":true,"uploaded":true}\n' ;;
+        *'"ok":true'*)
+            receipt=$(printf '%s' "$resp" | sed -n 's/.*"receipt":"\([A-Za-z0-9-]*\)".*/\1/p' | cut -c1-32)
+            case "$receipt" in ''|*[!A-Za-z0-9-]*) receipt="" ;; esac
+            printf '{"ok":true,"uploaded":true,"receipt":"%s"}\n' "$receipt" ;;
         *) printf '{"ok":false,"error":"上传失败（服务器未响应或拒绝），请检查网络后重试，或复制诊断发我"}\n'; return 1 ;;
     esac
 }
@@ -1156,6 +1160,9 @@ case "$1" in
         ;;
     set-dot)
         case "$2" in 0|1) ensure_defaults; cfg_set block_dot "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        ;;
+    set-doh)
+        case "$2" in 0|1) ensure_defaults; cfg_set block_doh "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-tcp-strict)
         case "$2" in 0|1) ensure_defaults; cfg_set tcp_strict "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac

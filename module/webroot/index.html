@@ -183,7 +183,9 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .actions button,.btns button,.pickbtn{background:var(--user-btn);color:var(--user-btn-text)}
 .pickbtn .caret{color:inherit;opacity:.65}
 .app{display:flex;align-items:center;gap:12px;
-  padding:10px 2px;border-bottom:1px solid var(--line)}
+  padding:10px 2px;border-bottom:1px solid var(--line);
+  /* v2.9: 离屏行跳过渲染，大批量滚动更流畅 */
+  content-visibility:auto;contain-intrinsic-size:auto 63px}
 .app:last-child{border-bottom:0}
 .app .icon{width:42px;height:42px;border-radius:11px;flex:none;object-fit:cover;
   background:var(--pink-soft)}
@@ -395,6 +397,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="row"><div><div class="t">阻止 DoT（私人 DNS）</div>
         <div class="d">默认关。开启丢弃 TCP/UDP 853，防加密 DNS 绕过拦截；<b>会断掉系统「私人 DNS」</b>，开了私人 DNS 的手机可能解析变慢或报错，慎开。</div></div>
         <label class="switch"><input type="checkbox" id="swDot" data-act aria-label="阻止 DoT 私人 DNS"><i></i></label></div>
+      <div class="row"><div><div class="t">阻止 DoH 绕过</div>
+        <div class="d">默认开：拦已知公共 DoH 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dns.alidns.com 等 29 个），让走域名找 DoH 的应用回退普通 DNS 被拦截。自己在用 DoH 隐私解析的关掉，或用 @@域名 单独放行；硬编码 DoH IP 的应用仍拦不到。</div></div>
+        <label class="switch"><input type="checkbox" id="swDoh" data-act aria-label="阻止 DoH 绕过"><i></i></label></div>
       <div class="row"><div><div class="t">TCP DNS 严格模式</div>
         <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
@@ -452,6 +457,8 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     <div class="card pad">
       <h2>已有自定义规则</h2>
       <div id="customList"></div>
+      <div class="btns"><button id="btnClearCustom" data-act
+        aria-label="一键清空全部自定义规则">一键清空全部</button></div>
     </div>
     <div class="card pad">
       <h2>批量导入 / 编辑全部</h2>
@@ -485,7 +492,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="errbox" id="customErr" style="display:none"></div>
       <textarea id="customText" spellcheck="false" aria-label="自定义规则编辑框"
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com"></textarea>
-      <div class="btns"><button id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button></div>
+      <div class="btns"><button id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button><button id="btnClearCustomSettings" data-act aria-label="一键清空全部自定义规则">一键清空全部</button></div>
     </div>
     <div class="card">
       <div class="setrow"><span class="chip" data-tone="orange" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></svg></span>
@@ -600,7 +607,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <p>守护进程异常时自动放行不断网。救砖：开机第一屏后连按音量下键 3 次进安全模式，禁用本模块。</p>
       <p style="margin-top:8px">本引擎只拦普通 DNS（UDP/TCP 53），以下通道拦不到，开启后去广告会基本失效：</p>
       <p style="margin-top:6px">· <b>DoT 私人 DNS</b>（853 端口）：可开上方「阻止 DoT」开关，但会断私人 DNS；<br>
-      · <b>DoH</b>（HTTPS 里的加密 DNS，443 端口）：无法按域名拦，阻止 QUIC 只能挡 HTTP/3 一部分；<br>
+      · <b>DoH</b>（HTTPS 里的加密 DNS，443 端口）：「阻止 DoH 绕过」拦已知服务商域名逼回退普通 DNS；硬编码 DoH IP 的应用仍拦不到，阻止 QUIC 只能挡 HTTP/3 一部分；<br>
       · <b>VPN</b>：隧道内的 DNS 不经过本机 53 端口；<br>
       · <b>热点共享</b>：连热点设备的 DNS 是转发流量，不经过本机 OUTPUT 链，拦不到。</p>
       <p style="margin-top:8px">按应用范围同样受系统代查 DNS 的归属限制（见应用页提醒），这是所有同类方案的共同上限。</p>
@@ -827,11 +834,14 @@ function setBusy(on, label){
 }
 function updateSaveButtons(){
   $("#btnSaveCustom").disabled = !settingsLoaded.custom;
+  const cc = $("#btnClearCustom"), cs = $("#btnClearCustomSettings");
+  if (cc) cc.disabled = !settingsLoaded.custom;
+  if (cs) cs.disabled = !settingsLoaded.custom;
   $("#btnSaveSources").disabled = !settingsLoaded.sources;
 }
 
 const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:13209, white:0,
-  queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, tcp_strict:0,
+  queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, block_doh:1, tcp_strict:0,
   log:0, response:"zero", updated:0, profile:"light", light_black:13209,
   full_black:237297, allow_count:0, block_count:0, update_network:"wifi", package_bytes:1887436,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
@@ -968,6 +978,7 @@ function renderStatus(error){
     state.autostart !== 0 && state.autostart !== false);
   setSwitch("#swQuic", "set-quic", !!state.block_quic);
   setSwitch("#swDot", "set-dot", !!state.block_dot);
+  setSwitch("#swDoh", "set-doh", state.block_doh !== 0);
   setSwitch("#swTcpStrict", "set-tcp-strict", !!state.tcp_strict);
   setSwitch("#swLog", "set-log", !!state.log);
   setSwitch("#swMpAd", "set-mp-ad", (state.mp_ad !== undefined ? state.mp_ad : (state.tencent_ad !== undefined ? state.tencent_ad : state.wechat_ad)) !== 0);
@@ -1075,9 +1086,12 @@ async function refreshApps(){
   renderApps();
 }
 function appMatches(a, q){
-  return !q || String(a.pkg).toLowerCase().includes(q) ||
-    String(a.label || "").toLowerCase().includes(q);
+  if (!q) return true;
+  /* v2.9: 小写搜索串缓存，避免每次按键对全部应用重复 toLowerCase */
+  if (!a._q) a._q = (String(a.pkg) + "\n" + String(a.label || "")).toLowerCase();
+  return a._q.includes(q);
 }
+let lastAppRender = {q:null, key:null, shown:0};
 function renderApps(){
   const q = $("#appSearch").value.trim().toLowerCase();
   const key = state.scope === "apps" ? "block" : "allow";
@@ -1089,7 +1103,7 @@ function renderApps(){
     "，已渲染 " + fmt(shown.length) + " 个，已勾选 " + fmt(selected) + " 个" +
     (matched.length > shown.length ? "（点「加载更多」继续）" : "");
   $("#btnMoreApps").style.display = matched.length > shown.length ? "" : "none";
-  $("#appList").innerHTML = shown.map((a, idx) => {
+  const rowHtml = (a, idx) => {
     const label = a.label || a.pkg;
     const cached = iconCache.get(a.pkg);
     let icon;
@@ -1114,7 +1128,21 @@ function renderApps(){
       '<span class="pkg">' + esc(a.pkg) + '</span></span>' +
       '<label class="switch"><input type="checkbox" data-pkg="' + esc(a.pkg) + '"' +
       (a[key] ? " checked" : "") + ' aria-label="勾选 ' + esc(label) + '"><i></i></label></div>';
-  }).join("") || '<p style="color:var(--muted);padding:12px 0">无匹配应用</p>';
+  };
+  /* v2.9: 同查询同模式点「加载更多」只追加新行，不重建已有 DOM/图标 */
+  const listEl = $("#appList");
+  const canAppend = lastAppRender.q === q && lastAppRender.key === key &&
+    lastAppRender.shown > 0 && shown.length > lastAppRender.shown &&
+    listEl.querySelectorAll(".app").length === lastAppRender.shown;
+  if (canAppend){
+    listEl.insertAdjacentHTML("beforeend",
+      shown.slice(lastAppRender.shown).map((a, i) =>
+        rowHtml(a, lastAppRender.shown + i)).join(""));
+  } else {
+    listEl.innerHTML = shown.map(rowHtml).join("") ||
+      '<p style="color:var(--muted);padding:12px 0">无匹配应用</p>';
+  }
+  lastAppRender = {q:q, key:key, shown:shown.length};
   document.querySelectorAll("#appList input").forEach(cb => cb.onchange = () => {
     const a = apps.find(x => x.pkg === cb.dataset.pkg);
     if (a) a[key] = cb.checked;   /* 勾选瞬间生效，保存时落盘 */
@@ -1575,6 +1603,9 @@ $("#swDot").onchange = e => {
   switchAct(e.target, "set-dot " + (e.target.checked?1:0), "DoT 阻止设置已保存",
     v => { state.block_dot = v ? 1 : 0; });
 };
+$("#swDoh").onchange = e => switchAct(e.target,
+  "set-doh " + (e.target.checked?1:0), "DoH 阻止设置已保存",
+  v => { state.block_doh = v ? 1 : 0; });
 $("#swTcpStrict").onchange = e => switchAct(e.target,
   "set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存",
   v => { state.tcp_strict = v ? 1 : 0; });
@@ -1755,6 +1786,41 @@ $("#btnSaveCustom2").onclick = async () => {
   await saveCustomLines("批量规则已保存并生效");
 };
 $("#goCustom").onclick = () => goPage("custom");
+/* v2.9 自定义规则一键清空：二次确认防误删，清空后立即生效，失败回滚 */
+const CUSTOM_HEADER = "# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n";
+async function clearCustomRules(btn){
+  if (!settingsLoaded.custom){ toast("自定义规则未成功读取，已禁止清空"); return; }
+  const lines = customLines.length ? customLines
+    : parseCustom($("#customText").value || $("#customText2").value);
+  if (!lines.length){ toast("暂无自定义规则，无需清空"); return; }
+  const black = lines.filter(x => !x.startsWith("@@")).length;
+  const white = lines.length - black;
+  const dirty = editorDirty.custom || editorDirty.custom2;
+  if (!confirm("确定一键清空全部自定义规则吗？共 " + lines.length +
+      " 条（黑名单 " + black + " / 白名单 " + white + "），清空后立即生效，" +
+      "此操作不可恢复。" + (dirty ? "未保存的编辑也会一并清掉。" : ""))) return;
+  const backup = {lines: customLines.slice(), t1: $("#customText").value,
+    t2: $("#customText2").value, d1: editorDirty.custom, d2: editorDirty.custom2};
+  btn.classList.add("pressing"); btn.disabled = true;  /* 按下/进行中变色 */
+  customLines = []; renderCustomList();
+  $("#customText").value = CUSTOM_HEADER; $("#customText2").value = CUSTOM_HEADER;
+  const r = await act("set-custom " + b64(CUSTOM_HEADER),
+    "已清空全部自定义规则，立即生效");
+  if (r && r.ok){
+    editorDirty.custom = false; editorDirty.custom2 = false;
+    renderCustomList();
+    log("已一键清空自定义规则（原 " + lines.length + " 条），共 0 条");
+  } else {
+    customLines = backup.lines;
+    $("#customText").value = backup.t1; $("#customText2").value = backup.t2;
+    editorDirty.custom = backup.d1; editorDirty.custom2 = backup.d2;
+    renderCustomList();
+  }
+  btn.classList.remove("pressing");  /* 完成恢复默认色（跟随按键颜色） */
+  updateSaveButtons();
+}
+$("#btnClearCustom").onclick = e => clearCustomRules(e.currentTarget);
+$("#btnClearCustomSettings").onclick = e => clearCustomRules(e.currentTarget);
 
 $("#btnClearLog").onclick = () => {
   if (!confirm("确定清除全部流量日志（含轮转旧文件）吗？")) return;
@@ -1906,8 +1972,13 @@ $("#btnIssueSend").onclick = async () => {
     const b64 = btoa(unescape(encodeURIComponent("[" + cat + "] " + desc)));
     const r = await ctl("upload-issue " + b64);
     if (r && r.ok){
-      view.textContent = __issueLines.join("\n") + "\n上传成功：问题说明与诊断已一起记录，验证属实立刻修复发版。";
-      toast("问题上传成功"); log("一键上传问题成功");
+      const receipt = (r && r.receipt) ? String(r.receipt) : "";
+      view.textContent = __issueLines.join("\n") + "\n上传成功" +
+        (receipt ? "，回执编号：" + receipt : "") +
+        "。问题说明与诊断已一起记录，验证属实立刻修复发版" +
+        (receipt ? "；反馈进度时报编号即可" : "") + "。";
+      toast(receipt ? "上传成功，编号 " + receipt : "问题上传成功");
+      log("一键上传问题成功" + (receipt ? "，回执 " + receipt : ""));
     } else {
       view.textContent = __issueLines.join("\n") + "\n上传失败：" + ((r && r.error) || "服务器未响应") + "。诊断已复制，可粘贴发我。";
       toast("上传失败");

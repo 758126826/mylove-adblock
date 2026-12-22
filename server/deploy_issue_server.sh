@@ -23,7 +23,8 @@ User=root
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
-  systemctl enable --now mylove-issues
+  systemctl enable mylove-issues
+  systemctl restart mylove-issues  # v2.9: 已在运行也要重启加载新代码（回执编号）
 else
   pkill -f issue_server.py 2>/dev/null || true
   nohup python3 /opt/mylove-issues/issue_server.py >/opt/mylove-issues/server.log 2>&1 &
