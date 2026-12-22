@@ -1,0 +1,38 @@
+My Love 去广告 v1.0 说明
+========================
+
+刷机顺序（重要）
+----------------
+1. 先停用 YH Hosts 和旧「去广告」模块，避免三个拦截引擎冲突。
+2. 刷本包（MyLove-去广告-v1.0.zip），重启。
+3. 打开 SukiSU/KernelSU 管理器 -> 模块 -> My Love（去广告）-> WebUI，
+   首页应显示「正在守护」，拦截规则 13,209 条（内置种子）。
+4. 点「同步规则」可从自有服务器拉取完整规则（约 23.7 万条，
+   带 sha256 校验）；服务器不可达时自动回退上游公共源；
+   全部失败保留旧规则，不会清空。
+
+工作原理
+--------
+- NFQUEUE 只拦截 DNS 查询（UDP/TCP 53），正常流量不进用户态，省电。
+- 命中黑名单返回 0.0.0.0 / ::（可在 WebUI 改 NXDOMAIN），
+  白名单（@@）绝对优先，后缀匹配。
+- 守护进程崩溃/被杀时 iptables --queue-bypass 自动放行，不断网。
+- 不改 hosts、不挂载 overlay、不改系统分区、不用 VPN/Zygisk/注入，
+  不开监听端口，日志只写 /data/adb/young_hosts（默认关）。
+
+已知限制（实话）
+----------------
+- TCP DNS 只识别并丢弃命中包，不伪造响应；分段的 TCP 查询可能漏过。
+- 按应用拦截只对应用直连 DNS 生效；系统代查（netd）的 DNS
+  无法区分来源应用，全局模式最可靠（YH 也有同样限制）。
+- DoH（加密 DNS over HTTPS）绕过普通 DNS 拦截；阻止 QUIC
+  只能挡一部分。开启阻止 QUIC 可能让个别应用回退 TCP、稍慢。
+- 第一版新引擎，未经真机验证；稳定性需实测几轮。
+- 不能保证绝对不被 root 检测软件发现（见对比文档「检测面」）。
+
+文件位置
+--------
+模块：/data/adb/modules/young_hosts
+数据：/data/adb/young_hosts（config.conf / rules.txt /
+      custom_rules.txt / sources.conf / allow_apps.txt / block_apps.txt）
+卸载保留数据目录，彻底清理手动删 /data/adb/young_hosts。

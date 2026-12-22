@@ -1,0 +1,9 @@
+build/
+tools/
+module/young_hosts
+server/anti-ad.txt
+server/adguard.txt
+server/mylove-hosts/rules.txt
+*.zip
+*.tar.gz
+__pycache__/
