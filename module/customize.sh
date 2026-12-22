@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.0"
+ui_print "       My Love 去广告 v3.1"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -38,6 +38,11 @@ command -v iptables >/dev/null 2>&1 || ui_print "! 未找到 iptables，拦截�
 
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 mkdir -p "$DATA" || { ui_print "✗ 无法创建数据目录 $DATA，安装中止"; exit 1; }
+# 原子写：先写临时文件再 mv 替换，绝不原地截断规则文件
+# （安装中断/断电时旧规则保持完整，P2）。
+atomic_cp() { # src dst
+    cp -f "$1" "$2.tmp.$$" 2>/dev/null && mv -f "$2.tmp.$$" "$2" 2>/dev/null
+}
 if [ ! -f "$DATA/config.conf" ]; then
     printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
 fi
@@ -54,7 +59,9 @@ if ! grep -qE '^update_network=' "$DATA/config.conf" 2>/dev/null; then
     else echo 'update_network=wifi' >> "$DATA/config.conf"; fi
 fi
 ensure_key block_dot 0
+ensure_key block_doh 1
 ensure_key tcp_strict 0
+ensure_key mp_ad 1
 # v1.4 自启规则：新装/升级默认开机自启；只有用户在 WebUI 主动关过
 # （.autostart_off 标记）才保留关闭。旧配置里残留的 autostart=0
 # （无标记）一律改回 1，修真机「重启后仍已暂停」。
@@ -71,11 +78,11 @@ fi
 if [ -f "$DATA/manifest-light.state" ] && [ -f "$DATA/rules_light.txt" ]; then
     ui_print "- 保留已同步的轻量云规则"
 else
-    cp -f "$MODPATH/seed_rules.txt" "$DATA/rules_light.txt"
+    atomic_cp "$MODPATH/seed_rules.txt" "$DATA/rules_light.txt"
 fi
 if [ ! -f "$DATA/rules_full.txt" ]; then
-    if [ -f "$DATA/rules.txt" ]; then cp -f "$DATA/rules.txt" "$DATA/rules_full.txt"
-    else cp -f "$MODPATH/seed_rules.txt" "$DATA/rules_full.txt"; fi
+    if [ -f "$DATA/rules.txt" ]; then atomic_cp "$DATA/rules.txt" "$DATA/rules_full.txt"
+    else atomic_cp "$MODPATH/seed_rules.txt" "$DATA/rules_full.txt"; fi
 fi
 if ! grep -qE '^profile=' "$DATA/config.conf" 2>/dev/null; then
     n=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {c++} END {print c+0}' "$DATA/rules_full.txt" 2>/dev/null)
@@ -85,20 +92,33 @@ if ! grep -qE '^profile=' "$DATA/config.conf" 2>/dev/null; then
 fi
 # rules.txt 与当前档位保持一致（兼容旧版引擎/降级）
 profile=$(grep -E '^profile=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
-if [ "$profile" = "full" ]; then cp -f "$DATA/rules_full.txt" "$DATA/rules.txt"
-else cp -f "$DATA/rules_light.txt" "$DATA/rules.txt"; fi
+if [ "$profile" = "full" ]; then atomic_cp "$DATA/rules_full.txt" "$DATA/rules.txt"
+else atomic_cp "$DATA/rules_light.txt" "$DATA/rules.txt"; fi
 [ -f "$DATA/custom_rules.txt" ] || printf '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n' > "$DATA/custom_rules.txt"
+# 自定义白名单升 $important（压过上游 important 黑名单），原子替换
+if awk '{ t=$0; sub(/^[[:space:]]+/,"",t); sub(/[[:space:]]+$/,"",t);
+          if (t ~ /^@@/ && t !~ /\$/) print t "$important"; else print $0 }' \
+        "$DATA/custom_rules.txt" > "$DATA/custom_rules.txt.tmp.$$" 2>/dev/null; then
+    if cmp -s "$DATA/custom_rules.txt.tmp.$$" "$DATA/custom_rules.txt"; then
+        rm -f "$DATA/custom_rules.txt.tmp.$$"
+    else
+        mv -f "$DATA/custom_rules.txt.tmp.$$" "$DATA/custom_rules.txt"
+    fi
+    : > "$DATA/.custom_important_v31" 2>/dev/null
+else
+    rm -f "$DATA/custom_rules.txt.tmp.$$"
+fi
 [ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
 [ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt"
 # 源表迁移：旧版默认源表直接换新默认；用户改过的保留，
 # 但若没有清单源，补上带签名校验的默认清单源
 OLD_SOURCES_SHA="a82fbe37865a6bb0214c06a76883dd6ddc7624823ec942aea352de0f631ed5e3"
 if [ ! -f "$DATA/sources.conf" ]; then
-    cp -f "$MODPATH/sources.conf" "$DATA/sources.conf"
+    atomic_cp "$MODPATH/sources.conf" "$DATA/sources.conf"
 else
     cur_sha=$(sha256sum "$DATA/sources.conf" 2>/dev/null | awk '{print $1}')
     if [ "$cur_sha" = "$OLD_SOURCES_SHA" ]; then
-        cp -f "$MODPATH/sources.conf" "$DATA/sources.conf"
+        atomic_cp "$MODPATH/sources.conf" "$DATA/sources.conf"
         ui_print "- 规则源已更新为 v1.3 默认（清单签名校验）"
     else
         if ! grep -qE '\|manifest[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
@@ -132,7 +152,7 @@ else
 fi
 # v1.5：清初始化快速路径标记与状态缓存，升级后首跑全量迁移检查
 rm -f "$DATA/.defaults_ok" "$DATA/.quic_cache" "$DATA/apps_cache.json" "$DATA/apps_cache.key"
-rm -f "$DATA/rules_full.txt.bak" "$DATA/custom_rules.txt.bak"
+# .prev/.bak 是回退上一版规则的备份（P1-11），升级绝不删除
 
 ui_print "✅ 安装完成，重启后默认自动启动引擎（默认轻量规则，WebUI 可切全量）"
 ui_print "👉 请先停用其它去广告模块，避免冲突"

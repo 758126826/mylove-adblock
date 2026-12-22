@@ -1,14 +1,21 @@
 #!/system/bin/sh
-# 规则更新：优先自有服务器清单源，失败回退上游公共源。
+# 规则更新（v3.1）：清单源全部合并去重（自加清单源真生效），
+# 自加 raw 源两档都合并（未签名警告明示），默认上游 raw 仅全量档
+# 清单全失败时回退且有 90% 防逼降级门槛；替换前留 .prev 备份。
 # 安全（P0-1）：manifest 源必须下载 manifest.json + manifest.json.sig，
 # 用引擎内置公钥验签（--verify-manifest），验签失败或无签名一律拒绝该源，
 # 旧的无签名清单同样被拒。哈希只防传输损坏，签名才防篡改。
 # 限量（P0-5）：manifest≤64KB、签名≤4KB、gz≤8MB、解压≤32MB、上游单源≤16MB。
-# 合理性（P1-7）：合并黑名单低于旧全量 50%、或与 manifest 计数偏差过大，
-# 拒绝替换；gzip 解压失败判源失败。任何失败保留旧规则，绝不清空。
-# v2.2 双云规则：ML_PROFILE=light 只更新轻量云规则（manifest-light 源，
-# 无 raw 回退防膨胀）；ML_PROFILE=full（默认）更新全量云规则。
+# 合理性：合并低于旧规则 50%、清单计数偏差过大、回退低于旧规则
+# 90%（曾同步成功时）一律拒绝替换；gzip 解压失败判源失败。
+# 任何失败保留旧规则，绝不清空。防重放：清单更旧、或同时间戳
+# 换内容，一律拒绝该源。清单过期只提示不拒绝。
+# 双云规则：ML_PROFILE=light 只更新轻量档（manifest-light 源），
+# ML_PROFILE=full（默认）更新全量档；默认上游 raw（raw-full）
+# 只作全量回退，轻量档不用防膨胀；自加 raw 两档都合并。
 # 同步只动当前档位文件，另一档位永不触碰；离线种子始终兜底合并。
+# NOCHANGE 输出 needs_activate=1 表示档位文件与 rules.txt 不一致
+# 待 ctl 补激活；降级状态写 sync_status.txt 明示。
 case "$0" in */*) MODDIR="${0%/*}" ;; *) MODDIR="." ;; esac
 MODDIR="${ML_MODDIR:-$MODDIR}"
 DATA="${ML_DATA:-/data/adb/young_hosts}"
@@ -95,6 +102,7 @@ _lock_acquire() {
         done
     fi
     lockdir="$lockfile.d"
+    owner_wait=0
     while :; do
         if mkdir "$lockdir" 2>/dev/null; then
             printf '%s %s %s %s\n' "$$" "$label" "$(date +%s)" "$(proc_start $$)" > "$lockdir/owner" 2>/dev/null
@@ -104,7 +112,14 @@ _lock_acquire() {
             return 0
         fi
         # 陈旧锁回收：持有者已死或 pid 已被复用（启动时刻不符）
-        if [ -f "$lockdir/owner" ]; then
+        if [ ! -f "$lockdir/owner" ]; then
+            # owner 空窗：创建者 mkdir 后写 owner 前被杀会留无主锁；
+            # 等满约5秒仍无 owner 则回收（正常写 owner 是毫秒级）
+            owner_wait=$((owner_wait + 1))
+            if [ "$owner_wait" -gt 25 ]; then
+                rm -rf "$lockdir"; owner_wait=0; continue
+            fi
+        elif [ -f "$lockdir/owner" ]; then
             read -r o_pid o_label o_ts o_ps < "$lockdir/owner" 2>/dev/null
             case "$o_pid" in
                 ''|*[!0-9]*) rm -rf "$lockdir"; continue ;;
@@ -155,6 +170,11 @@ manual_sync_requested() {
     read -r m_pid m_rest < "$DATA/.manual_sync" 2>/dev/null
     case "$m_pid" in ''|*[!0-9]*) rm -f "$DATA/.manual_sync"; return 1 ;; esac
     kill -0 "$m_pid" 2>/dev/null || { rm -f "$DATA/.manual_sync"; return 1; }
+    # PID 复用防护：标记超过10分钟视为陈旧（手动同步上限远小于此），
+    # 避免 pid 被无关进程复用后自动同步被永久让行
+    case "$m_rest" in ''|*[!0-9]*) ;;
+        *) [ $(( $(date +%s) - m_rest )) -gt 600 ] && { rm -f "$DATA/.manual_sync"; return 1; } ;;
+    esac
     return 0
 }
 
@@ -185,9 +205,38 @@ yield_if_manual() {
 }
 TMPDIR_U="$DATA/update.tmp.$$"
 mkdir -p "$TMPDIR_U" || exit 1
-trap 'rm -rf "$TMPDIR_U"; lock_release_main; lock_release_sync' EXIT INT TERM
+# v3.1：trap TERM/INT 必须真正退出（旧版 trap 后继续执行，被终止的
+# 同步可能无锁继续替换规则）；EXIT 只做清理，清理幂等。
+CHILD_PID=""
+cleanup_tmp() {
+    # 先杀正在跑的下载/合并子进程，防 TERM 后孤儿继续写文件
+    [ -n "$CHILD_PID" ] && kill "$CHILD_PID" 2>/dev/null
+    rm -rf "$TMPDIR_U" 2>/dev/null
+    lock_release_main; lock_release_sync
+}
+# 前台子进程会让 sh 推迟 trap 到子进程结束（curl 最长 60s）；
+# 后台+wait 时 trap 立即执行，TERM 真正秒退。
+run_wait() {
+    "$@" 8>&- 9>&- &
+    CHILD_PID=$!
+    wait "$CHILD_PID"
+    rc=$?
+    CHILD_PID=""
+    return $rc
+}
+trap cleanup_tmp EXIT
+trap 'cleanup_tmp; exit 143' TERM
+trap 'cleanup_tmp; exit 130' INT
+# 清理历史泄漏的临时目录（进程已死的 update.tmp.*，含规则清单副本）
+for stale in "$DATA"/update.tmp.*; do
+    [ -d "$stale" ] || continue
+    stale_pid="${stale##*.}"
+    case "$stale_pid" in ''|*[!0-9]*) continue ;; esac
+    [ "$stale_pid" = "$$" ] && continue
+    kill -0 "$stale_pid" 2>/dev/null || rm -rf "$stale" 2>/dev/null
+done
 
-# 总时限（P1-18）：单工具单次下载，不重复试同一 URL 两遍
+# 总时限：单工具单次下载，不重复试同一 URL 两遍
 START_TS=$(date +%s)
 TOTAL_TIMEOUT="${ML_UPDATE_TIMEOUT:-180}"
 case "$TOTAL_TIMEOUT" in ''|*[!0-9]*) TOTAL_TIMEOUT=180 ;; esac
@@ -200,7 +249,27 @@ file_size() {
     s=$(wc -c < "$1" 2>/dev/null | tr -d ' ')
     case "$s" in ''|*[!0-9]*) echo -1 ;; *) echo "$s" ;; esac
 }
-# download url out max_bytes timeout_s：限量下载，超限删文件并失败
+# wget 变体探测（P1-5）：GNU wget 支持 --max-redirect/--tries，
+# busybox/toybox wget 不支持，硬加会直接报错。启动时探一次。
+WGET_MAXREDIR=""
+if command -v wget >/dev/null 2>&1 && \
+   wget --help 2>&1 | grep -q -- '--max-redirect'; then
+    WGET_MAXREDIR="--max-redirect=5 --tries=1"
+fi
+BUSYBOX_WGET_MAXREDIR=""
+if command -v busybox >/dev/null 2>&1 && \
+   busybox wget --help 2>&1 | grep -q -- '--max-redirect'; then
+    BUSYBOX_WGET_MAXREDIR="--max-redirect=5"
+fi
+# download url out max_bytes timeout_s：限量下载，超限删文件并失败。
+# 协议白名单（P1-5）：源只接受 http/https。file:// 仅测试显式
+# ML_ALLOW_FILE_SOURCES=1 时放行（模块脚本从不设置；手改
+# sources.conf 塞 file:// 读本地文件在生产默认被拒）。
+# curl：https 源 proto/redir 只许 https 防降级，http 源许 http,https；重定向最多 5 跳，
+# 防 302 跳 file/ftp/gopher 等协议读本地文件或打内网其它服务。
+# wget 回退：URL 先过 scheme 白名单（wget 本身不支持 file:），
+# GNU/busybox 支持时限重定向 5 跳 + 只试 1 次（默认重试 20 次
+# 会把单源超时放大 20 倍）；不支持的变体靠 -T 与总时限兜底。
 download() {
     url="$1"; out="$2"; max="$3"; tmo="$4"
     rem=$(remaining)
@@ -208,6 +277,8 @@ download() {
     [ "$tmo" -gt "$rem" ] && tmo="$rem"
     case "$url" in
         file://*)
+            [ "${ML_ALLOW_FILE_SOURCES:-0}" = "1" ] || {
+                echo "update: 拒绝非 http/https 源 ($url)" >&2; return 1; }
             src="${url#file://}"
             [ -f "$src" ] || return 1
             sz=$(file_size "$src")
@@ -217,17 +288,25 @@ download() {
             cp -f "$src" "$out" 2>/dev/null || return 1
             ;;
         http://*|https://*)
-            # 只选一个工具试一次（P1-18），不再 curl 失败再 wget 同一 URL
             if command -v curl >/dev/null 2>&1; then
-                curl -fsSL --max-filesize "$max" --connect-timeout 10 -m "$tmo" \
-                    -o "$out" "$url" 8>&- 9>&- 2>/dev/null || { rm -f "$out"; return 1; }
+                case "$url" in https://*) protos='=https' ;; *) protos='=http,https' ;; esac
+                run_wait curl -fsSL --proto "$protos" \
+                    --proto-redir "$protos" --max-redirs 5 \
+                    --max-filesize "$max" --connect-timeout 10 -m "$tmo" \
+                    -o "$out" "$url" 2>/dev/null || { rm -f "$out"; return 1; }
             elif command -v wget >/dev/null 2>&1; then
-                ( ulimit -f $((max/512+1)) 2>/dev/null; wget -q -T "$tmo" -O "$out" "$url" 8>&- 9>&- ) 2>/dev/null || { rm -f "$out"; return 1; }
+                # shellcheck disable=SC2086
+                ( ulimit -f $((max/512+1)) 2>/dev/null; exec wget -q $WGET_MAXREDIR -T "$tmo" -O "$out" "$url" ) 2>/dev/null &
+                CHILD_PID=$!; wait "$CHILD_PID" 8>&- 9>&-; dl_rc=$?; CHILD_PID=""
+                [ $dl_rc -eq 0 ] || { rm -f "$out"; return 1; }
             else
-                ( ulimit -f $((max/512+1)) 2>/dev/null; busybox wget -q -T "$tmo" -O "$out" "$url" 8>&- 9>&- ) 2>/dev/null || { rm -f "$out"; return 1; }
+                # shellcheck disable=SC2086
+                ( ulimit -f $((max/512+1)) 2>/dev/null; exec busybox wget -q $BUSYBOX_WGET_MAXREDIR -T "$tmo" -O "$out" "$url" ) 2>/dev/null &
+                CHILD_PID=$!; wait "$CHILD_PID" 8>&- 9>&-; dl_rc=$?; CHILD_PID=""
+                [ $dl_rc -eq 0 ] || { rm -f "$out"; return 1; }
             fi
             ;;
-        *) return 1 ;;
+        *) echo "update: 拒绝非 http/https 源 ($url)" >&2; return 1 ;;
     esac
     sz=$(file_size "$out")
     if [ "$sz" -lt 0 ] || [ "$sz" -gt "$max" ]; then
@@ -249,126 +328,293 @@ count_black() {
     [ -f "$1" ] || { echo 0; return; }
     awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$1" 2>/dev/null
 }
-MANIFEST_SHA=""; SEED_SHA=""; MANIFEST_BLACK=0; PACKAGE_BYTES=0; MANIFEST_UPDATED=0; MANIFEST_VERSION=""; MANIFEST_ADDED=0; MANIFEST_REMOVED=0
+state_get() { grep -E "^$1=" "$STATE" 2>/dev/null | tail -n 1 | cut -d= -f2-; }
+# 同步状态明示（降级/部分失败/未签名源），供 ctl/WebUI 读取展示
+write_sync_status() { # degraded reason
+    printf 'profile=%s\ndegraded=%s\nreason=%s\nunsigned_sources=%s\nchecked_at=%s\n' \
+        "$PROFILE" "$1" "$2" "${UNSIGNED_SOURCES:-0}" "$(date +%s)" \
+        > "$DATA/sync_status.txt.tmp.$$" 2>/dev/null && \
+        mv -f "$DATA/sync_status.txt.tmp.$$" "$DATA/sync_status.txt" 2>/dev/null
+}
+# NOCHANGE 时刷新检查时间：自动同步按 stats.updated 判 24h 间隔，
+# 不刷新会每 6 小时重复拉清单（P2）。
+refresh_checked() {
+    now_ts=$(date +%s)
+    if [ -f "$STATE" ]; then
+        grep -vE '^checked_at=' "$STATE" > "$STATE.tmp.$$" 2>/dev/null
+        echo "checked_at=$now_ts" >> "$STATE.tmp.$$"
+        mv -f "$STATE.tmp.$$" "$STATE" 2>/dev/null
+    fi
+    if [ -f "$STATS" ]; then
+        grep -vE '^(updated|checked_at)=' "$STATS" > "$STATS.tmp.$$" 2>/dev/null
+        printf 'updated=%s\nchecked_at=%s\n' "$now_ts" "$now_ts" >> "$STATS.tmp.$$"
+        mv -f "$STATS.tmp.$$" "$STATS" 2>/dev/null
+    fi
+}
+# P1-8：档位文件已更新但激活中断时，NOCHANGE 也要提示补激活，
+# 否则界面显示新版本、引擎长期用旧 rules.txt 且永不自愈。
+needs_activate_check() {
+    active=$(grep -E '^profile=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2)
+    case "$active" in light|full) ;; *) active=light ;; esac
+    [ "$active" = "$PROFILE" ] || return 0
+    if [ -f "$TARGET" ] && ! cmp -s "$TARGET" "$DATA/rules.txt" 2>/dev/null; then
+        echo "needs_activate=1"
+    fi
+}
+emit_nochange() {
+    refresh_checked
+    echo "NOCHANGE"
+    needs_activate_check
+    exit 0
+}
+
+CACHE_DIR="$DATA/manifest_cache"
+mkdir -p "$CACHE_DIR" 2>/dev/null
+PACKAGE_BYTES=0
+UNSIGNED_SOURCES=0
+# try_manifest NAME URL：清单源下载+验签+缓存。
+# 返回 0=已下载新规则入缓存，2=无变化用缓存，1=失败。
+# 结果经 TM_* 全局变量带回（cache 路径/sha/计数/版本）。
+TM_CACHE=""; TM_SHA=""; TM_BLACK=0; TM_UPDATED=0; TM_VERSION=""
+TM_ADDED=0; TM_REMOVED=0
 try_manifest() {
-    # 返回 0=已下载, 2=清单哈希无变化跳过下载, 1=失败
-    url=$(printf '%s' "$1" | sed 's/[?#].*$//')
-    manifest="$TMPDIR_U/manifest.json"
-    sig="$TMPDIR_U/manifest.json.sig"
-    download "$url" "$manifest" 65536 15 || return 1
+    tm_name="$1"
+    # P2：只剥 fragment（# 后不发服务器）；query 保留给清单与签名
+    # （带 token 的清单 URL 剥掉 ? 会直接 403），.sig 插在 ? 之前；
+    # rules_file 按清单目录相对解析，不带 query（token 多为路径绑定）。
+    url=$(printf '%s' "$2" | sed 's/#.*$//')
+    case "$url" in
+        *'?'*) url_path="${url%%\?*}"; url_query="?${url#*\?}" ;;
+        *) url_path="$url"; url_query="" ;;
+    esac
+    safe_name=$(printf '%s' "$tm_name" | tr -cd 'A-Za-z0-9_-')
+    [ -n "$safe_name" ] || safe_name="src"
+    url_tag=$(printf '%s' "$url" | cksum | awk '{print $1}')
+    TM_CACHE="$CACHE_DIR/$safe_name-$url_tag-$PROFILE.txt"
+    tm_meta="$TM_CACHE.meta"
+    manifest="$TMPDIR_U/manifest.$safe_name.$url_tag.json"
+    sig="$manifest.sig"
+    download "$url_path$url_query" "$manifest" 65536 15 || return 1
     # P0-1：必须有签名并验签通过才信任清单内容
-    if ! download "$url.sig" "$sig" 4096 15; then
-        echo "update: 清单无签名，拒绝该源" >&2
+    if ! download "$url_path.sig$url_query" "$sig" 4096 15; then
+        echo "update: 清单无签名，拒绝该源 ($tm_name)" >&2
         return 1
     fi
     if ! "$ENGINE" --verify-manifest "$manifest" "$sig" >/dev/null 2>&1; then
-        echo "update: 清单验签失败，拒绝该源" >&2
+        echo "update: 清单验签失败，拒绝该源 ($tm_name)" >&2
         return 1
     fi
     rules_file=$(manifest_field rules_file "$manifest")
     sha=$(manifest_field sha256 "$manifest")
-    MANIFEST_BLACK=$(manifest_num black "$manifest")
-    MANIFEST_UPDATED=$(manifest_num updated "$manifest")
-    MANIFEST_VERSION=$(manifest_field version "$manifest")
-    MANIFEST_ADDED=$(manifest_num added "$manifest")
-    MANIFEST_REMOVED=$(manifest_num removed "$manifest")
-    stored_upd=$(grep -E '^updated=' "$STATE" 2>/dev/null | cut -d= -f2)
-    case "$stored_upd" in ''|*[!0-9]*) stored_upd=0 ;; esac
-    if [ "$stored_upd" -gt 0 ] && [ "$MANIFEST_UPDATED" -lt "$stored_upd" ]; then
-        echo "update: 清单版本旧于已安装（重放降级），拒绝该源" >&2; return 1
+    TM_BLACK=$(manifest_num black "$manifest")
+    TM_UPDATED=$(manifest_num updated "$manifest")
+    TM_VERSION=$(manifest_field version "$manifest")
+    TM_ADDED=$(manifest_num added "$manifest")
+    TM_REMOVED=$(manifest_num removed "$manifest")
+    tm_expires=$(manifest_num expires "$manifest")
+    TM_SHA="$sha"
+    if [ "$TM_UPDATED" -le 0 ]; then
+        echo "update: 清单缺 updated 时间戳，拒绝该源 ($tm_name)" >&2
+        return 1
     fi
-    if [ "$MANIFEST_UPDATED" -le 0 ]; then
-        echo "update: 清单缺 updated 时间戳，拒绝该源" >&2; return 1
-    fi
-    case "$rules_file" in ''|*/*|*..*) return 1 ;; esac
+    # rules_file 相对路径（P2）：允许子目录 sub/rules.txt.gz，
+    # 拒绝绝对路径、scheme、反斜杠、% 编码、?/#、空段与 . / ..
+    # 段（防清单把下载引到同站任意路径或穿越到上级目录）。
+    case "$rules_file" in
+        ''|/*|*//*|*/|*\\*|*%*|*'?'*|*'#'*|*:*|*[!A-Za-z0-9._/-]*)
+            echo "update: 清单 rules_file 非法 ($rules_file)，拒绝该源 ($tm_name)" >&2
+            return 1 ;;
+    esac
+    case "/$rules_file/" in
+        */./*|*/../*)
+            echo "update: 清单 rules_file 含穿越段 ($rules_file)，拒绝该源 ($tm_name)" >&2
+            return 1 ;;
+    esac
     case "$sha" in *[!0-9a-f]*|'') return 1 ;; esac
     [ "${#sha}" = "64" ] || return 1
-    seed_sha=$(sha256sum "$MODDIR/seed_rules.txt" 2>/dev/null | awk '{print $1}')
-    stored_sha=$(grep -E '^sha=' "$STATE" 2>/dev/null | cut -d= -f2)
-    stored_seed=$(grep -E '^seed_sha=' "$STATE" 2>/dev/null | cut -d= -f2)
-    stored_merged=$(grep -E '^merged_sha=' "$STATE" 2>/dev/null | cut -d= -f2)
-    local_merged=$(sha256sum "$TARGET" 2>/dev/null | awk '{print $1}')
-    if [ "$sha" = "$stored_sha" ] && [ "$seed_sha" = "$stored_seed" ] && [ -s "$TARGET" ] && [ -n "$stored_merged" ] && [ "$stored_merged" = "$local_merged" ]; then
-        echo "update: 清单哈希无变化，跳过下载规则包"
+    # 防重放：更旧拒绝；同时间戳换内容（sha 变而 updated 不增）也拒绝
+    stored_upd=$(grep -E '^updated=' "$tm_meta" 2>/dev/null | cut -d= -f2)
+    stored_sha=$(grep -E '^sha=' "$tm_meta" 2>/dev/null | cut -d= -f2)
+    if [ -z "$stored_upd" ]; then
+        # 旧版无 per-source 缓存记录：用全局 STATE 迁移判定
+        stored_upd=$(state_get updated)
+        stored_sha=$(state_get sha)
+    fi
+    case "$stored_upd" in ''|*[!0-9]*) stored_upd=0 ;; esac
+    if [ "$stored_upd" -gt 0 ] && [ "$TM_UPDATED" -lt "$stored_upd" ]; then
+        echo "update: 清单版本旧于已安装（重放降级），拒绝该源 ($tm_name)" >&2
+        return 1
+    fi
+    if [ "$stored_upd" -gt 0 ] && [ "$TM_UPDATED" -eq "$stored_upd" ] && \
+       [ -n "$stored_sha" ] && [ "$sha" != "$stored_sha" ]; then
+        echo "update: 清单同时间戳内容变化（疑似重放换包），拒绝该源 ($tm_name)" >&2
+        return 1
+    fi
+    # 清单过期提示（只提示不拒绝：签名有效时旧规则仍优于无规则）
+    now_ts=$(date +%s)
+    if [ "$tm_expires" -gt 0 ] && [ "$now_ts" -gt "$tm_expires" ]; then
+        echo "update: 警告 清单已过期（$tm_name 版本 $TM_VERSION），服务器可能停更" >&2
+    elif [ $((now_ts - TM_UPDATED)) -gt 3888000 ]; then
+        echo "update: 警告 清单超过45天未更新（$tm_name 版本 $TM_VERSION）" >&2
+    fi
+    # 无变化且缓存完好：复用缓存参与合并，不重复下载规则包
+    cache_sha=$(grep -E '^sha=' "$tm_meta" 2>/dev/null | cut -d= -f2)
+    if [ "$sha" = "$cache_sha" ] && [ -s "$TM_CACHE" ]; then
+        echo "update: 清单无变化，复用缓存 ($tm_name $TM_VERSION)"
         return 2
     fi
-    base=$(echo "$url" | sed 's|/[^/]*$||')
-    download "$base/$rules_file" "$TMPDIR_U/rules.gz" 8388608 60 || return 1
-    actual=$(sha256sum "$TMPDIR_U/rules.gz" 2>/dev/null | awk '{print $1}')
+    base=$(printf '%s' "$url_path" | sed 's|/[^/]*$||')
+    download "$base/$rules_file" "$TMPDIR_U/rules.$safe_name.gz" 8388608 60 || return 1
+    actual=$(sha256sum "$TMPDIR_U/rules.$safe_name.gz" 2>/dev/null | awk '{print $1}')
     if [ "$actual" != "$sha" ]; then
-        echo "update: sha256 校验失败，拒绝使用服务器规则" >&2
+        echo "update: sha256 校验失败，拒绝使用服务器规则 ($tm_name)" >&2
         return 1
     fi
-    PACKAGE_BYTES=$(file_size "$TMPDIR_U/rules.gz")
-    # P1-7：gzip 损坏判源失败，不再当文本用；P0-5：限量解压
-    if ! gzip -t "$TMPDIR_U/rules.gz" 2>/dev/null; then
-        echo "update: 规则包 gzip 损坏，拒绝该源" >&2
+    PACKAGE_BYTES=$((PACKAGE_BYTES + $(file_size "$TMPDIR_U/rules.$safe_name.gz")))
+    if ! gzip -t "$TMPDIR_U/rules.$safe_name.gz" 2>/dev/null; then
+        echo "update: 规则包 gzip 损坏，拒绝该源 ($tm_name)" >&2
         return 1
     fi
-    gzip -dc "$TMPDIR_U/rules.gz" 2>/dev/null | head -c 33554433 > "$TMPDIR_U/server_rules.txt"
-    sz=$(file_size "$TMPDIR_U/server_rules.txt")
+    gzip -dc "$TMPDIR_U/rules.$safe_name.gz" 2>/dev/null | head -c 33554433 > "$TMPDIR_U/server_rules.$safe_name.txt"
+    sz=$(file_size "$TMPDIR_U/server_rules.$safe_name.txt")
     if [ "$sz" -le 0 ] || [ "$sz" -gt 33554432 ]; then
-        echo "update: 解压后超限或为空，拒绝该源" >&2
+        echo "update: 解压后超限或为空，拒绝该源 ($tm_name)" >&2
         return 1
     fi
-    MANIFEST_SHA="$sha"
-    SEED_SHA="$seed_sha"
+    cp -f "$TMPDIR_U/server_rules.$safe_name.txt" "$TM_CACHE.tmp.$$" && \
+        mv -f "$TM_CACHE.tmp.$$" "$TM_CACHE" || return 1
+    printf 'sha=%s\nupdated=%s\nversion=%s\n' "$sha" "$TM_UPDATED" "$TM_VERSION" \
+        > "$tm_meta.tmp.$$" && mv -f "$tm_meta.tmp.$$" "$tm_meta"
+    echo "update: 自有服务器规则验签通过 ($tm_name $TM_VERSION)"
     return 0
+}
+# 默认上游 raw 源（全量回退专用）：新 sources.conf 标 raw-full，
+# 旧配置仍是 raw，按已知默认 URL 识别，避免轻量档被全量上游撑爆。
+is_default_raw() {
+    case "$1" in
+        https://anti-ad.net/adguard.txt|\
+        https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt)
+            return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 [ -f "$DATA/sources.conf" ] || cp -f "$MODDIR/sources.conf" "$DATA/sources.conf" 2>/dev/null
 inputs=""
-used_manifest=0
-# 1) 自有服务器清单源优先（验签通过才用）
+manifest_ok=0; manifest_changed=0; manifest_failed=0
+manifest_max_black=0; manifest_sources_sha=""
+FIRST_SHA=""; FIRST_VERSION=""; FIRST_UPDATED=0; FIRST_ADDED=0; FIRST_REMOVED=0
+# 1) 清单源：全部尝试并合并去重（v3.1 P1-6，自加清单源不再被
+#    默认源遮蔽；任一成功即可，失败源明示但不拖垮其余源）
 while IFS='|' read -r name url type || [ -n "$name" ]; do
     name=$(printf '%s' "$name" | tr -d '\r'); url=$(printf '%s' "$url" | tr -d '\r')
     type=$(printf '%s' "$type" | tr -d '\r')
     case "$name" in ''|'#'*) continue ;; esac
     [ "$type" = "$MANIFEST_TYPE" ] || continue
-    try_manifest "$url"
+    case "$url" in
+        http://*) echo "update: 清单源走 HTTP（$name），靠 Ed25519 签名防篡改" >&2 ;;
+    esac
+    try_manifest "$name" "$url"
     rc=$?
-    if [ $rc -eq 2 ]; then
-        echo "NOCHANGE"
-        exit 0
-    elif [ $rc -eq 0 ]; then
-        inputs="$inputs $TMPDIR_U/server_rules.txt"
-        used_manifest=1
-        echo "update: 自有服务器规则验签通过 ($name)"
-        break
+    if [ $rc -eq 0 ] || [ $rc -eq 2 ]; then
+        inputs="$inputs $TM_CACHE"
+        manifest_ok=$((manifest_ok + 1))
+        [ $rc -eq 0 ] && manifest_changed=$((manifest_changed + 1))
+        [ "$TM_BLACK" -gt "$manifest_max_black" ] && manifest_max_black="$TM_BLACK"
+        manifest_sources_sha="$manifest_sources_sha $TM_SHA"
+        if [ -z "$FIRST_SHA" ]; then
+            FIRST_SHA="$TM_SHA"; FIRST_VERSION="$TM_VERSION"
+            FIRST_UPDATED="$TM_UPDATED"; FIRST_ADDED="$TM_ADDED"
+            FIRST_REMOVED="$TM_REMOVED"
+        fi
     else
-        echo "update: 自有服务器源不可用，回退上游 ($name)" >&2
+        manifest_failed=$((manifest_failed + 1))
+        echo "update: 清单源不可用 ($name)" >&2
     fi
 done < "$DATA/sources.conf"
-# 2) 全量档服务器没拿到才用上游公共源（单源 ≤16MB）；
-#    轻量档绝不用 raw 全量上游回退（会把轻量撑成全量），失败保留旧轻量。
-if [ -z "$inputs" ] && [ "$PROFILE" = "full" ]; then
-    i=0; raw_total=0; raw_failed=0
+# 2) 自加 raw 源：两档都真合并（P1-6）。未签名，源站可放行任意
+#    广告域或整域误拦，明示警告并计入状态；每次同步都下载，
+#    轻量档加 raw 源会增加流量（源文件大小即每次同步流量）。
+user_raw_ok=0; raw_failed=0; raw_idx=0
+while IFS='|' read -r name url type || [ -n "$name" ]; do
+    name=$(printf '%s' "$name" | tr -d '\r'); url=$(printf '%s' "$url" | tr -d '\r')
+    type=$(printf '%s' "$type" | tr -d '\r')
+    case "$name" in ''|'#'*) continue ;; esac
+    [ "$type" = "raw" ] || continue
+    is_default_raw "$url" && continue
+    raw_idx=$((raw_idx + 1))
+    if [ "$raw_idx" -gt 8 ]; then
+        echo "update: raw 源超过8个，忽略多余源 ($name)" >&2; raw_failed=$((raw_failed + 1)); continue
+    fi
+    UNSIGNED_SOURCES=$((UNSIGNED_SOURCES + 1))
+    case "$url" in
+        http://*) echo "update: 警告 未签名 HTTP 规则源 ($name)，内容可被中间人替换" >&2 ;;
+        *) echo "update: 警告 未签名规则源 ($name)，请确认源站可信" >&2 ;;
+    esac
+    if download "$url" "$TMPDIR_U/user_raw_$raw_idx.txt" 16777216 30; then
+        inputs="$inputs $TMPDIR_U/user_raw_$raw_idx.txt"
+        user_raw_ok=$((user_raw_ok + 1))
+        PACKAGE_BYTES=$((PACKAGE_BYTES + $(file_size "$TMPDIR_U/user_raw_$raw_idx.txt")))
+        echo "update: 自加规则源下载成功 ($name)"
+    else
+        raw_failed=$((raw_failed + 1))
+        echo "update: 自加规则源失败 ($name)" >&2
+    fi
+done < "$DATA/sources.conf"
+# 3) 默认上游 raw：仅全量档且清单全失败时回退（防逼降级见下方
+#    90% 门槛）；轻量档永不用默认全量上游，避免轻量撑成全量。
+fallback=0
+if [ "$manifest_ok" -eq 0 ] && [ "$PROFILE" = "full" ]; then
+    fallback=1
     while IFS='|' read -r name url type || [ -n "$name" ]; do
         name=$(printf '%s' "$name" | tr -d '\r'); url=$(printf '%s' "$url" | tr -d '\r')
         type=$(printf '%s' "$type" | tr -d '\r')
         case "$name" in ''|'#'*) continue ;; esac
-        [ "$type" = "raw" ] || continue
-        raw_total=$((raw_total+1)); [ "$raw_total" -gt 8 ] && { echo "update: raw 源超过8个，忽略多余源" >&2; continue; }
-        i=$((i+1))
-        if download "$url" "$TMPDIR_U/upstream_$i.txt" 16777216 30; then
-            inputs="$inputs $TMPDIR_U/upstream_$i.txt"
-            sz=$(file_size "$TMPDIR_U/upstream_$i.txt")
-            PACKAGE_BYTES=$((PACKAGE_BYTES + sz))
-            echo "update: 上游源下载成功 ($name)"
+        if [ "$type" = "raw-full" ]; then
+            :
+        elif [ "$type" = "raw" ] && is_default_raw "$url"; then
+            :
         else
-            raw_failed=$((raw_failed+1))
-            echo "update: 上游源失败 ($name)" >&2
+            continue
+        fi
+        raw_idx=$((raw_idx + 1))
+        [ "$raw_idx" -gt 16 ] && continue
+        UNSIGNED_SOURCES=$((UNSIGNED_SOURCES + 1))
+        if download "$url" "$TMPDIR_U/upstream_$raw_idx.txt" 16777216 30; then
+            inputs="$inputs $TMPDIR_U/upstream_$raw_idx.txt"
+            PACKAGE_BYTES=$((PACKAGE_BYTES + $(file_size "$TMPDIR_U/upstream_$raw_idx.txt")))
+            echo "update: 上游回退源下载成功 ($name)"
+        else
+            raw_failed=$((raw_failed + 1))
+            echo "update: 上游回退源失败 ($name)" >&2
         fi
     done < "$DATA/sources.conf"
 fi
 if [ -z "$inputs" ]; then
     echo "update: 所有规则源失败，保留旧规则" >&2
+    write_sync_status 1 "all-sources-failed"
     exit 1
 fi
+seed_sha=$(sha256sum "$MODDIR/seed_rules.txt" 2>/dev/null | awk '{print $1}')
+# NOCHANGE 快捷路径：清单全无变化、无自加 raw、种子未变、
+# 档位文件与上次合并结果一致 -> 不合并、不下载，刷新检查时间。
+if [ "$manifest_ok" -gt 0 ] && [ "$manifest_changed" -eq 0 ] && \
+   [ "$user_raw_ok" -eq 0 ] && [ "$raw_failed" -eq 0 ] && [ "$manifest_failed" -eq 0 ]; then
+    stored_seed=$(state_get seed_sha)
+    stored_merged=$(state_get merged_sha)
+    local_merged=$(sha256sum "$TARGET" 2>/dev/null | awk '{print $1}')
+    if [ "$seed_sha" = "$stored_seed" ] && [ -s "$TARGET" ] && \
+       [ -n "$stored_merged" ] && [ "$stored_merged" = "$local_merged" ]; then
+        echo "update: 清单哈希无变化，跳过下载规则包"
+        write_sync_status 0 "nochange"
+        emit_nochange
+    fi
+fi
 yield_if_manual
-# 3) 与本地种子合并去重、后缀最小化；合理性校验通过才原子替换
+# 4) 与本地种子合并去重、后缀最小化；合理性校验通过才原子替换
 # shellcheck disable=SC2086
-if ! "$ENGINE" --merge-rules --out "$TMPDIR_U/merged.txt" \
+# shellcheck disable=SC2086
+if ! run_wait "$ENGINE" --merge-rules --out "$TMPDIR_U/merged.txt" \
         --stats "$TMPDIR_U/stats.txt" "$MODDIR/seed_rules.txt" $inputs; then
     echo "update: 合并失败，保留旧规则" >&2
     exit 1
@@ -380,40 +626,99 @@ if [ "$merged_black" -le 0 ]; then
     echo "update: 合并结果为空，保留旧规则" >&2
     exit 1
 fi
-if [ "${raw_failed:-0}" -gt 0 ] && [ "$old_black" -gt 20000 ] && [ $((merged_black * 100)) -lt $((old_black * 90)) ]; then
-    echo "update: 上游源不全且合并 $merged_black 低于旧全量 $old_black 的90%，拒绝静默缩水" >&2; exit 1
-fi
-# P1-7：低于旧全量 50% 视为静默降级，拒绝
-if [ "$old_black" -gt 0 ] && [ $((merged_black * 2)) -lt "$old_black" ]; then
-    echo "update: 合并黑名单 $merged_black 低于旧全量 $old_black 的一半，拒绝替换" >&2
-    exit 1
-fi
-# P1-7：与 manifest 计数偏差过大拒绝（本地合并另加种子，允许种子量上浮）
-if [ "$used_manifest" = "1" ] && [ "$MANIFEST_BLACK" -gt 0 ]; then
-    seed_black=$(count_black "$MODDIR/seed_rules.txt")
-    low=$(( MANIFEST_BLACK * 80 / 100 ))
-    high=$(( MANIFEST_BLACK + seed_black + (MANIFEST_BLACK + seed_black) / 10 + 100 ))
-    if [ "$merged_black" -lt "$low" ] || [ "$merged_black" -gt "$high" ]; then
-        echo "update: 合并黑名单 $merged_black 与清单计数 $MANIFEST_BLACK 偏差过大，拒绝替换" >&2
+degraded=0; degraded_reason=""
+if [ "$manifest_ok" -eq 0 ]; then
+    # P1-10 防逼降级：清单不可达时 raw 回退约缩水一半且丢云端
+    # 白名单/PCDN。曾同步成功过（有 STATE）且回退低于旧规则
+    # 90% 一律拒绝保留旧规则；仅从未同步成功才允许并明示降级。
+    if [ "$old_black" -gt 0 ] && \
+       [ $((merged_black * 100)) -lt $((old_black * 90)) ]; then
+        echo "update: 清单不可达且回退合并 $merged_black 低于旧规则 $old_black 的90%，拒绝降级保留旧规则" >&2
+        write_sync_status 1 "fallback-downgrade-rejected"
         exit 1
     fi
+    degraded=1; degraded_reason="raw-fallback"
+    echo "DEGRADED raw-fallback：清单源不可达，本次为未签名回退规则" >&2
+fi
+if { [ "$raw_failed" -gt 0 ] || [ "$manifest_failed" -gt 0 ]; } && [ "$old_black" -gt 0 ] && [ $((merged_black * 100)) -lt $((old_black * 90)) ]; then
+    echo "update: 规则源不全且合并 $merged_black 低于旧规则 $old_black 的90%，拒绝静默缩水" >&2
+    write_sync_status 1 "partial-source-shrink-rejected"
+    exit 1
+fi
+if { [ "$raw_failed" -gt 0 ] || [ "$manifest_failed" -gt 0 ]; } && [ "$degraded" -eq 0 ]; then
+    degraded=1; degraded_reason="partial-source-failed"
+    echo "DEGRADED partial-source-failed：部分规则源失败，本次合并可能不完整" >&2
+fi
+if [ "$old_black" -gt 0 ] && [ $((merged_black * 2)) -lt "$old_black" ]; then
+    echo "update: 合并黑名单 $merged_black 低于旧规则 $old_black 的一半，拒绝替换" >&2
+    write_sync_status 1 "shrink-rejected"
+    exit 1
+fi
+# 与清单计数偏差校验：下限对最大清单；上限仅单清单且无自加 raw
+# 时适用（多源合并本就大于单清单计数）。
+if [ "$manifest_ok" -gt 0 ] && [ "$manifest_max_black" -gt 0 ]; then
+    low=$(( manifest_max_black * 80 / 100 ))
+    if [ "$merged_black" -lt "$low" ]; then
+        echo "update: 合并黑名单 $merged_black 低于清单计数 $manifest_max_black 的80%，拒绝替换" >&2
+        exit 1
+    fi
+    if [ "$manifest_ok" -eq 1 ] && [ "$user_raw_ok" -eq 0 ]; then
+        seed_black=$(count_black "$MODDIR/seed_rules.txt")
+        high=$(( manifest_max_black + seed_black + (manifest_max_black + seed_black) / 10 + 100 ))
+        if [ "$merged_black" -gt "$high" ]; then
+            echo "update: 合并黑名单 $merged_black 与清单计数 $manifest_max_black 偏差过大，拒绝替换" >&2
+            exit 1
+        fi
+    fi
+fi
+merged_sha=$(sha256sum "$TMPDIR_U/merged.txt" 2>/dev/null | awk '{print $1}')
+local_sha=$(sha256sum "$TARGET" 2>/dev/null | awk '{print $1}')
+now_ts=$(date +%s)
+# 合并结果与现行档位文件完全一致：更新状态后按 NOCHANGE 返回
+# （自加 raw 源每次都下载，靠此避免无谓替换与 .prev  churn）
+if [ -n "$merged_sha" ] && [ "$merged_sha" = "$local_sha" ] && [ -s "$TARGET" ]; then
+    if [ "$manifest_ok" -gt 0 ]; then
+        sources_sha=$(printf '%s' "$manifest_sources_sha" | sha256sum | awk '{print $1}')
+        printf 'sha=%s\nseed_sha=%s\npackage_bytes=%s\nupdated=%s\nversion=%s\nmerged_sha=%s\nmerged_black=%s\nadded=%s\nremoved=%s\nchecked_at=%s\ndegraded=%s\nsources_sha=%s\n' \
+            "$FIRST_SHA" "$seed_sha" "$PACKAGE_BYTES" "$FIRST_UPDATED" \
+            "$FIRST_VERSION" "$merged_sha" "$merged_black" "$FIRST_ADDED" \
+            "$FIRST_REMOVED" "$now_ts" "$degraded" "$sources_sha" \
+            > "$STATE.tmp.$$" && mv -f "$STATE.tmp.$$" "$STATE"
+    fi
+    write_sync_status "$degraded" "${degraded_reason:-nochange}"
+    echo "update: 合并结果无变化"
+    emit_nochange
 fi
 yield_if_manual
 if ! lock_acquire_main "同步规则" 30; then
     echo "update: 规则替换等待主锁超时，保留旧规则" >&2; exit 1
 fi
+# P1-11：替换前保留上一版备份（档位规则+状态+统计），供回滚；
+# 防重放会拒绝更旧清单，回滚只能靠本地 .prev。
+if [ -s "$TARGET" ]; then
+    cp -f "$TARGET" "$TARGET.prev" 2>/dev/null
+    [ -f "$STATE" ] && cp -f "$STATE" "$STATE.prev" 2>/dev/null
+    [ -f "$STATS" ] && cp -f "$STATS" "$STATS.prev" 2>/dev/null
+fi
 mv -f "$TMPDIR_U/merged.txt" "$TARGET" || exit 1
 "$ENGINE" --fsync "$TARGET" "$DATA" 2>/dev/null
-[ -f "$TMPDIR_U/stats.txt" ] || printf 'final_black=%s\nupdated=%s\n' "$merged_black" "$(date +%s)" > "$TMPDIR_U/stats.txt"
-grep -qE '^updated=' "$TMPDIR_U/stats.txt" 2>/dev/null || echo "updated=$(date +%s)" >> "$TMPDIR_U/stats.txt"
-echo "package_bytes=$PACKAGE_BYTES" >> "$TMPDIR_U/stats.txt"
+[ -f "$TMPDIR_U/stats.txt" ] || printf 'final_black=%s\nupdated=%s\n' "$merged_black" "$now_ts" > "$TMPDIR_U/stats.txt"
+grep -vE '^(updated|checked_at|package_bytes|degraded|unsigned_sources)=' \
+    "$TMPDIR_U/stats.txt" > "$TMPDIR_U/stats.clean" 2>/dev/null && \
+    mv -f "$TMPDIR_U/stats.clean" "$TMPDIR_U/stats.txt"
+printf 'updated=%s\nchecked_at=%s\npackage_bytes=%s\ndegraded=%s\nunsigned_sources=%s\n' \
+    "$now_ts" "$now_ts" "$PACKAGE_BYTES" "$degraded" "$UNSIGNED_SOURCES" \
+    >> "$TMPDIR_U/stats.txt"
 mv -f "$TMPDIR_U/stats.txt" "$STATS" 2>/dev/null
-if [ -n "$MANIFEST_SHA" ]; then
-    merged_sha=$(sha256sum "$TARGET" 2>/dev/null | awk '{print $1}')
-    printf 'sha=%s\nseed_sha=%s\npackage_bytes=%s\nupdated=%s\nversion=%s\nmerged_sha=%s\nmerged_black=%s\nadded=%s\nremoved=%s\n' \
-        "$MANIFEST_SHA" "$SEED_SHA" "$PACKAGE_BYTES" "$MANIFEST_UPDATED" "$MANIFEST_VERSION" "$merged_sha" "$merged_black" "$MANIFEST_ADDED" "$MANIFEST_REMOVED" > "$STATE.tmp.$$"
-    mv -f "$STATE.tmp.$$" "$STATE"
+if [ "$manifest_ok" -gt 0 ]; then
+    sources_sha=$(printf '%s' "$manifest_sources_sha" | sha256sum | awk '{print $1}')
+    printf 'sha=%s\nseed_sha=%s\npackage_bytes=%s\nupdated=%s\nversion=%s\nmerged_sha=%s\nmerged_black=%s\nadded=%s\nremoved=%s\nchecked_at=%s\ndegraded=%s\nsources_sha=%s\n' \
+        "$FIRST_SHA" "$seed_sha" "$PACKAGE_BYTES" "$FIRST_UPDATED" \
+        "$FIRST_VERSION" "$merged_sha" "$merged_black" "$FIRST_ADDED" \
+        "$FIRST_REMOVED" "$now_ts" "$degraded" "$sources_sha" \
+        > "$STATE.tmp.$$" && mv -f "$STATE.tmp.$$" "$STATE"
     "$ENGINE" --fsync "$STATE" "$DATA" "$STATS" 2>/dev/null
 fi
+write_sync_status "$degraded" "${degraded_reason:-ok}"
 echo "update: $PROFILE 规则已更新（黑名单 $merged_black）"
 exit 0

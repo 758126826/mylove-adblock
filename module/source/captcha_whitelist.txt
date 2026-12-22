@@ -1,17 +1,32 @@
-# My Love 验证码防误杀白名单（2026-12-22 审计实测后加入）
-# 只放行验证码功能域名；设备指纹/PCDN/日志类（易盾 ac.dun.163.com、
-# fp-upload.dun.163.com，数美 fp-it.fengkongcloud.com，极验 log.geetest.com）
-# 不在此列，维持拦截。云规则双档与种子合并时必须带上本文件，
-# 每周云规则更新后逐项 --check-domain 验证不被拦。
+# My Love 验证码/一键登录防误杀白名单（2026-12-22 审计实测后加入，
+# v3.1 升 $important 并扩确证兄弟子域 P1-12/P1-18）
+# 优先级：important 白 > important 黑 > 普通白 > 普通黑。普通白会被
+# $important 黑名单压过，验证码功能域名必须用 important 白才真优先。
+# 只放行验证码/一键登录功能域名；设备指纹/PCDN/日志类（易盾
+# ac.dun.163.com、fp-upload.dun.163.com，数美 fp-it.fengkongcloud.com，
+# 极验 log.geetest.com）不在此列，维持拦截。
+# 云规则双档与种子合并时必须带上本文件；发布前核心域名门禁
+# （server/check_core.py + data/core_domains.txt）逐项验证不被拦。
 # MobTech 秒验（一键登录）+ 短信验证码 SMSSDK
-@@verify.mob.com
-@@sms.mob.com
+@@||verify.mob.com^$important
+@@||sms.mob.com^$important
 # 同盾行为验证码（脚本/校验/指纹 token；全量黑名单含 tongdun.net 父域）
-@@static.tongdun.net
-@@sphinx.tongdun.net
-@@fp.tongdun.net
-# hCaptcha 分析子域（官方 CSP 含 *.hcaptcha.com；全量黑名单含此条）
-@@a.hcaptcha.com
-
+@@||static.tongdun.net^$important
+@@||sphinx.tongdun.net^$important
+@@||fp.tongdun.net^$important
+# hCaptcha：a=分析、js=脚本、newassets=静态资源、imgs=图片
+# （官方 CSP 含 *.hcaptcha.com；全量黑名单含 a.hcaptcha.com，
+# 兄弟子域 v3.1 实测未被黑名单命中，预防性加白防换节点失效）
+@@||a.hcaptcha.com^$important
+@@||js.hcaptcha.com^$important
+@@||newassets.hcaptcha.com^$important
+@@||imgs.hcaptcha.com^$important
+# Cloudflare Turnstile 验证码
+@@||challenges.cloudflare.com^$important
+# 极验：static=脚本、gcaptcha4=校验（log.geetest.com 日志类不放行）
+@@||static.geetest.com^$important
+@@||gcaptcha4.geetest.com^$important
+# 网易易盾验证码静态资源（ac/fp-upload 指纹类不放行）
+@@||cstaticdun.126.net^$important
 # 极光认证（一键登录；轻量/全量黑名单含 jiguang.cn 父域）
-@@verification.jiguang.cn
+@@||verification.jiguang.cn^$important

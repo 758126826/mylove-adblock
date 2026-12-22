@@ -8,8 +8,10 @@
 #   其它平台/自编译 zig 哈希必然不同：用 ZIG_SHA256=<你的哈希> 覆盖，
 #   或 SKIP_ZIG_HASH=1 跳过哈希（仍校验版本号必须为 0.13.0）。
 # 种子规则：data/seed_source.txt（17129 条源清单，来源与许可证见 NOTICE）
-#   经引擎 --merge-rules 后缀最小化去重生成 module/seed_rules.txt（13209 条），
-#   条数不符直接报错，防止种子被误改后静默出包。
+#   加 data/ 三类白名单（$important）与 PCDN 黑名单，经引擎
+#   --merge-rules 后缀最小化去重生成 module/seed_rules.txt
+#   （黑 13213 条 / 白 30 条，v3.1 实数），条数不符直接报错，
+#   防止种子被误改后静默出包。生成后跑核心域名门禁（种子档）。
 set -e
 cd "$(dirname "$0")"
 
@@ -17,7 +19,8 @@ ZIG_VERSION="0.13.0"
 # 实测：zig-linux-x86_64-0.13.0 官方包内 zig 二进制的 sha256（2026-12-22 本地实测）
 ZIG_SHA256_DEFAULT="7f9e3a661e909d5188d1b8b14f082b98a19c323a30d43bfdd1b2893ed37273e0"
 SEED_SOURCE_COUNT=17129
-SEED_EXPECTED_BLACK=13215
+SEED_EXPECTED_BLACK=13213
+SEED_EXPECTED_WHITE=30
 
 ZIG="${ZIG:-./tools/zig/zig}"
 if [ ! -x "$ZIG" ]; then
@@ -71,8 +74,10 @@ else
 fi
 cp src/vendor/* module/source/vendor/ 2>/dev/null || true
 cp LICENSE NOTICE module/ 2>/dev/null || true
+ML_VER="$(grep -E '^version=' module/module.prop | cut -d= -f2 | sed 's/^v//')"
+case "$ML_VER" in ''|*[!0-9.]*) echo "错误：module.prop version 异常：$ML_VER" >&2; exit 1 ;; esac
 "$ZIG" cc -target aarch64-linux-musl -static -O2 -s -Wall -Wextra \
-    -o module/young_hosts src/engine.c
+    -DML_VERSION="\"$ML_VER\"" -o module/young_hosts src/engine.c
 chmod 755 module/young_hosts
 
 # 种子规则：只用仓库内 data/seed_source.txt，克隆仓库即可独立构建
@@ -82,7 +87,7 @@ if [ "$src_count" != "$SEED_SOURCE_COUNT" ]; then
     exit 1
 fi
 CC="${CC:-cc}"
-"$CC" -O2 -Wall -Wextra -o build/young_hosts_x86 src/engine.c
+"$CC" -O2 -Wall -Wextra -DML_VERSION="\"$ML_VER\"" -o build/young_hosts_x86 src/engine.c
 ./build/young_hosts_x86 --merge-rules --out module/seed_rules.txt \
     --stats build/seed_stats.txt data/seed_source.txt data/captcha_whitelist.txt data/image_cdn_whitelist.txt data/functional_whitelist.txt data/pcdn_blacklist.txt
 seed_black="$(grep -vc -e '^#' -e '^$' -e '^@@' module/seed_rules.txt)"
@@ -91,5 +96,15 @@ if [ "$seed_black" != "$SEED_EXPECTED_BLACK" ]; then
     echo "若确属规则源更新，请同步修改 build.sh 的 SEED_* 常量与 NOTICE/说明文档。" >&2
     exit 1
 fi
-echo "种子规则：源 $src_count 条 -> 后缀最小化 $seed_black 条"
+seed_white="$(grep -c '^@@' module/seed_rules.txt)"
+if [ "$seed_white" != "$SEED_EXPECTED_WHITE" ]; then
+    echo "错误：种子白名单应为 $SEED_EXPECTED_WHITE 条，实际 $seed_white 条，拒绝出包。" >&2
+    exit 1
+fi
+echo "种子规则：源 $src_count 条 -> 后缀最小化黑 $seed_black 条 / 白 $seed_white 条"
+# 核心域名门禁（种子档）：微信/支付/银行/验证码等不得被种子误拦
+if command -v python3 >/dev/null 2>&1 && [ -f server/check_core.py ]; then
+    python3 server/check_core.py module/seed_rules.txt || {
+        echo "错误：核心域名门禁未过，拒绝出包" >&2; exit 1; }
+fi
 command -v file >/dev/null 2>&1 && file module/young_hosts || true

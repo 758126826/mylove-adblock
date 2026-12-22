@@ -40,6 +40,7 @@ try{ var _t = localStorage.getItem("ml-theme");
   --red:#d6455a; --red-soft:rgba(214,69,90,.11);
   --amber:#b97a12; --amber-soft:rgba(217,164,65,.16);
   --shadow:0 8px 24px rgba(231,84,128,.10); --ambient-glow:rgba(247,168,184,.45);
+  --press1:#c2185b; --press2:#8e0e3f;
 }
 :root[data-theme="dark"]{
   --bg:#1b1317; --orb:#3a2129; --card:rgba(44,31,37,.92); --card2:#31232a;
@@ -79,8 +80,10 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
    全局按下态兜底每个可点击按钮（含一键上传/下拉/导航/动态按钮），
    选中态指示（nav/choice/开关）另行保留。 */
 button{transition:background .15s,color .15s,box-shadow .15s,transform .1s}
-button:active:not(:disabled){background:linear-gradient(135deg,var(--pink),var(--pink2))!important;
-  color:var(--on-accent)!important;box-shadow:0 8px 20px rgba(231,84,128,.32);transform:scale(.98)}
+/* 按下态不用 !important（P1-9）：靠特异性，逐风格 --press1/2
+   深色停靠点保证白字对比度 >=4.5（深浅色同一组按下色） */
+button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var(--press2));
+  color:#fff;box-shadow:0 8px 20px rgba(231,84,128,.32);transform:scale(.98)}
 /* 顶部品牌区：小图标 + 小名字 */
 .topbar{display:flex;align-items:center;gap:10px;margin:2px 2px 20px}
 .brand-icon{width:36px;height:36px;border-radius:10px;overflow:hidden;flex:none;
@@ -116,7 +119,7 @@ button:active:not(:disabled){background:linear-gradient(135deg,var(--pink),var(-
    仅点击瞬间（:active）与同步进行中（.syncing）变色，完成恢复默认 */
 .actions button{background:var(--soft);color:var(--text);transition:background .18s,color .18s,box-shadow .18s}
 .actions button:active:not(:disabled),#btnSync.syncing,#btnSync2.syncing{
-  background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
+  background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.32)}
 /* 分区标题 */
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;margin:18px 2px 10px}
@@ -176,7 +179,7 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .btns button{padding:11px 20px;border-radius:14px;background:var(--soft);border:1px solid var(--line)}
 .btns button{color:var(--text);transition:background .18s,color .18s,box-shadow .18s}
 .btns button:active:not(:disabled),.btns button.syncing,.btns button.pressing,.pickbtn:active,.netpick:active,#btnTheme:active,[data-topwhite]:active,[data-del]:active,#btnRetry:active,#btnMoreApps:active{
-  background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
+  background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
 /* v2.8 按键颜色：全部按钮默认态（未按时）颜色，按下变色/完成恢复不变 */
 :root{--user-btn:var(--soft);--user-btn-text:var(--text)}
@@ -224,7 +227,7 @@ nav{position:fixed;left:50%;transform:translateX(-50%);width:max-content;
   box-shadow:var(--shadow);backdrop-filter:blur(12px);z-index:50;pointer-events:auto}
 nav button{border-radius:99px;padding:11px 15px;min-height:46px;background:transparent;
   white-space:nowrap;font-size:13.5px;touch-action:manipulation}
-nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
+nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 6px 16px rgba(231,84,128,.3)}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(20px);
   background:var(--text);color:var(--bg);padding:10px 18px;border-radius:99px;opacity:0;
@@ -233,15 +236,15 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 /* ===== 界面风格（v1.6 五套）①jade 白玉嫩粉 ②material ③miuix ④aurora 极光 ⑤glass 透明反光玻璃（默认） ===== */
 :root{--radius:20px;--on-accent:#fff}
 .hero,.card{border-radius:var(--radius)}
-:root[data-style="material"]{--bg:#f6f2fa;--orb:#e9defc;--card:#ffffff;--card2:#f1ebfa;--soft:#efe9f8;--text:#1d1b20;--muted:#4f4a5a;--line:rgba(103,80,164,.16);--pink:#6750a4;--pink2:#9a82db;--pink-soft:rgba(103,80,164,.12);--shadow:0 1px 3px rgba(29,27,32,.10),0 4px 14px rgba(29,27,32,.06);--radius:24px}
+:root[data-style="material"]{--press1:#5e35b1;--press2:#4527a0;--bg:#f6f2fa;--orb:#e9defc;--card:#ffffff;--card2:#f1ebfa;--soft:#efe9f8;--text:#1d1b20;--muted:#4f4a5a;--line:rgba(103,80,164,.16);--pink:#6750a4;--pink2:#9a82db;--pink-soft:rgba(103,80,164,.12);--shadow:0 1px 3px rgba(29,27,32,.10),0 4px 14px rgba(29,27,32,.06);--radius:24px}
 :root[data-style="material"][data-theme="dark"]{--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#c9c0da;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}
 @media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]){--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#c9c0da;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}}
-:root[data-style="miuix"]{--bg:#f2f2f7;--orb:#ffe3ec;--card:#ffffff;--card2:#f7f7fa;--soft:#f4f4f8;--text:#1c1c1e;--muted:#55555e;--line:rgba(0,0,0,.06);--pink:#ff5c8a;--pink2:#ff9eb8;--pink-soft:rgba(255,92,138,.12);--shadow:0 10px 30px rgba(0,0,0,.07);--radius:28px}
+:root[data-style="miuix"]{--press1:#c2185b;--press2:#8e0e3f;--bg:#f2f2f7;--orb:#ffe3ec;--card:#ffffff;--card2:#f7f7fa;--soft:#f4f4f8;--text:#1c1c1e;--muted:#55555e;--line:rgba(0,0,0,.06);--pink:#ff5c8a;--pink2:#ff9eb8;--pink-soft:rgba(255,92,138,.12);--shadow:0 10px 30px rgba(0,0,0,.07);--radius:28px}
 :root[data-style="miuix"][data-theme="dark"]{--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#c7c7cc;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}
 @media (prefers-color-scheme:dark){:root[data-style="miuix"]:not([data-theme="light"]){--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#c7c7cc;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}}
 :root[data-style="miuix"] .choice,:root[data-style="miuix"] .metric{border-radius:22px}
 :root[data-style="miuix"] .actions button{border-radius:20px}
-:root[data-style="aurora"]{--bg:#f3eafd;--orb:#ffc7dd;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(243,234,253,.92);--text:#33244d;--muted:#57447a;--line:rgba(147,100,220,.25);--pink:#a61e7e;--pink2:#7b5cff;--pink-soft:rgba(194,67,158,.14);--shadow:0 12px 32px rgba(123,92,255,.22);--radius:24px}
+:root[data-style="aurora"]{--press1:#a61e7e;--press2:#5e35b1;--bg:#f3eafd;--orb:#ffc7dd;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(243,234,253,.92);--text:#33244d;--muted:#57447a;--line:rgba(147,100,220,.25);--pink:#a61e7e;--pink2:#7b5cff;--pink-soft:rgba(194,67,158,.14);--shadow:0 12px 32px rgba(123,92,255,.22);--radius:24px}
 :root[data-style="aurora"][data-theme="dark"]{--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,32,66,.94);--card2:#302a52;--soft:rgba(52,44,88,.92);--text:#f2ecff;--muted:#d6c9f5;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}
 @media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]){--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,32,66,.94);--card2:#302a52;--soft:rgba(52,44,88,.92);--text:#f2ecff;--muted:#d6c9f5;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}}
 :root[data-style="aurora"] body{background:linear-gradient(150deg,#ffd6e8 0%,#d9c8ff 38%,#b8ecff 72%,#ffe9f4 100%) fixed}
@@ -251,7 +254,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
    高光盖字+粉字压紫底=看不到字。改法：卡片近不透明（浅 .94/深 .90），
    镜面弧只留右上边缘点缀不进文字区，背景极光压暗衬字，
    正文/辅文对比度实测 ≥8.9（WCAG AAA），按钮爱心橙红保留。 */
-:root[data-style="glass"]{--bg:#f7eef7;--orb:#ffc9d9;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(250,240,250,.94);--text:#241536;--muted:#55406e;--line:rgba(109,40,217,.16);--pink:#c2185b;--pink2:#7c3aed;--pink-soft:rgba(194,24,91,.10);--shadow:0 14px 34px rgba(76,29,149,.16),inset 0 1px 0 rgba(255,255,255,.95);--radius:26px}
+:root[data-style="glass"]{--press1:#bf360c;--press2:#c2185b;--bg:#f7eef7;--orb:#ffc9d9;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(250,240,250,.94);--text:#241536;--muted:#55406e;--line:rgba(109,40,217,.16);--pink:#c2185b;--pink2:#7c3aed;--pink-soft:rgba(194,24,91,.10);--shadow:0 14px 34px rgba(76,29,149,.16),inset 0 1px 0 rgba(255,255,255,.95);--radius:26px}
 :root[data-style="glass"][data-theme="dark"]{--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}}
 :root[data-style="glass"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,92,140,.55)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%) fixed}
@@ -265,7 +268,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 :root[data-style="glass"] .hero>*,:root[data-style="glass"] .card>*,:root[data-style="glass"] .choice>*{position:relative}
 :root[data-style="glass"] .metric{border-radius:20px}
 :root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button{border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 8px 20px rgba(76,29,149,.18)}
-:root[data-style="glass"] .actions button:active:not(:disabled),:root[data-style="glass"] #btnSync.syncing,:root[data-style="glass"] .btns button:active:not(:disabled),:root[data-style="glass"] .btns button.syncing,:root[data-style="glass"] nav button.active{background:linear-gradient(135deg,#e65100 0%,#d63a00 48%,#c2185b 100%);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 10px 24px rgba(214,58,0,.35)}
+:root[data-style="glass"] .actions button:active:not(:disabled),:root[data-style="glass"] #btnSync.syncing,:root[data-style="glass"] .btns button:active:not(:disabled),:root[data-style="glass"] .btns button.syncing,:root[data-style="glass"] nav button.active{background:linear-gradient(135deg,var(--press1) 0%,var(--press2) 100%);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 10px 24px rgba(214,58,0,.35)}
 :root[data-style="glass"] nav{border-radius:999px;overflow:hidden;
   backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25);
   box-shadow:0 16px 38px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.35)}
@@ -331,6 +334,20 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
   *,*:before,*:after{animation:none!important;transition:none!important}}
 .wrap{padding-top:18px}
 .hero{padding:22px}
+/* 按键颜色覆盖 choice/nav/保存类/下拉/主题按钮（选中态除外，
+   选中仍用按下色/强调色区分）；保存类进行中 .pressing 通用三态 */
+.choice:not(.active),nav button:not(.active),.netopt:not(.active),#btnTheme{
+  background:var(--user-btn);color:var(--user-btn-text)}
+.choice:not(.active) span{color:inherit;opacity:.78}
+.choice:not(.active) .count{color:inherit;opacity:1}
+button.pressing:not(:disabled),button.syncing:not(:disabled){
+  background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
+  box-shadow:0 8px 20px rgba(231,84,128,.3)}
+.mini-white{background:var(--green-soft);color:var(--green);
+  padding:5px 12px;border-radius:99px;font-size:12px;flex:none}
+.mini-del{background:var(--red-soft);color:var(--red);
+  padding:8px 14px;border-radius:10px;flex:none}
+.swatch:active:not(:disabled){outline:2.5px solid var(--press1);outline-offset:2.5px}
 .sec-head{margin:22px 2px 10px}
 .card{margin:12px 0}
 </style>
@@ -373,7 +390,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     <div class="choices">
       <button class="choice" id="profileLight" data-act aria-label="切换到轻量规则">
         <b>轻量规则</b><span>国内软件/弹窗广告，种子兜底，可云同步</span>
-        <span class="count" id="lightCount">13,209 条</span></button>
+        <span class="count" id="lightCount">读取中</span></button>
       <button class="choice" id="profileFull" data-act aria-label="切换到全量规则">
         <b>全量规则</b><span>多源合并去重，覆盖更完整，推荐</span>
         <span class="count" id="fullCount">同步后生效</span></button>
@@ -398,8 +415,12 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         <div class="d">默认关。开启丢弃 TCP/UDP 853，防加密 DNS 绕过拦截；<b>会断掉系统「私人 DNS」</b>，开了私人 DNS 的手机可能解析变慢或报错，慎开。</div></div>
         <label class="switch"><input type="checkbox" id="swDot" data-act aria-label="阻止 DoT 私人 DNS"><i></i></label></div>
       <div class="row"><div><div class="t">阻止 DoH/DoT 绕过</div>
-        <div class="d">默认开：拦已知公共 DoH/DoT 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dot.pub、dns.alidns.com 等 46 个），让走域名找加密 DNS 的应用回退普通 DNS 被拦截。系统私人 DNS 若填了这些主机名会被一并拦下，自己在用加密解析的关掉，或用 @@域名 单独放行；硬编码 IP 的应用仍拦不到。</div></div>
+        <div class="d" id="dohDesc">默认开：拦已知公共 DoH/DoT 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dot.pub、dns.alidns.com 等 49 个），让走域名找加密 DNS 的应用回退普通 DNS 被拦截。<b>私人 DNS 风险：系统「私人 DNS」若填了这些主机名会被一并拦下，私人 DNS 将失效/解析报错</b>；自己在用私人 DNS 的请关掉本开关，或用 @@域名 单独放行该主机名。硬编码 IP 的应用仍拦不到。</div></div>
         <label class="switch"><input type="checkbox" id="swDoh" data-act aria-label="阻止 DoH/DoT 绕过"><i></i></label></div>
+      <div class="btns" id="pdnsActions" style="display:none">
+        <button id="btnPdnsAllow">一键 @@ 放行私人 DNS 主机名</button>
+        <button id="btnPdnsOff">关掉阻止 DoH/DoT 开关</button>
+      </div>
       <div class="row"><div><div class="t">TCP DNS 严格模式</div>
         <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
@@ -407,7 +428,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         <div class="d">默认开：额外拦公众号文章广告位/小程序激励广告所用的广告专用域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com）。公众号文章域名不拦、阅读不受影响；小程序激励广告/公众号广告位可能空白。与文章同域名下发的图文广告 DNS 层无法区分，拦不了（见说明）。</div></div>
         <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
-        <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉。日志只存本机，不上传。</div></div>
+        <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
       <div class="row"><div><div class="t">拦截响应</div>
         <div class="d" id="respDesc">返回 0.0.0.0 / ::</div></div>
@@ -443,8 +464,8 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
   <section class="page" id="page-custom" aria-label="手动添加规则">
     <div class="card pad">
       <h2>手动添加规则</h2>
-      <p>输入域名，一键加入黑名单（拦截）或白名单（放行）。保存后立即重载生效，
-        轻量/全量两档都适用。</p>
+      <p>输入域名，一键加入黑名单（拦截）或白名单（放行，白名单自动升为
+        $important，压过黑名单）。保存后立即重载生效，轻量/全量两档都适用。</p>
       <div style="height:10px"></div>
       <input type="text" id="quickDomain" placeholder="例：ads.example.com"
         aria-label="要添加的域名" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -462,8 +483,8 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     </div>
     <div class="card pad">
       <h2>批量导入 / 编辑全部</h2>
-      <p>一行一条，支持纯域名、||domain^、@@ 白名单、hosts 格式（0.0.0.0 域名），
-        可直接粘贴多行。</p>
+      <p>一行一条，支持纯域名、||domain^、@@ 白名单（保存时自动升 $important）、
+        hosts 格式（0.0.0.0 域名），可直接粘贴多行。注释行（# 开头）会保留。</p>
       <div class="errbox" id="customErr2" style="display:none"></div>
       <textarea id="customText2" spellcheck="false" aria-label="自定义规则批量编辑框"
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com&#10;||tracker.example.net^"></textarea>
@@ -476,7 +497,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     <div class="card pad">
       <h2><span class="chip" data-tone="teal" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></span>域名测试</h2>
       <p>输入域名查当前规则会不会拦、命中哪条。误杀时把域名加 @@ 白名单即可放行
-        （后缀匹配：命中父域名时其全部子域名都会被拦）。</p>
+        （自动升 $important，压过黑名单；后缀匹配：命中父域名时其全部子域名都会被拦）。</p>
       <div style="height:10px"></div>
       <input type="text" id="checkDomain" placeholder="例：ads.example.com"
         aria-label="要测试的域名" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -488,7 +509,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/><circle cx="18.5" cy="18" r="2.4"/></svg></span>自定义规则</h2>
-      <p>一行一个域名；@@ 开头为白名单（压过普通黑名单；极少数上游 $important 黑名单除外）；也支持 hosts 格式（0.0.0.0 域名）。轻量/全量两档都生效。</p>
+      <p>一行一个域名；@@ 开头为白名单（保存时自动升为 $important，压过黑名单，含上游 $important 黑名单）；也支持 hosts 格式（0.0.0.0 域名）。轻量/全量两档都生效，注释行会保留。</p>
       <div class="errbox" id="customErr" style="display:none"></div>
       <textarea id="customText" spellcheck="false" aria-label="自定义规则编辑框"
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com"></textarea>
@@ -552,9 +573,12 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
-      <p>格式：名称|地址|类型。同步只更新当前档位：轻量档同步轻量云规则（国内口径），全量档同步全量云规则，互不影响、不自动切换。
-        自有服务器清单带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用；
-        上游公共源为 HTTPS 回退。</p>
+      <p>格式：名称|地址|类型。同步只更新当前档位，<b>点同步时合并生效</b>：
+        轻量档合并全部轻量清单源 + 自加规则列表（raw）源；全量档合并全部全量清单源 + 自加 raw 源，
+        合并去重后替换当前档规则（默认上游 raw 只在全量清单全失败时回退，并有防降级门槛）。
+        清单源带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用。
+        <b>警告：raw 源无签名校验，其白名单可放行任意域名；http 明文源可被中间人篡改。
+        只添加可信源，优先 https。</b></p>
       <div class="setrow"><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5a7 7 0 0 1 12-4.6"/><path d="M19 11.5a7 7 0 0 1-12 4.6"/><path d="M17.5 3v5h-5"/><path d="M6.5 21v-5h5"/></svg></span>
         <div class="grow"><div class="t">自动更新网络</div>
         <div class="d">自动更新在所选网络下按当前档位进行；手动点同步不受限。先拉几百字节清单比对，无变化不下载（轻量包约 0.2MB，全量包约 3.1MB）。</div></div>
@@ -578,21 +602,24 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="btns">
         <button id="btnAddSource" data-act aria-label="一键添加规则源">一键添加规则源</button>
       </div>
-      <p>粘贴链接点添加：自动识别类型（清单/轻量清单/规则列表）、校验打得开且格式对、去重后保存。
-        规则列表源在全量档同步时合并，轻量档只用轻量清单源。</p>
+      <p>粘贴链接点添加，自动识别类型（清单/轻量清单/规则列表）、校验打得开且格式对、去重后保存；
+        保存后点「立即同步」合并生效（自加规则列表源两档都合并，清单源按档位合并）。
+        raw/http 源未签名，添加前确认来源可信。</p>
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
       <div class="btns">
         <button id="btnSaveSources" data-act aria-label="保存更新源">保存更新源</button>
         <button id="btnSync2" data-act aria-label="立即同步当前档位规则">立即同步</button>
         <button id="btnReload" data-act aria-label="重载引擎">重载引擎</button>
+        <button id="btnRollbackRules" data-act aria-label="回退到上一版规则">回退上一版规则</button>
       </div>
+      <p id="rollbackNote" style="margin-top:8px">新版规则误杀严重时可回退到同步前的上一版（同步过一次后才有备份）。回退后与云端版本不一致，自动同步会暂停防坏规则装回；手动点同步即恢复云端最新。</p>
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="amber" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg></span>流量日志查看</h2>
-      <p>日志含全部查询域名，属隐私信息，只存本机。排查完建议关掉流量日志开关。</p>
+      <p>日志含全部查询域名，属隐私信息，只存本机。查看/复制只取<b>最后 64KB</b>，复制前会弹窗提醒确认。排查完建议关掉流量日志开关（开启满 24 小时也会自动关）。</p>
       <div class="btns">
         <button id="btnViewLog" data-act aria-label="查看流量日志">查看日志</button>
-        <button id="btnCopyLog" data-act aria-label="复制全部流量日志">复制日志</button>
+        <button id="btnCopyLog" data-act aria-label="复制流量日志最后64KB">复制日志（最后64KB）</button>
         <button id="btnClearLog" data-act aria-label="清除流量日志">清除日志</button>
       </div>
       <div class="console" id="logView" aria-label="流量日志内容"></div>
@@ -606,7 +633,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         <button id="btnDiagCopy" aria-label="复制全部诊断内容">复制诊断</button>
         <button id="btnSelfcheck" aria-label="一键上传问题到服务器">一键上传问题</button>
       </div>
-      <p style="margin-top:6px">点「一键上传问题」只弹出对话框填写问题；点发送时才复制诊断，并与问题说明一起上传脱敏诊断（不含流量日志域名与个人信息），验证属实立刻修复发版。</p>
+      <p style="margin-top:6px">点「一键上传问题」只弹出对话框填写问题；点发送时才收集诊断，并与问题说明一起上传（不含流量日志域名）。<b>如实说明：上传走未加密的 HTTP 明文</b>（暂无域名做 HTTPS），途中可能被看到；服务器会记录你的 IP 地址用于防滥用，报告保留 90 天后自动删除。不想上传可点对话框「不上传，只复制诊断」自己发。</p>
       <div class="console" id="diagView" style="margin-top:10px;user-select:text;-webkit-user-select:text"
         aria-label="诊断信息">点「刷新诊断」查看</div>
     </div>
@@ -631,7 +658,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 <div id="issueDialog" role="dialog" aria-label="上传问题" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
   <div style="width:100%;max-width:420px;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
     <h3 style="margin:0 0 6px">说明存在的问题</h3>
-    <p style="margin:0 0 10px;opacity:.75">诊断正在后台收集并自动复制，发送时与说明一起上传，便于定位。</p>
+    <p style="margin:0 0 10px;opacity:.75">点发送时才收集诊断并复制到剪贴板，与说明一起上传。上传走未加密 HTTP 明文，服务器记录 IP 防滥用，报告保留 90 天自动删除；不含流量日志域名。不想上传可关闭或只复制诊断。</p>
     <select id="issueCat" aria-label="问题分类" style="width:100%;margin-bottom:10px;box-sizing:border-box">
       <option value="广告没拦住">广告没拦住</option>
       <option value="引擎/自启异常">引擎/自启异常</option>
@@ -643,6 +670,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     <textarea id="issueDesc" rows="4" maxlength="500" placeholder="请说明存在的问题（如：酷安开屏广告还在、重启后没自启）" aria-label="问题说明" style="width:100%;box-sizing:border-box"></textarea>
     <div class="btns" style="margin-top:12px">
       <button id="btnIssueSend" aria-label="发送问题">发送</button>
+      <button id="btnIssueCopyOnly" aria-label="不上传只复制诊断">不上传，只复制诊断</button>
       <button id="btnIssueCancel" aria-label="取消上传">取消</button>
     </div>
   </div>
@@ -659,6 +687,11 @@ let state = {scope:"global", profile:"light"};
 let apps = [], appsLoaded = false, appRenderLimit = 100, busy = false, lastCheckDomain = "";
 let settingsLoaded = {custom:false, sources:false};
 let editorDirty = {custom:false, sources:false, custom2:false};
+/* 编辑脏标记顶层注册（P1-4）：旧版误嵌在主题按钮 onclick 内，
+   没点过深浅切换前编辑不标脏，切页回来被文件内容覆盖丢失。 */
+$("#customText").addEventListener("input", () => { editorDirty.custom = true; });
+$("#customText2").addEventListener("input", () => { editorDirty.custom2 = true; });
+$("#sourcesText").addEventListener("input", () => { editorDirty.sources = true; });
 let previewMode = false;
 /* 底部导航最先绑定（v1.3 真机修复）：不依赖后续任何初始化/状态请求，
    点击立即切换页面，数据加载异步进行，绝不被状态轮询或忙碌禁用阻塞。 */
@@ -700,6 +733,32 @@ function log(m){
   c.dataset.ready = "1";
   c.scrollTop = c.scrollHeight;
 }
+/* 复制并如实返回成败：execCommand 返回值必须检查（P2 假成功） */
+async function copyText(text){
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch(e){ /* 落到 execCommand 兜底 */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return !!ok;
+  } catch(e){ return false; }
+}
+function setBtnBusy(btn, on){
+  if (!btn) return;
+  btn.classList.toggle("pressing", !!on);
+  btn.setAttribute("aria-busy", on ? "true" : "false");
+  if (on){ btn.dataset.wasDisabled = btn.disabled ? "1" : ""; btn.disabled = true; }
+  else btn.disabled = btn.dataset.wasDisabled === "1";
+}
 async function exec(cmd){
   if (typeof ksu !== "undefined" && ksu.exec){
     const r = await ksu.exec(cmd);
@@ -713,9 +772,22 @@ async function exec(cmd){
   }
   throw new Error("preview");
 }
+/* 按命令超时（P1-5）：同步后端预算锁等+下载约 300s，启动约 45s，
+   普通命令 30s。旧版固定 30s 会在网络差时假失败、后端还在跑。 */
+function ctlTimeoutMs(args){
+  const cmd = String(args).trim().split(/\s+/)[0];
+  if (cmd === "sync" || cmd === "sync-auto") return 320000;
+  if (cmd === "start" || cmd === "rollback-rules" || cmd === "upload-issue" ||
+      cmd === "add-source" || cmd === "selfcheck") return 60000;
+  return 30000;
+}
+window.__ctlTimeoutMs = ctlTimeoutMs;
 async function ctl(args){
+  const timeoutMs = ctlTimeoutMs(args);
   const r = await Promise.race([exec("sh " + CTL + " " + args),
-    new Promise((_, rej) => setTimeout(() => rej(new Error("ctl 执行超时")), 30000))]);
+    new Promise((_, rej) => setTimeout(() =>
+      rej(new Error("ctl 执行超时（" + Math.round(timeoutMs/1000) +
+        "秒，后台可能仍在执行，请稍后刷新状态确认）")), timeoutMs))]);
   const line = r.stdout.trim().split("\n").filter(Boolean).pop() || "";
   if (!line) throw new Error("ctl 无输出（退出码 " + r.code + "）" +
     (r.stderr ? "：" + r.stderr.trim().slice(0,120) : ""));
@@ -848,10 +920,10 @@ function updateSaveButtons(){
   $("#btnSaveSources").disabled = !settingsLoaded.sources;
 }
 
-const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:13209, white:0,
+const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:0, white:0,
   queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, block_doh:1, tcp_strict:0,
-  log:0, response:"zero", updated:0, profile:"light", light_black:13209,
-  full_black:237297, allow_count:0, block_count:0, update_network:"wifi", package_bytes:1887436,
+  log:0, response:"zero", updated:0, profile:"light", light_black:0,
+  full_black:0, allow_count:0, block_count:0, update_network:"wifi", package_bytes:0,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
@@ -888,6 +960,17 @@ async function refreshInner(){
       if (pending.has("scope")) fresh.scope = state.scope;
       if (pending.has("netmode")) fresh.update_network = state.update_network;
       state = fresh;
+      /* ui_style 从 ctl 配置读回（P2）：清了 localStorage 也能恢复，
+         ctl 为准并回写 localStorage 供下次首屏无闪烁。 */
+      if (fresh.ui_style && typeof applyStyle === "function" &&
+          document.documentElement.dataset.style !== fresh.ui_style){
+        applyStyle(fresh.ui_style, false);
+        try { localStorage.setItem("ml-style", fresh.ui_style); } catch(e){}
+      }
+      if (fresh.log_auto_off){
+        toast("流量日志已开启满 24 小时，已自动关闭");
+        log("流量日志开启满 24 小时，已自动关闭");
+      }
       if (fresh.ui_colors && !localStorage.getItem("ml-colors")){
         const parsed = {};
         String(fresh.ui_colors).split(",").forEach(kv => {
@@ -963,7 +1046,8 @@ function renderStatus(error){
     "。副作用：个别应用 HTTP/3 无回退时会变慢或失败，游戏/通话类 QUIC 流量也会被丢；异常时先关这个排查。";
   $("#profileLight").classList.toggle("active", !full);
   $("#profileFull").classList.toggle("active", full);
-  $("#lightCount").textContent = fmt(state.light_black || 13209) + " 条";
+  $("#lightCount").textContent = state.light_black
+    ? fmt(state.light_black) + " 条" : "同步后显示";
   $("#fullCount").textContent = state.full_black > (state.light_black || 0)
     ? fmt(state.full_black) + " 条" : "同步后生效";
   $("#scopeGlobal").classList.toggle("active", !appsMode);
@@ -973,6 +1057,24 @@ function renderStatus(error){
   $("#scopeDesc").textContent = appsMode
     ? "仅选中应用的直连 DNS 进入拦截，空名单表示全部旁路。系统代查的 DNS 分不清来源，可能拦不到。"
     : "默认处理全部 DNS；放行应用的直连流量绕过模块（系统代查的 DNS 分不清来源，放行可能不生效）。";
+  if (appsMode && state.scope_empty)
+    $("#scopeDesc").textContent += " ⚠ 当前拦截名单为空，全部应用旁路、不拦截，请到应用页勾选。";
+  const dohDesc = $("#dohDesc");
+  const pdnsAct = $("#pdnsActions");
+  if (pdnsAct) pdnsAct.style.display =
+    (state.private_dns_blocked && state.block_doh !== 0) ? "" : "none";
+  if (dohDesc && state.private_dns_mode === "hostname" && state.private_dns_hostname)
+    dohDesc.innerHTML = "默认开：拦已知公共 DoH/DoT 服务商域名（49 个）。" +
+      (state.private_dns_blocked
+        ? "<b>⚠ 系统私人 DNS 主机名 " + esc(state.private_dns_hostname) +
+          " 命中拦截名单</b>：私人 DNS 会被拦下失效。请选择下方一键 @@ 放行该主机名，或关掉本开关（不会静默自动放行）。"
+        : "<b>检测到系统私人 DNS 主机名 " + esc(state.private_dns_hostname) +
+          "</b>：不在拦截名单内，不受影响。") +
+      "硬编码 IP 仍拦不到。";
+  else if (dohDesc && state.private_dns_mode === "opportunistic")
+    dohDesc.innerHTML = "默认开：拦已知公共 DoH/DoT 服务商域名（49 个）。" +
+      "<b>检测到系统私人 DNS 为自动模式</b>：运营商下发的私人 DNS 主机名若在名单内会被拦下，" +
+      "可能解析变慢；异常时先关本开关排查。硬编码 IP 仍拦不到。";
   $("#scopeRowNote").textContent = fmt(appsMode ? state.block_count : state.allow_count)
     + (appsMode ? " 个拦截" : " 个放行");
   $("#appsTitle").textContent = appsMode ? "拦截应用" : "放行应用";
@@ -997,10 +1099,20 @@ function renderStatus(error){
     : "查询 " + fmt(state.queries) + " · 已拦截 " + fmt(state.blocked);
   renderNetMode();
   const mb = state.package_bytes ? (state.package_bytes/1048576).toFixed(2) + " MB" : "-";
-  $("#syncInfo").textContent = "上次同步：" +
-    (state.updated ? new Date(state.updated*1000).toLocaleString() : "尚未同步（全量为内置占位）")
+  $("#syncInfo").textContent = "上次同步（" + (full ? "全量" : "轻量") + "档）：" +
+    (state.updated ? new Date(state.updated*1000).toLocaleString()
+                   : "尚未同步（" + (full ? "全量为内置占位" : "使用内置种子") + "）")
     + (state.rules_version ? " · 规则版本 " + state.rules_version : "")
-    + " · 全量规则包 " + mb + " · 清单仅几百字节，无变化不下载";
+    + " · " + (full ? "全量" : "轻量") + "规则包 " + mb
+    + " · 清单仅几百字节，无变化不下载"
+    + (state.rolled_back ? " · 已回退上一版（与云端不一致，自动同步暂停，手动同步恢复云端最新）" : "")
+    + (state.sync_degraded ? " · ⚠ 上次同步降级：" + (state.sync_reason || "清单源不可用，已保留/回退规则") : "")
+    + (state.unsigned_sources ? " · 含 " + state.unsigned_sources + " 个未签名 raw 源" : "");
+  const rb = $("#btnRollbackRules");
+  if (rb){
+    rb.disabled = !state.prev_available;
+    rb.textContent = state.prev_available ? "回退上一版规则" : "回退上一版规则（无备份）";
+  }
   renderTop();
 }
 function renderTop(){
@@ -1017,30 +1129,44 @@ function renderTop(){
         const c = typeof t === "string" ? "" : (t.count != null ? t.count : (t.hits != null ? t.hits : ""));
         return '<div class="toprow"><span class="dom">' + esc(d) + '</span>' +
           (c === "" ? "" : '<span class="cnt">' + fmt(c) + " 次</span>") +
-          '<button type="button" data-topwhite="' + esc(d) + '" aria-label="把 ' +
-          esc(d) + ' 加入白名单" style="background:var(--green-soft);color:var(--green);' +
-          'padding:5px 12px;border-radius:99px;font-size:12px;flex:none">加白</button></div>';
+          '<button type="button" class="mini-white" data-topwhite="' + esc(d) +
+          '" aria-label="把 ' + esc(d) + ' 加入白名单">加白</button></div>';
       }).join("")
     : '<p style="padding:12px 0">暂无拦截记录。</p>';
   document.querySelectorAll("[data-topwhite]").forEach(b => b.onclick = async () => {
     await loadCustom();
-    const line = "@@" + b.dataset.topwhite;
-    if (customLines.includes(line)){ toast("白名单里已有 " + line); return; }
+    const line = "@@" + b.dataset.topwhite + "$important";
+    if (customLines.some(x => customKey(x) === customKey(line))){
+      toast("白名单里已有 " + b.dataset.topwhite); return; }
     customLines.push(line);
     await saveCustomLines("已加白名单并生效");
   });
 }
 
 let appsCacheLoaded = false;
+let appsLoadedAt = 0, appsVersion = 0;
+window.__appsRefreshCount = 0;
 let metaPollTimer = null;
 const iconCache = new Map();
+const ICON_CACHE_MAX = 200;
+function iconCacheSet(pkg, icon){
+  if (iconCache.has(pkg)) iconCache.delete(pkg);
+  iconCache.set(pkg, icon);
+  while (iconCache.size > ICON_CACHE_MAX)
+    iconCache.delete(iconCache.keys().next().value);  /* 上限防内存涨 */
+}
 async function loadApps(){
-  /* 先渲染缓存（秒开），后台刷新；首次无缓存才等待 */
+  /* 缓存 10 分钟内直接渲染，不每次进页重跑应用 API（P2 进页卡顿）；
+     过期才后台刷新，首次无缓存才等待。 */
+  if (appsCacheLoaded && Date.now() - appsLoadedAt < 600000){
+    renderApps(); return;
+  }
   if (appsCacheLoaded){ renderApps(); refreshApps(); return; }
   $("#appCount").textContent = "读取应用列表中…";
   await refreshApps();
 }
 async function refreshApps(){
+  window.__appsRefreshCount++;
   if (!hasBridge()){
     appsLoaded = true; appsCacheLoaded = true;
     apps = [{pkg:"com.android.settings",label:"设置",icon:"",allow:false,block:false,system:true},
@@ -1090,6 +1216,7 @@ async function refreshApps(){
       toast("应用列表读取失败，已禁止保存防误清空");
     }
   }
+  if (appsLoaded){ appsLoadedAt = Date.now(); appsVersion++; }
   appRenderLimit = Math.max(appRenderLimit, 100);
   renderApps();
 }
@@ -1140,6 +1267,7 @@ function renderApps(){
   /* v2.9: 同查询同模式点「加载更多」只追加新行，不重建已有 DOM/图标 */
   const listEl = $("#appList");
   const canAppend = lastAppRender.q === q && lastAppRender.key === key &&
+    lastAppRender.ver === appsVersion &&
     lastAppRender.shown > 0 && shown.length > lastAppRender.shown &&
     listEl.querySelectorAll(".app").length === lastAppRender.shown;
   if (canAppend){
@@ -1150,7 +1278,7 @@ function renderApps(){
     listEl.innerHTML = shown.map(rowHtml).join("") ||
       '<p style="color:var(--muted);padding:12px 0">无匹配应用</p>';
   }
-  lastAppRender = {q:q, key:key, shown:shown.length};
+  lastAppRender = {q:q, key:key, shown:shown.length, ver:appsVersion};
   document.querySelectorAll("#appList input").forEach(cb => cb.onchange = () => {
     const a = apps.find(x => x.pkg === cb.dataset.pkg);
     if (a) a[key] = cb.checked;   /* 勾选瞬间生效，保存时落盘 */
@@ -1166,7 +1294,7 @@ async function loadIconEl(el){
   try {
     const r = await ctl("get-icon " + pkg);
     if (r.ok && r.icon){
-      iconCache.set(pkg, r.icon);
+      iconCacheSet(pkg, r.icon);
       const img = document.createElement("img");
       img.className = "icon"; img.alt = ""; img.src = r.icon;
       el.replaceWith(img);
@@ -1262,6 +1390,7 @@ async function act(args, okMsg, opts){
   if (pending.has(key)) return null;
   if (!hasBridge()){ toast("预览模式，未连接引擎"); log("预览模式：未执行 " + args.split(" ")[0]); return null; }
   pending.add(key); busy = pending.size > 0;
+  if (opts.btn) setBtnBusy(opts.btn, true);  /* 保存类按钮进行中态 */
   if (opts.optimistic) opts.optimistic();   /* 界面瞬间响应，不等 ctl */
   try {
     let r = await ctl(args);
@@ -1285,6 +1414,7 @@ async function act(args, okMsg, opts){
     return null;
   } finally {
     pending.delete(key); busy = pending.size > 0;
+    if (opts.btn){ setBtnBusy(opts.btn, false); updateSaveButtons(); }
     scheduleRefresh();  /* 后台对账合并防抖，不阻塞点击 */
   }
 }
@@ -1345,9 +1475,6 @@ $("#btnTheme").onclick = () => {
   else delete document.documentElement.dataset.theme;
   themeLabel();
   if (typeof applyColors === "function") applyColors(false);
-$("#customText").addEventListener("input", () => { editorDirty.custom = true; });
-$("#customText2").addEventListener("input", () => { editorDirty.custom2 = true; });
-$("#sourcesText").addEventListener("input", () => { editorDirty.sources = true; });
 };
 themeLabel();
 
@@ -1441,9 +1568,14 @@ function applyColors(persist){
   if (uiColors.accent){ const g = guardAccent(uiColors.accent);
     uiColors.accent2 = mixHex(g, "#ffffff", .25);
     set("--pink", g); set("--pink2", uiColors.accent2);
-    set("--on-accent", onAccentText(g)); }
+    set("--on-accent", onAccentText(g));
+    /* 按下色守卫：自定义强调色压暗到白字对比 >=4.5 才作按下底 */
+    let press = uiColors.accent, pg = 0;
+    while (contrast(press, "#ffffff") < 4.5 && pg++ < 24)
+      press = mixHex(press, "#000000", .08);
+    set("--press1", press); set("--press2", mixHex(press, "#000000", .22)); }
   else { delete uiColors.accent2; set("--pink", ""); set("--pink2", "");
-    set("--on-accent", ""); }
+    set("--on-accent", ""); set("--press1", ""); set("--press2", ""); }
   if (uiColors.ambient){ const a = hexRgb(uiColors.ambient);
     set("--ambient", "rgba(" + a[0] + "," + a[1] + "," + a[2] + "," +
       (isDarkNow() ? ".38" : ".5") + ")");
@@ -1509,27 +1641,31 @@ document.querySelectorAll("[data-color-pick]").forEach(btn => {
 applyColors(false);
 
 
-$("#btnToggle").onclick = () => {
+$("#btnToggle").onclick = (e) => {
   const target = !state.running;
   act(target ? "start" : "stop", target ? "已启动" : "已停止", {
-    key: "toggle",
+    key: "toggle", btn: e.currentTarget,
     optimistic: () => { state.running = target; state.ready = target; renderStatus(""); },
     rollback: () => { state.running = !target; renderStatus(""); }
   });
 };
-$("#btnReload").onclick = () => act("reload", "已重载");
+$("#btnReload").onclick = (e) => act("reload", "已重载", {btn:e.currentTarget});
+$("#btnRollbackRules").onclick = (e) => {
+  if (!confirm("确定回退到上一版规则吗？\n\n回退后与云端版本不一致，自动同步会暂停（防坏规则重新装回）；手动点同步即恢复云端最新。再点一次回退可换回当前版。")) return;
+  act("rollback-rules", "已回退上一版规则并生效", {btn:e.currentTarget});
+};
 $("#btnRetry").onclick = () => refresh();
 $("#btnSync").onclick = doSync;
 $("#btnSync2").onclick = doSync;
-$("#profileLight").onclick = () => {
+$("#profileLight").onclick = (e) => {
   if (state.profile === "light"){ toast("已是轻量规则"); return; }
   act("set-profile light", "已切换轻量规则", {
-    key: "profile",
+    key: "profile", btn: e.currentTarget,
     optimistic: () => { state.profile = "light"; renderStatus(""); },
     rollback: () => { state.profile = "full"; renderStatus(""); }
   });
 };
-$("#profileFull").onclick = async () => {
+$("#profileFull").onclick = async (e) => {
   if (state.profile === "full"){ toast("已是全量规则"); return; }
   const synced = Number(state.updated || 0) > 0 &&
     Number(state.full_black || 0) > Number(state.light_black || 0);
@@ -1544,27 +1680,27 @@ $("#profileFull").onclick = async () => {
     }
   }
   act("set-profile full", "已切换全量规则", {
-    key: "profile",
+    key: "profile", btn: e.currentTarget,
     optimistic: () => { state.profile = "full"; renderStatus(""); },
     rollback: () => { state.profile = "light"; renderStatus(""); }
   });
 };
-$("#scopeGlobal").onclick = () => {
+$("#scopeGlobal").onclick = (e) => {
   if (state.scope === "global"){ toast("已是全局拦截"); return; }
   act("set-scope global", "已切换全局拦截", {
-    key: "scope",
+    key: "scope", btn: e.currentTarget,
     optimistic: () => { state.scope = "global"; renderStatus(""); renderApps(); },
     rollback: () => { state.scope = "apps"; renderStatus(""); renderApps(); }
   });
 };
-$("#scopeApps").onclick = () => {
+$("#scopeApps").onclick = (e) => {
   if (state.scope !== "apps" && !confirm(
     "切换到「按应用拦截」前请确认：\n\n" +
     "Android 多数应用的 DNS 由系统（netd）代查，引擎分不清是哪个应用查的，" +
     "按应用拦截对这类应用很可能拦不到，广告照样出；只有应用自己直连 DNS 时才准。\n\n" +
     "全局拦截最可靠。仍要切换到按应用拦截吗？")) return;
   act("set-scope apps", "已切换按应用拦截", {
-    key: "scope",
+    key: "scope", btn: e.currentTarget,
     optimistic: () => { state.scope = "apps"; renderStatus(""); renderApps(); },
     rollback: () => { state.scope = "global"; renderStatus(""); renderApps(); }
   });
@@ -1614,6 +1750,18 @@ $("#swDot").onchange = e => {
 $("#swDoh").onchange = e => switchAct(e.target,
   "set-doh " + (e.target.checked?1:0), "DoH 阻止设置已保存",
   v => { state.block_doh = v ? 1 : 0; });
+$("#btnPdnsAllow").onclick = async e => {
+  const host = state.private_dns_hostname; if (!host) return;
+  const text = unb64((await ctl("get-custom")).custom || "");
+  if (text.split(/\n/).some(l => ["@@" + host, "@@" + host + "$important", "@@||" + host + "^$important"].includes(l.trim()))) { toast("已放行 " + host); return; }
+  await act("set-custom " + b64(text.replace(/\n*$/, "\n") + "@@" + host + "\n"),
+    "已放行私人 DNS 主机名 " + host);
+  refresh();
+};
+$("#btnPdnsOff").onclick = async e => {
+  await act("set-doh 0", "已关掉阻止 DoH/DoT");
+  state.block_doh = 0; refresh();
+};
 $("#swTcpStrict").onchange = e => switchAct(e.target,
   "set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存",
   v => { state.tcp_strict = v ? 1 : 0; });
@@ -1621,7 +1769,7 @@ $("#swMpAd").onchange = e => switchAct(e.target,
   "set-mp-ad " + (e.target.checked?1:0), "公众号去广告加强已保存",
   v => { state.mp_ad = v ? 1 : 0; state.tencent_ad = state.mp_ad; state.wechat_ad = state.mp_ad; });
 $("#swLog").onchange = e => {
-  if (e.target.checked) toast("日志将记录全部查询域名，只存本机，排查完记得关");
+  if (e.target.checked) toast("日志将记录全部查询域名，只存本机，24 小时后自动关闭");
   switchAct(e.target, "set-log " + (e.target.checked?1:0), "日志设置已保存",
     v => { state.log = v ? 1 : 0; });
 };
@@ -1637,7 +1785,8 @@ $("#btnSaveApps").onclick = async () => {
   const key = state.scope === "apps" ? "block" : "allow";
   const list = apps.filter(a => a[key]).map(a => a.pkg).join("\n") + "\n";
   toast("正在保存名单…");
-  act("set-apps " + key + " " + b64(list), "名单已保存", {key:"save-apps"});
+  act("set-apps " + key + " " + b64(list), "名单已保存",
+    {key:"save-apps", btn:$("#btnSaveApps")});
 };
 function confirmSave(name, text){
   const lines = text.split("\n").filter(l => l.trim() && !l.trim().startsWith("#")).length;
@@ -1645,27 +1794,32 @@ function confirmSave(name, text){
     (lines === 0 ? "（内容为空，保存后将清空现有" + name + "！）" : "") +
     "，保存后立即生效。");
 }
-$("#btnSaveCustom").onclick = () => {
+$("#btnSaveCustom").onclick = (e) => {
   if (!settingsLoaded.custom){ toast("自定义规则未成功读取，已禁止保存"); return; }
   if (!confirmSave("自定义规则", $("#customText").value)) return;
-  act("set-custom " + b64($("#customText").value), "自定义规则已保存")
+  act("set-custom " + b64($("#customText").value), "自定义规则已保存",
+    {btn:e.currentTarget})
     .then(r => { if (r && r.ok) editorDirty.custom = false; });
 };
-$("#btnAddSource").onclick = () => {
+$("#btnAddSource").onclick = (e) => {
   const url = $("#sourceUrl").value.trim();
   if (!/^https?:\/\/[^\s|]+$/.test(url)){ toast("先粘贴 http/https 规则源链接"); return; }
-  act("add-source " + b64(url), "规则源已添加").then(r => {
+  if ((url.startsWith("http://") || !/manifest(-light)?\.json/.test(url)) &&
+      !confirm("这个源是 raw/http 未签名源：无签名校验，白名单可放行任意域名，http 还可被中间人篡改。确认来源可信并添加吗？")) return;
+  act("add-source " + b64(url), "规则源已添加", {btn:e.currentTarget}).then(r => {
     if (r && r.ok){
       $("#sourceUrl").value = "";
-      log("已添加规则源 " + (r.name || "") + "（" + (r.type || "") + "），点立即同步生效");
+      log("已添加规则源 " + (r.name || "") + "（" + (r.type || "") +
+        "），点立即同步合并生效" + (r.warning ? "。警告：" + r.warning : ""));
       editorDirty.sources = false; loadSettings();
     }
   });
 };
-$("#btnSaveSources").onclick = () => {
+$("#btnSaveSources").onclick = (e) => {
   if (!settingsLoaded.sources){ toast("更新源未成功读取，已禁止保存"); return; }
   if (!confirmSave("更新源", $("#sourcesText").value)) return;
-  act("set-sources " + b64($("#sourcesText").value), "更新源已保存")
+  act("set-sources " + b64($("#sourcesText").value), "更新源已保存",
+    {btn:e.currentTarget})
     .then(r => { if (r && r.ok) editorDirty.sources = false; });
 };
 
@@ -1713,8 +1867,8 @@ $("#btnAddWhite").onclick = () => {
     return;
   }
   const ta = $("#customText");
-  const line = "@@" + lastCheckDomain;
-  if (ta.value.split("\n").some(l => l.trim() === line)){
+  const line = "@@" + lastCheckDomain + "$important";
+  if (ta.value.split("\n").some(l => customKey(l) === customKey(line))){
     toast("白名单里已有 " + line);
     return;
   }
@@ -1726,8 +1880,23 @@ $("#btnAddWhite").onclick = () => {
 
 /* 手动添加规则页 */
 let customLines = [];
+let customComments = [];   /* 注释行单独保留，快速添加/删除不丢（P2） */
+function canonicalCustomLine(line){
+  const t = String(line).trim();
+  if (t.startsWith("@@") && !t.includes("$")) return t + "$important";
+  return t;
+}
+function customKey(line){
+  return canonicalCustomLine(line).replace(/\$important$/, "");
+}
 function parseCustom(text){
-  return text.split("\n").map(x => x.trim()).filter(x => x && !x.startsWith("#"));
+  return text.split("\n").map(x => x.trim())
+    .filter(x => x && !x.startsWith("#")).map(canonicalCustomLine);
+}
+function parseCustomFull(text){
+  const lines = text.split("\n");
+  customComments = lines.filter(x => x.trim().startsWith("#"));
+  return parseCustom(text);
 }
 function renderCustomList(){
   const el = $("#customList");
@@ -1737,9 +1906,8 @@ function renderCustomList(){
   el.innerHTML = customLines.length ? customLines.map((line, i) =>
     '<div class="app"><span class="meta"><span class="label">' + esc(line) + '</span>' +
     '<span class="pkg">' + (line.startsWith("@@") ? "白名单（放行）" : "黑名单（拦截）") +
-    '</span></span><button type="button" data-del="' + i +
-    '" aria-label="删除规则 ' + esc(line) + '" style="background:var(--red-soft);' +
-    'color:var(--red);padding:8px 14px;border-radius:10px">删除</button></div>'
+    '</span></span><button type="button" class="mini-del" data-del="' + i +
+    '" aria-label="删除规则 ' + esc(line) + '">删除</button></div>'
   ).join("") : '<p style="color:var(--muted);padding:8px 0">暂无自定义规则</p>';
   el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
     const removed = customLines.splice(Number(b.dataset.del), 1)[0];
@@ -1757,7 +1925,7 @@ async function loadCustom(){
   try {
     const text = unb64((await ctl("get-custom")).custom || "");
     if (!editorDirty.custom2 && !editorDirty.custom){
-      customLines = parseCustom(text);
+      customLines = parseCustomFull(text);
       $("#customText2").value = text;
       $("#customText").value = text;
     }
@@ -1772,7 +1940,9 @@ async function loadCustom(){
 }
 async function saveCustomLines(okMsg){
   if (!settingsLoaded.custom){ toast("自定义规则未读取成功，已禁止保存"); return null; }
-  const text = customLines.join("\n") + (customLines.length ? "\n" : "");
+  customLines = customLines.map(canonicalCustomLine);
+  const text = (customComments.length ? customComments.join("\n") + "\n" : "") +
+    customLines.join("\n") + (customLines.length ? "\n" : "");
   const r = await act("set-custom " + b64(text), okMsg || "自定义规则已保存并生效");
   if (r && r.ok){
     editorDirty.custom = false; editorDirty.custom2 = false;
@@ -1782,27 +1952,34 @@ async function saveCustomLines(okMsg){
   }
   return r;
 }
-async function quickAdd(white){
+async function quickAdd(white, btn){
   let d = $("#quickDomain").value.trim().toLowerCase()
     .replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
   if (!/^(?=.{1,253}$)[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(d)){
     toast("域名格式不对，例：ads.example.com"); return;
   }
-  const line = (white ? "@@" : "") + d;
-  if (customLines.includes(line)){ toast("已有这条规则：" + line); return; }
+  const line = white ? "@@" + d + "$important" : d;
+  if (customLines.some(x => customKey(x) === customKey(line))){
+    toast("已有这条规则：" + d); return; }
   customLines.push(line);
   renderCustomList();  /* 瞬间响应，失败回滚 */
-  const r = await saveCustomLines(white ? "已加白名单并生效" : "已加黑名单并生效");
+  setBtnBusy(btn, true);
+  let r;
+  try { r = await saveCustomLines(white ? "已加白名单并生效" : "已加黑名单并生效"); }
+  finally { setBtnBusy(btn, false); }
   if (r && r.ok) $("#quickDomain").value = "";
   else customLines = customLines.filter(x => x !== line);
   renderCustomList();
 }
 $("#btnCustomEntry").onclick = () => goPage("custom");
-$("#btnQuickBlack").onclick = () => quickAdd(false);
-$("#btnQuickWhite").onclick = () => quickAdd(true);
-$("#btnSaveCustom2").onclick = async () => {
-  customLines = parseCustom($("#customText2").value);
-  await saveCustomLines("批量规则已保存并生效");
+$("#btnQuickBlack").onclick = (e) => quickAdd(false, e.currentTarget);
+$("#btnQuickWhite").onclick = (e) => quickAdd(true, e.currentTarget);
+$("#btnSaveCustom2").onclick = async (e) => {
+  const btn = e.currentTarget;  /* await 后 currentTarget 为 null，先捕获 */
+  customLines = parseCustomFull($("#customText2").value);
+  setBtnBusy(btn, true);
+  try { await saveCustomLines("批量规则已保存并生效"); }
+  finally { setBtnBusy(btn, false); updateSaveButtons(); }
 };
 $("#goCustom").onclick = () => goPage("custom");
 /* v2.9 自定义规则一键清空：二次确认防误删，清空后立即生效，失败回滚 */
@@ -1818,10 +1995,11 @@ async function clearCustomRules(btn){
   if (!confirm("确定一键清空全部自定义规则吗？共 " + lines.length +
       " 条（黑名单 " + black + " / 白名单 " + white + "），清空后立即生效，" +
       "此操作不可恢复。" + (dirty ? "未保存的编辑也会一并清掉。" : ""))) return;
-  const backup = {lines: customLines.slice(), t1: $("#customText").value,
+  const backup = {lines: customLines.slice(), comments: customComments.slice(),
+    t1: $("#customText").value,
     t2: $("#customText2").value, d1: editorDirty.custom, d2: editorDirty.custom2};
   btn.classList.add("pressing"); btn.disabled = true;  /* 按下/进行中变色 */
-  customLines = []; renderCustomList();
+  customLines = []; customComments = []; renderCustomList();
   $("#customText").value = CUSTOM_HEADER; $("#customText2").value = CUSTOM_HEADER;
   const r = await act("set-custom " + b64(CUSTOM_HEADER),
     "已清空全部自定义规则，立即生效");
@@ -1830,7 +2008,7 @@ async function clearCustomRules(btn){
     renderCustomList();
     log("已一键清空自定义规则（原 " + lines.length + " 条），共 0 条");
   } else {
-    customLines = backup.lines;
+    customLines = backup.lines; customComments = backup.comments;
     $("#customText").value = backup.t1; $("#customText2").value = backup.t2;
     editorDirty.custom = backup.d1; editorDirty.custom2 = backup.d2;
     renderCustomList();
@@ -1841,9 +2019,9 @@ async function clearCustomRules(btn){
 $("#btnClearCustom").onclick = e => clearCustomRules(e.currentTarget);
 $("#btnClearCustomSettings").onclick = e => clearCustomRules(e.currentTarget);
 
-$("#btnClearLog").onclick = () => {
+$("#btnClearLog").onclick = (e) => {
   if (!confirm("确定清除全部流量日志（含轮转旧文件）吗？")) return;
-  act("clear-log", "日志已清除").then(() => { $("#logView").textContent = ""; __logText = ""; });
+  act("clear-log", "日志已清除", {btn:e.currentTarget}).then(() => { $("#logView").textContent = ""; __logText = ""; });
 };
 /* 日志查看与复制（v3.0 复制日志按钮：一键复制全部日志） */
 let __logText = "";
@@ -1872,28 +2050,23 @@ $("#btnViewLog").onclick = async () => {
 };
 $("#btnCopyLog").onclick = async (e) => {
   const btn = e.currentTarget;
-  btn.classList.add("pressing");
+  if (!hasBridge()){ toast("预览模式：管理器内可复制真实日志"); return; }
+  if (!confirm("隐私提醒：流量日志含全部查询域名，能看出用过哪些应用/网站。复制后粘贴到聊天即会泄露。只复制最后 64KB，确定复制吗？")) return;
+  setBtnBusy(btn, true);
   try {
-    if (!hasBridge()){ toast("预览模式：管理器内可复制真实日志"); return; }
-    const { text } = await fetchLogText();
+    const { text, truncated } = await fetchLogText();
     if (!text){ toast("日志为空：流量日志未开启或尚无记录"); return; }
-    if (navigator.clipboard && navigator.clipboard.writeText){
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    }
-    toast("已复制全部流量日志（" + text.length + " 字符）");
-    log("已复制流量日志（" + text.length + " 字符）");
+    const copied = await copyText(text);
+    if (!copied){ toast("复制失败，请点查看日志后长按手动复制"); return; }
+    toast(truncated
+      ? "已复制日志最后 64KB（" + text.length + " 字符，更早的未复制）"
+      : "已复制全部流量日志（" + text.length + " 字符）");
+    log("已复制流量日志" + (truncated ? "最后 64KB" : "全部") +
+        "（" + text.length + " 字符）");
   } catch(err){
     toast("复制失败：" + (err.message || err));
   } finally {
-    btn.classList.remove("pressing");  /* 完成恢复默认色（跟随按键颜色） */
+    setBtnBusy(btn, false);
   }
 };
 
@@ -1956,48 +2129,42 @@ async function loadDiag(){
   view.textContent = lines.join("\n");
   window.__diagText = view.textContent;
 }
-$("#btnDiag").onclick = loadDiag;
-$("#btnDiagCopy").onclick = async () => {
-  if (!window.__diagText) await loadDiag();
-  const finalText = window.__diagText || $("#diagView").textContent || "";
+$("#btnDiag").onclick = async (e) => {
+  const btn = e.currentTarget;
+  setBtnBusy(btn, true);
+  try { await loadDiag(); } finally { setBtnBusy(btn, false); }
+};
+$("#btnDiagCopy").onclick = async (e) => {
+  const btn = e.currentTarget;
+  setBtnBusy(btn, true);
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText){
-      await navigator.clipboard.writeText(finalText);
+    if (!window.__diagText) await loadDiag();
+    const finalText = window.__diagText || $("#diagView").textContent || "";
+    const copied = await copyText(finalText);
+    if (copied){
+      toast("已复制全部诊断内容");
+      log("已复制诊断内容（" + finalText.length + " 字符）");
     } else {
-      const ta = document.createElement("textarea");
-      ta.value = finalText;
-      ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
+      toast("复制失败，请长按诊断文本手动复制");
+      log("诊断复制失败（剪贴板不可用）");
     }
-    toast("已复制全部诊断内容");
-    log("已复制诊断内容（" + finalText.length + " 字符）");
-  } catch(e){
-    toast("复制失败，请长按诊断文本手动复制");
-  }
+  } finally { setBtnBusy(btn, false); }
 };
 
 let __issueLines = [];
+let __issueCopied = false;
 async function collectIssueDiag(){
-  const d = await ctl("selfcheck");
-  const lines = [];
-  lines.push("=== 一键上传问题（发送时复制诊断） ===");
-  lines.push("引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
-  lines.push("拦截链: IPv4=" + d.ipv4_active + "，IPv6=" + d.ipv6_active);
-  lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked);
-  lines.push("档位: " + d.profile + "，公众号去广告加强: " + ((d.mp_ad !== undefined ? d.mp_ad : (d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad)) ? "开" : "关"));
-  lines.push("域名判定: " + d.checks);
-  lines.push(d.running && d.ready && (d.ipv4_active || d.ipv6_active)
-    ? "自检结论: 规则正在工作。" : "自检结论: 规则未在工作。");
-  __issueLines = lines;
-  const view = $("#diagView");
-  view.textContent = lines.join("\n");
-  window.__diagText = view.textContent;
-  try { if (navigator.clipboard && navigator.clipboard.writeText)
-    await navigator.clipboard.writeText(view.textContent); } catch(e){}
-  return lines;
+  /* 只收集诊断文本供复制展示；自检由 ctl upload-issue 内部做一次，
+     界面不再重复跑 selfcheck（P2 上传重复自检多约 3 秒）。 */
+  let text = window.__diagText || "";
+  if (!text){
+    await loadDiag();
+    text = window.__diagText || $("#diagView").textContent || "";
+  }
+  __issueLines = ["=== 一键上传问题（发送时收集诊断） ==="].concat(
+    String(text).split("\n").slice(0, 40));
+  __issueCopied = await copyText(__issueLines.join("\n"));
+  return __issueLines;
 }
 /* v2.7：点击只立即弹窗——不复制、不收集、不上传诊断，零阻塞；
    只有点弹窗「发送」时才收集并复制诊断，与问题说明一起上传。 */
@@ -2009,14 +2176,33 @@ $("#btnSelfcheck").onclick = () => {
   log("已弹出上传对话框（" + window.__issueDialogMs.toFixed(1) + "ms，未收集诊断）");
 };
 $("#btnIssueCancel").onclick = () => { $("#issueDialog").style.display = "none"; $("#btnSelfcheck").classList.remove("pressing"); };
+$("#btnIssueCopyOnly").onclick = async (e) => {
+  const btn = e.currentTarget;
+  $("#issueDialog").style.display = "none";
+  setBtnBusy(btn, true);
+  try {
+    await collectIssueDiag();
+    $("#diagView").textContent = __issueLines.join("\n");
+    window.__diagText = $("#diagView").textContent;
+    toast(__issueCopied ? "诊断已复制，未上传，可粘贴发我"
+                        : "复制失败，请长按诊断文本手动复制（未上传）");
+    log(__issueCopied ? "已复制诊断（未上传）" : "诊断复制失败（未上传）");
+  } catch(err){
+    toast("收集诊断失败：" + (err.message || err));
+  } finally {
+    setBtnBusy(btn, false);
+    $("#btnSelfcheck").classList.remove("pressing");
+  }
+};
 $("#btnIssueSend").onclick = async () => {
   const view = $("#diagView");
   const desc = ($("#issueDesc") ? $("#issueDesc").value.trim() : "").slice(0, 500);
   const cat = $("#issueCat") ? $("#issueCat").value : "其它";
   $("#issueDialog").style.display = "none";
-  view.textContent = "正在复制诊断并上传…";
+  view.textContent = "正在收集诊断并上传…";
   try { await collectIssueDiag(); }
-  catch(e){ __issueLines = ["=== 一键上传问题 ===", "收集诊断失败：" + (e.message || e)]; }
+  catch(e){ __issueLines = ["=== 一键上传问题 ===", "收集诊断失败：" + (e.message || e)];
+    __issueCopied = false; }
   view.textContent = __issueLines.join("\n") + "\n上传中…";
   try {
     const b64 = btoa(unescape(encodeURIComponent("[" + cat + "] " + desc)));
@@ -2030,12 +2216,14 @@ $("#btnIssueSend").onclick = async () => {
       toast(receipt ? "上传成功，编号 " + receipt : "问题上传成功");
       log("一键上传问题成功" + (receipt ? "，回执 " + receipt : ""));
     } else {
-      view.textContent = __issueLines.join("\n") + "\n上传失败：" + ((r && r.error) || "服务器未响应") + "。诊断已复制，可粘贴发我。";
+      view.textContent = __issueLines.join("\n") + "\n上传失败：" + ((r && r.error) || "服务器未响应") +
+        (__issueCopied ? "。诊断已复制，可粘贴发我。" : "。诊断未能复制到剪贴板，请长按上方文本手动复制。");
       toast("上传失败");
     }
     window.__diagText = view.textContent;
   } catch(e){
-    view.textContent = __issueLines.join("\n") + "\n上传失败：" + (e.message || e) + "。诊断已复制，可粘贴发我。";
+    view.textContent = __issueLines.join("\n") + "\n上传失败：" + (e.message || e) +
+      (__issueCopied ? "。诊断已复制，可粘贴发我。" : "。诊断未能复制到剪贴板，请长按上方文本手动复制。");
   } finally {
     $("#btnSelfcheck").classList.remove("pressing");
   }
@@ -2043,6 +2231,16 @@ $("#btnIssueSend").onclick = async () => {
 refresh().then(() => {
   if (previewMode) log("预览模式（未连接引擎，显示的是演示数据）");
   else log("已读取引擎状态");
+});
+/* 可见时 12 秒低频刷新状态（P2 状态过期），隐藏/操作中不跑 */
+window.__refreshIntervalMs = 12000;
+setInterval(() => {
+  if (document.visibilityState === "visible" && hasBridge() &&
+      pending.size === 0) refresh();
+}, window.__refreshIntervalMs);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && hasBridge() &&
+      pending.size === 0) refresh();
 });
 </script>
 </body>

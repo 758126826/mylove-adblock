@@ -45,7 +45,9 @@
 
 #include "vendor/ed25519_verify.c"
 
-#define ML_VERSION "2.2"
+#ifndef ML_VERSION
+#define ML_VERSION "3.1"
+#endif
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
 #define RULES_FILE_MAX (32u * 1024u * 1024u) /* hard cap per rules file */
@@ -82,14 +84,25 @@ static void fsync_dir_of(const char *path) {
     int fd = open(dir, O_RDONLY | O_DIRECTORY);
     if (fd >= 0) { fsync(fd); close(fd); }
 }
-/* Finish an atomic write: flush + fsync tmp file, rename, fsync dir. */
-static int atomic_finish(FILE *f, const char *tmp, const char *path) {
-    if (fflush(f) != 0 || fsync(fileno(f)) != 0) { fclose(f); unlink(tmp); return -1; }
+/* Finish an atomic write: flush (+ optional fsync) tmp file, rename
+ * (+ optional fsync dir). Rules/ready files fsync (must survive
+ * power loss); runtime.state passes do_fsync=0 (v3.1 P2: status is
+ * rewritten on every stats request, fsyncing it each time only wears
+ * flash -- losing the last counters on power loss is acceptable,
+ * rename still gives readers a whole old or whole new file). */
+static int atomic_finish_ex(FILE *f, const char *tmp, const char *path,
+                            int do_fsync) {
+    if (fflush(f) != 0 || (do_fsync && fsync(fileno(f)) != 0)) {
+        fclose(f); unlink(tmp); return -1;
+    }
     if (fclose(f) != 0) { unlink(tmp); return -1; }
     chmod(tmp, 0644);
     if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
-    fsync_dir_of(path);
+    if (do_fsync) fsync_dir_of(path);
     return 0;
+}
+static int atomic_finish(FILE *f, const char *tmp, const char *path) {
+    return atomic_finish_ex(f, tmp, path, 1);
 }
 
 /* ---------------- domain handling ---------------- */
@@ -338,7 +351,14 @@ int parse_rule_token_ex(const char *tok_in, RuleToken *out) {
     char *mods = NULL;
     for (char *p = t; *p; p++) {
         if (*p == '$') { *p = 0; mods = p + 1; break; }
-        if (*p == '^') { *p = 0; if (p[1] == '$') mods = p + 2; break; }
+        if (*p == '^') {
+            /* v3.1 P2: ^ must end the rule or be followed only by
+             * $modifiers. "||example.com^/ads" is a path rule --
+             * swallowing the path would block the whole domain. */
+            if (p[1] == 0) { *p = 0; break; }
+            if (p[1] == '$') { *p = 0; mods = p + 2; break; }
+            return 0;
+        }
         if (*p == '/' || *p == ':' || *p == '#') {
             /* path/port/fragment rules are URL rules, not DNS rules;
              * blocking the whole domain for them would mis-kill */
@@ -429,6 +449,7 @@ int rules_add_line(Rules *r, const char *line_in, MergeStats *st) {
         while ((tok = strtok_r(NULL, " \t", &save)) != NULL) {
             if (tok[0] == '#') break;
             char dom[MAX_DOMAIN + 1];
+            if (strchr(tok, '*')) { if (st) st->skipped++; continue; } /* wildcard: explicit skip, never counted as loaded */
             if (!normalize_domain(tok, dom, sizeof(dom))) { if (st) st->invalid++; continue; }
             if (strcmp(dom, "localhost") == 0) continue;
             any = 1;
@@ -438,7 +459,17 @@ int rules_add_line(Rules *r, const char *line_in, MergeStats *st) {
         }
         return any ? 1 : 0;
     }
-    /* single-token formats; extra tokens mean not a plain rule */
+    /* Wildcard lines (e.g. *-ad.* from upstream): suffix matching
+     * cannot express them, so skip explicitly and count as skipped
+     * -- never as loaded, never silently as a dead "black" entry. */
+    if (strchr(first, '*')) { if (st) st->skipped++; return 0; }
+    /* Single-token formats; an extra non-comment token means this
+     * is not a plain DNS rule (v3.1 P2: previously the extra token
+     * was silently ignored and the first token blocked whole). */
+    {
+        char *extra = strtok_r(NULL, " \t", &save);
+        if (extra && extra[0] != '#') { if (st) st->skipped++; return 0; }
+    }
     RuleToken rt;
     int pr = parse_rule_token_ex(first, &rt);
     if (pr == -2) {
@@ -462,16 +493,30 @@ int rules_load_file(Rules *r, const char *path, MergeStats *st) {
     if (sb.st_size > (off_t)RULES_FILE_MAX) return -2;
     FILE *f = fopen(path, "r");
     if (!f) return -1;
-    char *line = NULL; size_t cap = 0; ssize_t n;
-    while ((n = getline(&line, &cap, f)) >= 0) {
+    /* v3.1 P2: bounded reader. getline() allocated the whole line
+     * before the length check, so one 32MB line spiked memory.
+     * Read in fixed chunks; a line longer than RULE_LINE_MAX
+     * (including its newline, same accounting as before) is
+     * counted oversized and its remainder discarded. */
+    char buf[RULE_LINE_MAX + 2];
+    while (fgets(buf, sizeof(buf), f)) {
+        size_t n = strlen(buf);
+        int has_nl = n > 0 && buf[n - 1] == '\n';
+        if (!has_nl && !feof(f)) {
+            /* chunk filled without newline: line continues */
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n') {}
+            if (st) { st->input_lines++; st->oversized_lines++; st->skipped++; }
+            continue;
+        }
         if (st) st->input_lines++;
         if (n > RULE_LINE_MAX) {
             if (st) { st->oversized_lines++; st->skipped++; }
             continue;
         }
-        rules_add_line(r, line, st);
+        rules_add_line(r, buf, st);
     }
-    free(line); fclose(f);
+    fclose(f);
     return 0;
 }
 
@@ -528,7 +573,7 @@ static int write_set_sorted(FILE *f, const StrSet *s, const char *fmt) {
     qsort(arr, n, sizeof(char *), cmp_str);
     for (size_t i = 0; i < n; i++) fprintf(f, fmt, arr[i]);
     free(arr);
-    return 0;
+    return ferror(f) ? -1 : 0;
 }
 /* Atomic write: tmp + fsync + rename + fsync dir */
 int rules_write_file(const Rules *r, const char *path) {
@@ -538,10 +583,15 @@ int rules_write_file(const Rules *r, const char *path) {
     if (!f) return -1;
     fprintf(f, "# My Love merged rules: black=%zu white=%zu\n",
             rules_black_count(r), rules_white_count(r));
-    write_set_sorted(f, &r->white_imp, "@@||%s^$important\n");
-    write_set_sorted(f, &r->black_imp, "||%s^$important\n");
-    write_set_sorted(f, &r->white, "@@%s\n");
-    write_set_sorted(f, &r->black, "%s\n");
+    /* v3.1 P2: allocation/write failure must not rename a partial
+     * rules file over a good one. */
+    if (write_set_sorted(f, &r->white_imp, "@@||%s^$important\n") < 0 ||
+        write_set_sorted(f, &r->black_imp, "||%s^$important\n") < 0 ||
+        write_set_sorted(f, &r->white, "@@%s\n") < 0 ||
+        write_set_sorted(f, &r->black, "%s\n") < 0 ||
+        ferror(f)) {
+        fclose(f); unlink(tmp); return -1;
+    }
     return atomic_finish(f, tmp, path);
 }
 
@@ -617,8 +667,17 @@ static void uidlist_add(UidList *l, uint32_t uid) {
     }
     l->v[l->n++] = uid;
 }
+/* Android UID = userId*100000 + appId. The app list resolves a
+ * package to its primary-user UID (appId), but the same app under
+ * a work profile / dual-app clone / secondary user runs with
+ * userId>=1 (e.g. listed 10123, clone 1010123). Match on appId so
+ * clones follow the same scope decision (v3.1 P1-3). Matching is
+ * symmetric: a listed full clone UID also covers the primary. */
+int uid_matches(uint32_t listed, uint32_t uid) {
+    return listed == uid || (listed % 100000u) == (uid % 100000u);
+}
 int uidlist_contains(const UidList *l, uint32_t uid) {
-    for (size_t i = 0; i < l->n; i++) if (l->v[i] == uid) return 1;
+    for (size_t i = 0; i < l->n; i++) if (uid_matches(l->v[i], uid)) return 1;
     return 0;
 }
 /* packages.list line: "pkg.name uid ..." ; app list file: one pkg or uid per line */
@@ -739,6 +798,41 @@ int dns_parse_question(const uint8_t *buf, size_t len, char *qname, size_t qsz,
     *qclass = (buf[pos + 2] << 8) | buf[pos + 3];
     *question_end = pos + 4;
     return out > 0;
+}
+/* v3.1 P2 fail-open gate: only bog-standard queries get judged
+ * (and possibly answered with a forged response). Non-zero opcode
+ * (IQUERY/STATUS/NOTIFY/UPDATE), TC set, qdcount != 1, or a
+ * non-IN qclass (CH/ANY/...) are let through untouched -- forging
+ * a normal answer for them would be wrong, and they are not how
+ * apps resolve ad domains. Call after dns_parse_question. */
+int dns_query_is_standard(const uint8_t *buf, size_t len, uint16_t qclass) {
+    if (!buf || len < 12) return 0;
+    uint16_t flags = (buf[2] << 8) | buf[3];
+    if (flags & 0x8000) return 0;          /* QR: response */
+    if ((flags >> 11) & 0x0f) return 0;    /* opcode != QUERY */
+    if (flags & 0x0200) return 0;          /* TC */
+    uint16_t qd = (buf[4] << 8) | buf[5];
+    if (qd != 1) return 0;
+    if (qclass != 1) return 0;             /* IN only */
+    return 1;
+}
+/* v3.1 P2: qname bytes come straight off the wire and may contain
+ * newlines/control characters; writing them raw to dns.log lets a
+ * crafted query forge log lines. Keep [a-z0-9._-], replace the
+ * rest with '?'. Returns out. */
+char *sanitize_log_domain(const char *in, char *out, size_t outsz) {
+    if (!out || outsz == 0) return out;
+    size_t i = 0;
+    if (in) {
+        for (; in[i] && i + 1 < outsz; i++) {
+            unsigned char c = (unsigned char)in[i];
+            out[i] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') ||
+                      c == '.' || c == '_' || c == '-') ? (char)c : '?';
+        }
+    }
+    out[i] = 0;
+    return out;
 }
 /* Find EDNS OPT in the additional section; returns advertised UDP
  * size (512..4096) or 0 when the query carries no OPT. */
@@ -875,6 +969,8 @@ typedef struct {
     struct in_addr src4, dst4;
     struct in6_addr src6, dst6;
     uint16_t sport, dport;  /* host order */
+    uint8_t tcp_flags;      /* TCP only: FIN/SYN/RST/PSH/ACK/... */
+    uint32_t tcp_seq, tcp_ack; /* TCP only, host order */
     const uint8_t *payload;
     size_t payload_len;
 } PacketInfo;
@@ -936,6 +1032,11 @@ int packet_parse(const uint8_t *buf, size_t len, PacketInfo *pi) {
         if (thl < 20 || thl > l4len) return 0;
         pi->sport = (l4[0] << 8) | l4[1];
         pi->dport = (l4[2] << 8) | l4[3];
+        pi->tcp_seq = ((uint32_t)l4[4] << 24) | ((uint32_t)l4[5] << 16) |
+                      ((uint32_t)l4[6] << 8) | l4[7];
+        pi->tcp_ack = ((uint32_t)l4[8] << 24) | ((uint32_t)l4[9] << 16) |
+                      ((uint32_t)l4[10] << 8) | l4[11];
+        pi->tcp_flags = l4[13];
         pi->payload = l4 + thl;
         pi->payload_len = l4len - thl;
         return 1;
@@ -983,15 +1084,105 @@ size_t build_udp_v6(const struct in6_addr *src, const struct in6_addr *dst,
     return ulen;
 }
 
+/* fe80::/10 link-local check (v3.1 P1-2). */
+int is_link_local6(const struct in6_addr *a) {
+    return a && a->s6_addr[0] == 0xfe && (a->s6_addr[1] & 0xc0) == 0x80;
+}
+/* Scope/interface for a forged IPv6 response. When either address
+ * is link-local the kernel needs an interface: the app's query
+ * leaves via OUTPUT (outdev set, indev=0) or arrives via INPUT
+ * (indev set), so take whichever NFQUEUE reported, outdev first.
+ * Global addresses need no scope (0). */
+uint32_t forge_scope_ifindex(const PacketInfo *pi,
+                             uint32_t indev, uint32_t outdev) {
+    if (!pi || pi->version != 6) return 0;
+    if (!is_link_local6(&pi->src6) && !is_link_local6(&pi->dst6)) return 0;
+    return outdev ? outdev : indev;
+}
+static uint16_t tcp_checksum_v4(uint32_t src, uint32_t dst,
+                                const uint8_t *tcp, size_t len) {
+    uint8_t pseudo[12];
+    memcpy(pseudo, &src, 4); memcpy(pseudo + 4, &dst, 4);
+    pseudo[8] = 0; pseudo[9] = IPPROTO_TCP;
+    pseudo[10] = len >> 8; pseudo[11] = len & 0xff;
+    uint32_t sum = 0;
+    const uint8_t *parts[2] = { pseudo, tcp };
+    size_t lens[2] = { 12, len };
+    for (int k = 0; k < 2; k++) {
+        const uint8_t *p = parts[k]; size_t n = lens[k];
+        while (n > 1) { sum += (p[0] << 8) | p[1]; p += 2; n -= 2; }
+        if (n) sum += p[0] << 8;
+    }
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    return htons(~sum & 0xffff);
+}
+static uint16_t tcp_checksum_v6(const struct in6_addr *src,
+                                const struct in6_addr *dst,
+                                const uint8_t *tcp, size_t len) {
+    uint32_t sum = 0;
+    const uint8_t *addrs[2] = { src->s6_addr, dst->s6_addr };
+    for (int k = 0; k < 2; k++) {
+        const uint8_t *p = addrs[k];
+        for (int i = 0; i < 16; i += 2) sum += (p[i] << 8) | p[i + 1];
+    }
+    sum += (len >> 16) + (len & 0xffff) + IPPROTO_TCP;
+    const uint8_t *p = tcp; size_t n = len;
+    while (n > 1) { sum += (p[0] << 8) | p[1]; p += 2; n -= 2; }
+    if (n) sum += p[0] << 8;
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    return htons(~sum & 0xffff);
+}
+/* Fill a bare 20-byte TCP RST segment (no payload). seq is the
+ * value the peer expects next from the "server": the ACK number
+ * of the segment being answered. Window 0. */
+static void fill_tcp_rst(uint8_t *tcp, uint16_t sport, uint16_t dport,
+                         uint32_t seq) {
+    memset(tcp, 0, 20);
+    tcp[0] = sport >> 8; tcp[1] = sport & 0xff;
+    tcp[2] = dport >> 8; tcp[3] = dport & 0xff;
+    tcp[4] = seq >> 24; tcp[5] = seq >> 16; tcp[6] = seq >> 8; tcp[7] = seq;
+    tcp[12] = 5 << 4;              /* data offset 20 bytes */
+    tcp[13] = 0x04;                /* RST */
+}
+/* Build full IPv4+TCP RST packet answering pi (server -> app).
+ * Returns length or 0. Only meaningful for a TCP pi with ACK set;
+ * caller checks. */
+size_t build_ipv4_tcp_rst(const PacketInfo *pi, uint8_t *out, size_t outsz) {
+    if (!pi || pi->version != 4 || outsz < 40) return 0;
+    memset(out, 0, 40);
+    out[0] = 0x45; out[3] = 40; out[8] = 64; out[9] = IPPROTO_TCP;
+    memcpy(out + 12, &pi->dst4, 4); memcpy(out + 16, &pi->src4, 4);
+    uint16_t c = ip_checksum(out, 20);
+    memcpy(out + 10, &c, 2);
+    fill_tcp_rst(out + 20, pi->dport, pi->sport, pi->tcp_ack);
+    uint16_t tc = tcp_checksum_v4(pi->dst4.s_addr, pi->src4.s_addr, out + 20, 20);
+    memcpy(out + 20 + 16, &tc, 2);
+    return 40;
+}
+/* Build TCP RST segment for IPv6 raw send (kernel adds IPv6 hdr). */
+size_t build_tcp_rst_v6(const PacketInfo *pi, uint8_t *out, size_t outsz) {
+    if (!pi || pi->version != 6 || outsz < 20) return 0;
+    fill_tcp_rst(out, pi->dport, pi->sport, pi->tcp_ack);
+    uint16_t tc = tcp_checksum_v6(&pi->dst6, &pi->src6, out, 20);
+    memcpy(out + 16, &tc, 2);
+    return 20;
+}
+
 /* ---------------- daemon ---------------- */
 /* Top blocked-rule counter (bounded hash table, no deletions) */
 #define TOP_CAP 4096
+/* v3.1 P2: bounded probing. With no deletions, an entry always
+ * sits before the first empty slot of its cluster, so capping the
+ * scan cannot create duplicates; when the table is full a long
+ * cluster just drops the sample instead of scanning all 4096
+ * slots (~25us) for every long-tail blocked query. */
+#define TOP_PROBE_MAX 64
 typedef struct { char *domain; long count; } TopEntry;
 typedef struct { TopEntry e[TOP_CAP]; } TopTable;
 void top_add(TopTable *t, const char *domain, long delta) {
     if (!domain || !*domain || delta <= 0) return;
     size_t j = fnv1a(domain) & (TOP_CAP - 1);
-    for (size_t probe = 0; probe < TOP_CAP; probe++) {
+    for (size_t probe = 0; probe < TOP_PROBE_MAX; probe++) {
         TopEntry *e = &t->e[(j + probe) & (TOP_CAP - 1)];
         if (!e->domain) {
             char *nd = xstrdup(domain);
@@ -1004,7 +1195,7 @@ void top_add(TopTable *t, const char *domain, long delta) {
 }
 long top_count_of(const TopTable *t, const char *domain) {
     size_t j = fnv1a(domain) & (TOP_CAP - 1);
-    for (size_t probe = 0; probe < TOP_CAP; probe++) {
+    for (size_t probe = 0; probe < TOP_PROBE_MAX; probe++) {
         const TopEntry *e = &t->e[(j + probe) & (TOP_CAP - 1)];
         if (!e->domain) return 0;
         if (strcmp(e->domain, domain) == 0) return e->count;
@@ -1050,13 +1241,22 @@ typedef struct {
     UidList allow_uids, block_uids;
     Cache cache;
     TopTable top;
-    int nl_sock, raw4, raw6;
+    int nl_sock, raw4, raw6, raw6tcp; /* raw6tcp: forged TCP RST over IPv6 */
     long stat_queries, stat_blocked, stat_allowed, stat_errors;
     long stat_enobufs, stat_verdict_errors;
+    int verdict_fail_streak; /* consecutive verdict send failures */
+    int nl_broken;           /* verdicts keep failing: main loop rebuilds
+                                the NFQUEUE socket, releasing held packets
+                                fail-open instead of hanging them forever */
+    uint64_t rules_fingerprint; /* stat fingerprint of last good rules load */
+    int rules_fp_valid;
+    time_t last_raw_retry;   /* throttle raw-socket reopen attempts */
+    time_t last_state_write; /* throttle retry-loop state writes (P1-6) */
     time_t started;
     FILE *logf;
     char log_path[640];
     long log_bytes;
+    long log_rotate_next;    /* retry rotation only past this size */
 } Daemon;
 
 static volatile sig_atomic_t g_reload = 0, g_stop = 0, g_stats = 0;
@@ -1139,6 +1339,34 @@ static size_t fmt_str(char *out, const char *s) {
     while (s && s[n]) { out[n] = s[n]; n++; }
     return n;
 }
+/* Persistent crash counter (v3.1 P2: crash count was inaccurate --
+ * engine.exit is overwritten each time, so diagnostics could only
+ * ever see "crashed once"). crash.count holds one decimal number;
+ * the crash handler bumps it with plain open/read/write (async-
+ * signal-safe calls only) and stamps the new total into
+ * engine.exit. Normal/signal exits never bump it. */
+static long read_crash_count_file(const char *path) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    char buf[32];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    long v = 0;
+    for (ssize_t i = 0; i < n && buf[i] >= '0' && buf[i] <= '9'; i++)
+        v = v * 10 + (buf[i] - '0');
+    return v;
+}
+static long bump_crash_count_file(const char *path) {
+    long v = read_crash_count_file(path) + 1;
+    char buf[32];
+    size_t n = fmt_long(buf, v);
+    buf[n++] = '\n';
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { if (write(fd, buf, n) < 0) {} close(fd); }
+    return v;
+}
 static void write_engine_exit_ex(const char *reason, int sig,
                                  void *fault_addr, int sig_code) {
     if (!g_data_dir[0]) return;
@@ -1146,6 +1374,16 @@ static void write_engine_exit_ex(const char *reason, int sig,
     pn += fmt_str(path + pn, g_data_dir);
     pn += fmt_str(path + pn, "/engine.exit");
     path[pn] = 0;
+    /* bump the persistent counter only for real crashes */
+    long crash_count = -1;
+    if (reason && reason[0] == 'c' && reason[1] == 'r' && reason[2] == 'a' &&
+        reason[3] == 's' && reason[4] == 'h' && reason[5] == 0) {
+        char cpath[640]; size_t cn = 0;
+        cn += fmt_str(cpath + cn, g_data_dir);
+        cn += fmt_str(cpath + cn, "/crash.count");
+        cpath[cn] = 0;
+        crash_count = bump_crash_count_file(cpath);
+    }
     char buf[1024]; size_t n = 0;
     n += fmt_str(buf + n, "pid="); n += fmt_long(buf + n, (long long)getpid());
     n += fmt_str(buf + n, "\nstarted="); n += fmt_long(buf + n, (long long)g_started_at);
@@ -1165,6 +1403,7 @@ static void write_engine_exit_ex(const char *reason, int sig,
     n += fmt_str(buf + n, "\nqueries="); n += fmt_long(buf + n, g_pkt_queries);
     n += fmt_str(buf + n, "\nblocked="); n += fmt_long(buf + n, g_pkt_blocked);
     n += fmt_str(buf + n, "\nallowed="); n += fmt_long(buf + n, g_pkt_allowed);
+    n += fmt_str(buf + n, "\ncrash_count="); n += fmt_long(buf + n, crash_count);
     n += fmt_str(buf + n, "\n");
     if (n > sizeof(buf)) n = sizeof(buf);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -1207,6 +1446,24 @@ static void path_join(char *out, size_t sz, const char *dir, const char *name) {
 static int daemon_forge_ok(const Daemon *d) {
     return d->raw4 >= 0 && d->raw6 >= 0;
 }
+/* Retry backoff (P1-6): 1,2,4,8,16,30,30... hard cap 30s at every
+ * rebuild site. The old inline `if (bo < 30) bo *= 2` overshot to
+ * 32s and stayed there; one helper keeps all sites at the cap. */
+static int backoff_next(int cur) {
+    if (cur < 1) return 1;
+    if (cur >= 30) return 30;
+    return cur * 2 > 30 ? 30 : cur * 2;
+}
+/* State-write rate limit for retry loops (P1-6): NFQUEUE bind
+ * failure used to rewrite runtime.state on every retry (1s apart
+ * at first, forever if the queue stayed taken) -- pointless flash
+ * wear for a state that does not change between retries. First
+ * write is immediate; repeats at most once per min_interval.
+ * Reload / SIGUSR1 / stop stay forced (ctl waits on those). */
+static int state_write_due(time_t last, time_t now, int min_interval) {
+    if (last == 0 || now < last) return 1;
+    return now - last >= min_interval;
+}
 /* State is written only at start / reload / SIGUSR1 / stop, never
  * periodically (flash wear, P2-2). Counters persist across restarts
  * by restoring from the previous runtime.state at startup. */
@@ -1218,10 +1475,12 @@ static void daemon_write_state(Daemon *d) {
     FILE *f = fopen(tmp, "w");
     if (!f) return;
     top_format(&d->top, top, sizeof(top));
+    char cpath[640];
+    path_join(cpath, sizeof(cpath), d->data_dir, "crash.count");
     fprintf(f, "pid=%ld\nstarted=%lld\nversion=%s\nblack=%zu\nwhite=%zu\nqueries=%ld\n"
                "blocked=%ld\nallowed=%ld\nerrors=%ld\nscope=%s\nblock_quic=%d\nlog=%d\n"
                "profile=%s\nblock_dot=%d\ntcp_strict=%d\nforge_ok=%d\nforge4=%d\nforge6=%d\nqueue=%d\nload_error=%d\n"
-               "enobufs=%ld\nverdict_errors=%ld\ntop=%s\n",
+               "enobufs=%ld\nverdict_errors=%ld\ncrash_count=%ld\ntop=%s\n",
             (long)getpid(), (long long)d->started, ML_VERSION,
             rules_black_count(&d->rules), rules_white_count(&d->rules),
             d->stat_queries, d->stat_blocked, d->stat_allowed, d->stat_errors,
@@ -1229,9 +1488,17 @@ static void daemon_write_state(Daemon *d) {
             d->cfg.log_enabled, d->cfg.profile_full ? "full" : "light",
             d->cfg.block_dot, d->cfg.tcp_strict,
             daemon_forge_ok(d), d->raw4 >= 0, d->raw6 >= 0, d->bound_queue, d->load_error,
-            d->stat_enobufs, d->stat_verdict_errors, top);
-    atomic_finish(f, tmp, path);
+            d->stat_enobufs, d->stat_verdict_errors,
+            read_crash_count_file(cpath), top);
+    atomic_finish_ex(f, tmp, path, 0); /* status: no fsync (see atomic_finish_ex) */
+    d->last_state_write = time(NULL);
     if (d->logf) fflush(d->logf);
+}
+static int daemon_write_state_throttled(Daemon *d, int min_interval) {
+    if (!state_write_due(d->last_state_write, time(NULL), min_interval))
+        return 0;
+    daemon_write_state(d);
+    return 1;
 }
 static long clamp_counter(const char *v) {
     long n = atol(v);
@@ -1321,7 +1588,8 @@ static const char *DOH_DOMAINS[] = {
     "dns.google", "dns64.dns.google",
     "cloudflare-dns.com", "mozilla.cloudflare-dns.com",
     "security.cloudflare-dns.com", "family.cloudflare-dns.com",
-    "dns.quad9.net", "dns11.quad9.net",
+    "dns.quad9.net", "dns9.quad9.net", "dns10.quad9.net",
+    "dns11.quad9.net", "dns12.quad9.net",
     "dns.adguard-dns.com", "family.adguard-dns.com",
     "unfiltered.adguard-dns.com",
     "doh.opendns.com", "doh.familyshield.opendns.com",
@@ -1349,40 +1617,86 @@ static void rules_add_doh(Rules *r) {
         rules_add_line(r, line, NULL);
     }
 }
+static void maybe_reopen_raw(Daemon *d, time_t now);
+/* Stat fingerprint of everything that determines the loaded rule
+ * set: the three profile files + custom rules (existence, inode,
+ * size, mtime) and the config toggles that add built-in domains.
+ * Scripts replace rule files atomically, so inode/mtime move on
+ * any real change. */
+static uint64_t rules_fingerprint(Daemon *d) {
+    static const char *names[] = {
+        "rules_light.txt", "rules_full.txt", "rules.txt", "custom_rules.txt"
+    };
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        char path[640];
+        path_join(path, sizeof(path), d->data_dir, names[i]);
+        struct stat sb;
+        uint64_t vals[5];
+        if (stat(path, &sb) == 0) {
+            vals[0] = 1; vals[1] = (uint64_t)sb.st_ino;
+            vals[2] = (uint64_t)sb.st_size;
+            vals[3] = (uint64_t)sb.st_mtime;
+            vals[4] = (uint64_t)sb.st_mtim.tv_nsec;
+        } else {
+            vals[0] = vals[1] = vals[2] = vals[3] = vals[4] = 0;
+        }
+        for (int k = 0; k < 5; k++) {
+            h ^= vals[k] + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h *= 1099511628211ull;
+        }
+    }
+    h ^= (uint64_t)(d->cfg.profile_full ? 1 : 0) |
+         ((uint64_t)(d->cfg.mp_ad ? 1 : 0) << 1) |
+         ((uint64_t)(d->cfg.block_doh ? 1 : 0) << 2);
+    return h;
+}
 /* (Re)load config + rules + uid lists + log.
  * Reload safety (P1-6): if the new rule set fails to load or is
  * empty and a good set is already active, the old set is kept and
  * load_error is set; blocking never silently turns off. Queue
- * changes are ignored until restart (P0-4). */
+ * changes are ignored until restart (P0-4).
+ * v3.1 P2: when the rules fingerprint is unchanged since the last
+ * good load, skip re-parsing the (possibly 435k-entry) rule set
+ * and keep the verdict cache; config/UID/log still reload. */
 static int daemon_load_all(Daemon *d) {
     g_stage = STAGE_LOAD_RULES;
     char path[640];
     path_join(path, sizeof(path), d->data_dir, "config.conf");
     config_load(&d->cfg, path);
     config_reload_preserve_queue(&d->cfg, d->bound_queue);
-    Rules fresh; rules_init(&fresh);
-    int profile_rc = load_profile_rules(&fresh, d->data_dir,
-                                        d->cfg.profile_full);
-    int profile_ok = profile_rc >= 0;
-    path_join(path, sizeof(path), d->data_dir, "custom_rules.txt");
-    rules_load_file(&fresh, path, NULL); /* optional */
-    if (d->cfg.mp_ad) rules_add_mp_ad(&fresh);
-    if (d->cfg.block_doh) rules_add_doh(&fresh);
-    int fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
-    if (fresh_ok) {
-        rules_free(&d->rules);
-        d->rules = fresh;
-        d->have_rules = 1;
-        d->load_error = profile_rc > 0 ? 2 : 0; /* 2 = fallback profile in use */
-        cache_clear(&d->cache);
+    maybe_reopen_raw(d, time(NULL)); /* raw sockets may work by now */
+    uint64_t fp = rules_fingerprint(d);
+    int fresh_ok;
+    if (d->have_rules && d->rules_fp_valid && fp == d->rules_fingerprint) {
+        fresh_ok = 1; /* unchanged: keep rules + cache as they are */
     } else {
-        d->load_error = 1;
-        if (d->have_rules) {
-            rules_free(&fresh); /* keep old rules */
-        } else {
+        Rules fresh; rules_init(&fresh);
+        int profile_rc = load_profile_rules(&fresh, d->data_dir,
+                                            d->cfg.profile_full);
+        int profile_ok = profile_rc >= 0;
+        path_join(path, sizeof(path), d->data_dir, "custom_rules.txt");
+        rules_load_file(&fresh, path, NULL); /* optional */
+        if (d->cfg.mp_ad) rules_add_mp_ad(&fresh);
+        if (d->cfg.block_doh) rules_add_doh(&fresh);
+        fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
+        if (fresh_ok) {
             rules_free(&d->rules);
-            d->rules = fresh;   /* startup: adopt whatever we have */
+            d->rules = fresh;
+            d->have_rules = 1;
+            d->load_error = profile_rc > 0 ? 2 : 0; /* 2 = fallback profile */
+            d->rules_fingerprint = fp;
+            d->rules_fp_valid = 1;
             cache_clear(&d->cache);
+        } else {
+            d->load_error = 1;
+            if (d->have_rules) {
+                rules_free(&fresh); /* keep old rules + cache */
+            } else {
+                rules_free(&d->rules);
+                d->rules = fresh;   /* startup: adopt whatever we have */
+                cache_clear(&d->cache);
+            }
         }
     }
     free(d->allow_uids.v); free(d->block_uids.v);
@@ -1396,6 +1710,7 @@ static int daemon_load_all(Daemon *d) {
         path_join(d->log_path, sizeof(d->log_path), d->data_dir, "dns.log");
         struct stat sb;
         d->log_bytes = stat(d->log_path, &sb) == 0 ? (long)sb.st_size : 0;
+        d->log_rotate_next = 0;
         d->logf = fopen(d->log_path, "a");
         if (d->logf) setvbuf(d->logf, NULL, _IOFBF, 8192);
     }
@@ -1412,17 +1727,31 @@ int log_rotate(const char *path) {
 }
 static void daemon_log(Daemon *d, const char *domain, int blocked, uint32_t uid) {
     if (!d->logf) return;
-    if (d->log_bytes >= (long)LOG_FILE_MAX) {
+    if (d->log_bytes >= (long)LOG_FILE_MAX &&
+        d->log_bytes >= d->log_rotate_next) {
         fclose(d->logf);
-        log_rotate(d->log_path);
+        int rc = log_rotate(d->log_path);
         d->logf = fopen(d->log_path, "a");
         if (!d->logf) return;
         setvbuf(d->logf, NULL, _IOFBF, 8192);
-        d->log_bytes = 0;
+        if (rc == 0) {
+            d->log_bytes = 0;
+            d->log_rotate_next = 0;
+        } else {
+            /* v3.1 P2: rotation failed -- do not pretend the log
+             * restarted. Keep the true byte count (the file keeps
+             * growing) and retry only after another 64KB instead
+             * of rename()-ing on every line. */
+            struct stat sb;
+            if (stat(d->log_path, &sb) == 0) d->log_bytes = (long)sb.st_size;
+            d->log_rotate_next = d->log_bytes + 65536;
+        }
     }
+    char safe[MAX_DOMAIN + 1];
+    sanitize_log_domain(domain, safe, sizeof(safe));
     int n = fprintf(d->logf, "%lld %s %s uid=%" PRIu32 "\n",
                     (long long)time(NULL),
-                    blocked ? "BLOCK" : "ALLOW", domain, uid);
+                    blocked ? "BLOCK" : "ALLOW", safe, uid);
     if (n > 0) d->log_bytes += n;
     /* buffered: flushed on state write / reload / stop, not per line */
 }
@@ -1583,7 +1912,11 @@ static int nfq_setup(Daemon *d) {
     uint32_t maxlen = htonl(4096);
     if (nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &maxlen, 4, NFQA_CFG_QUEUE_MAXLEN) < 0)
         fprintf(stderr, "young_hosts: NFQUEUE maxlen: %s\n", strerror(errno));
-    /* request UID/GID per packet + fail-open at queue level */
+    /* Request UID/GID per packet + fail-open at queue level.
+     * NFQA_IFINDEX_INDEV/OUTDEV need no config flag: the kernel
+     * attaches them to every packet message whose hook saw a
+     * device (OUTPUT: outdev, INPUT: indev). process_nl_buffer
+     * parses them for the IPv6 link-local scope_id (P1-2). */
     uint8_t buf[512]; memset(buf, 0, sizeof(buf));
     struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
     nlh->nlmsg_type = (NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_CONFIG;
@@ -1613,7 +1946,14 @@ static int nfq_setup(Daemon *d) {
     return 0;
 }
 /* Verdict always goes to the queue bound at startup, never to a
- * config value changed by reload (P0-4). One retry, then count. */
+ * config value changed by reload (P0-4).
+ * v3.1 P2 fail-open: a lost verdict leaves the packet held in the
+ * kernel queue with no timeout. Retry a few times (brief poll on
+ * EAGAIN/ENOBUFS so a momentarily full netlink buffer drains);
+ * if verdicts keep failing, flag nl_broken so the main loop
+ * rebuilds the NFQUEUE socket -- closing it releases every held
+ * packet fail-open instead of hanging them. */
+#define VERDICT_FAIL_REBUILD 32
 static int nfq_verdict(Daemon *d, uint32_t packet_id, uint32_t verdict) {
     uint8_t buf[256]; memset(buf, 0, sizeof(buf));
     struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
@@ -1630,15 +1970,23 @@ static int nfq_verdict(Daemon *d, uint32_t packet_id, uint32_t verdict) {
         return -1;
     nlh->nlmsg_len = off;
     struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst)); dst.nl_family = AF_NETLINK;
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = 0; attempt < 4; attempt++) {
         if (sendto(d->nl_sock, buf, off, 0,
-                   (struct sockaddr *)&dst, sizeof(dst)) >= 0)
+                   (struct sockaddr *)&dst, sizeof(dst)) >= 0) {
+            d->verdict_fail_streak = 0;
             return 0;
-        /* v1.7：重试不睡眠。旧版每次 verdict 失败睡 1ms，洪泛时
-         * 引擎被拖成每秒千包、队列溢出；立即重试一次后计数放行。 */
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS) {
+            struct pollfd pfd = { .fd = d->nl_sock, .events = POLLOUT };
+            poll(&pfd, 1, 1); /* 1ms max, only on buffer pressure */
+        }
+        /* other errors: immediate retry, no sleep (v1.7 lesson:
+         * sleeping per failed verdict throttles the whole engine) */
     }
     d->stat_verdict_errors++;
     d->stat_errors++;
+    if (++d->verdict_fail_streak >= VERDICT_FAIL_REBUILD)
+        d->nl_broken = 1;
     return -1;
 }
 /* Blocked-packet verdict policy (P0-2): UDP blocked queries are
@@ -1659,10 +2007,17 @@ int verdict_for_tcp_incomplete(int tcp_strict) {
     return tcp_strict ? NF_DROP : NF_ACCEPT;
 }
 
-/* Forge DNS response back to the querying socket. Returns 0 on success. */
+/* Forge DNS response back to the querying socket. Returns 0 on
+ * success. scope_ifindex (from NFQA_IFINDEX_INDEV/OUTDEV) is
+ * required when either IPv6 address is link-local (fe80::/10,
+ * e.g. a router answering on fe80::1): without sin6_scope_id /
+ * pktinfo ifindex sendmsg fails and the block silently leaks
+ * fail-open (v3.1 P1-2). */
 static int forge_response(Daemon *d, const PacketInfo *pi,
-                          const uint8_t *dns_resp, size_t resp_len) {
+                          const uint8_t *dns_resp, size_t resp_len,
+                          uint32_t scope_ifindex) {
     if (pi->version == 4) {
+        if (d->raw4 < 0) { maybe_reopen_raw(d, time(NULL)); }
         if (d->raw4 < 0) return -1;
         uint8_t pkt[2048];
         size_t n = build_ipv4_udp(pi->dst4, pi->src4, pi->dport, pi->sport,
@@ -1672,6 +2027,7 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
         dst.sin_family = AF_INET; dst.sin_addr = pi->src4; dst.sin_port = htons(pi->sport);
         return sendto(d->raw4, pkt, n, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0 ? -1 : 0;
     }
+    if (d->raw6 < 0) { maybe_reopen_raw(d, time(NULL)); }
     if (d->raw6 < 0) return -1;
     uint8_t seg[2048];
     size_t n = build_udp_v6(&pi->dst6, &pi->src6, pi->dport, pi->sport,
@@ -1680,9 +2036,11 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
     dst.sin6_port = htons(pi->sport); /* v1.9: was 0, forge never landed */
+    if (is_link_local6(&pi->src6)) dst.sin6_scope_id = scope_ifindex;
     /* set source address to the DNS server the app queried */
     struct in6_pktinfo pktinfo; memset(&pktinfo, 0, sizeof(pktinfo));
     pktinfo.ipi6_addr = pi->dst6;
+    if (is_link_local6(&pi->dst6)) pktinfo.ipi6_ifindex = scope_ifindex;
     _Alignas(8) char cbuf[CMSG_SPACE(sizeof(pktinfo))];
     struct iovec iov = { seg, n };
     struct msghdr msg; memset(&msg, 0, sizeof(msg));
@@ -1696,10 +2054,137 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
     memcpy(CMSG_DATA(cmsg), &pktinfo, sizeof(pktinfo));
     return sendmsg(d->raw6, &msg, 0) < 0 ? -1 : 0;
 }
+/* v3.1 P2: best-effort forged RST for a blocked TCP segment, so
+ * the app fails fast instead of retransmitting the dropped
+ * segment until timeout (battery + latency). Only for an
+ * established segment (ACK set, seq = its ACK number, which the
+ * peer's stack accepts as in-window). Failure is harmless: the
+ * segment is DROPped either way, exactly as before. */
+static int forge_tcp_rst(Daemon *d, const PacketInfo *pi,
+                         uint32_t scope_ifindex) {
+    if (!(pi->tcp_flags & 0x10)) return -1; /* no ACK: no safe seq */
+    if (pi->version == 4) {
+        if (d->raw4 < 0) { maybe_reopen_raw(d, time(NULL)); }
+        if (d->raw4 < 0) return -1;
+        uint8_t pkt[40];
+        size_t n = build_ipv4_tcp_rst(pi, pkt, sizeof(pkt));
+        if (!n) return -1;
+        struct sockaddr_in dst; memset(&dst, 0, sizeof(dst));
+        dst.sin_family = AF_INET; dst.sin_addr = pi->src4;
+        dst.sin_port = htons(pi->sport);
+        return sendto(d->raw4, pkt, n, 0,
+                      (struct sockaddr *)&dst, sizeof(dst)) < 0 ? -1 : 0;
+    }
+    if (d->raw6tcp < 0) { maybe_reopen_raw(d, time(NULL)); }
+    if (d->raw6tcp < 0) return -1;
+    uint8_t seg[20];
+    size_t n = build_tcp_rst_v6(pi, seg, sizeof(seg));
+    if (!n) return -1;
+    struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
+    dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
+    dst.sin6_port = htons(pi->sport);
+    if (is_link_local6(&pi->src6)) dst.sin6_scope_id = scope_ifindex;
+    struct in6_pktinfo pktinfo; memset(&pktinfo, 0, sizeof(pktinfo));
+    pktinfo.ipi6_addr = pi->dst6;
+    if (is_link_local6(&pi->dst6)) pktinfo.ipi6_ifindex = scope_ifindex;
+    _Alignas(8) char cbuf[CMSG_SPACE(sizeof(pktinfo))];
+    struct iovec iov = { seg, n };
+    struct msghdr msg; memset(&msg, 0, sizeof(msg));
+    msg.msg_name = &dst; msg.msg_namelen = sizeof(dst);
+    msg.msg_iov = &iov; msg.msg_iovlen = 1;
+    msg.msg_control = cbuf; msg.msg_controllen = sizeof(cbuf);
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_level = IPPROTO_IPV6;
+    cmsg->cmsg_type = IPV6_PKTINFO;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(pktinfo));
+    memcpy(CMSG_DATA(cmsg), &pktinfo, sizeof(pktinfo));
+    return sendmsg(d->raw6tcp, &msg, 0) < 0 ? -1 : 0;
+}
 
-static void handle_packet(Daemon *d, uint32_t packet_id,
-                          const uint8_t *payload, size_t len,
-                          uint32_t uid, int uid_known) {
+static void sync_pkt_globals(Daemon *d) {
+    g_pkt_queries = d->stat_queries;
+    g_pkt_blocked = d->stat_blocked;
+    g_pkt_allowed = d->stat_allowed;
+}
+/* One DNS message decision. kind: 0 = pass uncounted (unparseable
+ * or non-standard, fail-open), 1 = counted allowed, 2 = counted
+ * blocked (caller settles blocked/allowed once the packet verdict
+ * is known, so a forge failure counts as allowed, not blocked),
+ * 3 = counted allowed but scope-exempt (not logged, as before). */
+typedef struct {
+    int kind;
+    uint16_t qtype;
+    char qname[MAX_DOMAIN + 1];
+    char matched[MAX_DOMAIN + 1];
+} DnsDecision;
+static void evaluate_dns_message(Daemon *d, const uint8_t *dns, size_t dns_len,
+                                 uint32_t uid, int uid_known,
+                                 DnsDecision *dec) {
+    memset(dec, 0, sizeof(*dec));
+    g_stage = STAGE_DNS_PARSE;
+    uint16_t qclass; size_t qend;
+    if (!dns_parse_question(dns, dns_len, dec->qname, sizeof(dec->qname),
+                            &dec->qtype, &qclass, &qend))
+        return;
+    if (!dns_query_is_standard(dns, dns_len, qclass))
+        return; /* opcode/TC/qd/qclass: fail-open, uncounted */
+    g_last_qtype = dec->qtype;
+    d->stat_queries++;
+    if (!should_intercept(&d->cfg, &d->allow_uids, &d->block_uids,
+                          uid, uid_known)) {
+        d->stat_allowed++;
+        dec->kind = 3;
+        sync_pkt_globals(d);
+        return;
+    }
+    g_stage = STAGE_RULE_MATCH;
+    int blocked;
+    if (!cache_get_ex(&d->cache, dec->qname, &blocked,
+                      dec->matched, sizeof(dec->matched))) {
+        blocked = rules_match(&d->rules, dec->qname,
+                              dec->matched, sizeof(dec->matched));
+        /* cache blocked verdicts only: allowed names are unbounded
+         * in variety (random subdomains) and cheap to re-check */
+        if (blocked) cache_put_ex(&d->cache, dec->qname, 1, dec->matched);
+    }
+    if (blocked) {
+        dec->kind = 2;
+    } else {
+        d->stat_allowed++;
+        dec->kind = 1;
+    }
+    sync_pkt_globals(d);
+}
+/* Log + Top for settled decisions. The log records the effective
+ * outcome: a blocked query whose forge failed was let through, so
+ * it logs ALLOW, not BLOCK (v3.1 P2). */
+static void settle_decisions(Daemon *d, DnsDecision *decs, int ndec,
+                             uint32_t verdict, uint32_t uid, int uid_known) {
+    for (int i = 0; i < ndec; i++) {
+        DnsDecision *dec = &decs[i];
+        if (dec->kind == 2) {
+            if (verdict == NF_DROP) {
+                d->stat_blocked++;
+                g_stage = STAGE_CACHE_TOP;
+                top_add(&d->top, dec->matched[0] ? dec->matched : dec->qname, 1);
+            } else {
+                d->stat_allowed++; /* forge failed: let through (P0-2) */
+            }
+        }
+        if (dec->kind == 1 || dec->kind == 2) {
+            g_stage = STAGE_LOG_WRITE;
+            daemon_log(d, dec->qname,
+                       dec->kind == 2 && verdict == NF_DROP,
+                       uid_known ? uid : 0);
+        }
+    }
+    sync_pkt_globals(d);
+}
+
+static void handle_packet_ex(Daemon *d, uint32_t packet_id,
+                             const uint8_t *payload, size_t len,
+                             uint32_t uid, int uid_known,
+                             uint32_t indev, uint32_t outdev) {
     g_stage = STAGE_PACKET_PARSE;
     g_last_packet_id = (long)packet_id;
     g_last_plen = (int)len;
@@ -1709,87 +2194,102 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
         nfq_verdict(d, packet_id, NF_ACCEPT);
         return;
     }
-    const uint8_t *dns = pi.payload;
-    size_t dns_len = pi.payload_len;
-    if (pi.proto == IPPROTO_TCP) {
-        /* TCP DNS: 2-byte length prefix. No stream reassembly: a
-         * query split across segments cannot be judged here.
-         * Default: let incomplete segments through (documented
-         * limitation). tcp_strict=1 drops them instead, closing
-         * the segmentation bypass at some compatibility cost.
-         * Complete blocked TCP queries are DROPped (no forged
-         * response over TCP; client retries/fails). */
-        if (dns_len < 2) {
-            nfq_verdict(d, packet_id,
-                        verdict_for_tcp_incomplete(d->cfg.tcp_strict));
-            return;
-        }
-        size_t mlen = (dns[0] << 8) | dns[1];
-        if (mlen > dns_len - 2) {
-            nfq_verdict(d, packet_id,
-                        verdict_for_tcp_incomplete(d->cfg.tcp_strict));
-            return;
-        }
-        dns += 2; dns_len = mlen;
-    }
     g_last_proto = pi.proto; g_last_version = pi.version;
-    g_stage = STAGE_DNS_PARSE;
-    char qname[MAX_DOMAIN + 1]; uint16_t qtype, qclass; size_t qend;
-    if (!dns_parse_question(dns, dns_len, qname, sizeof(qname), &qtype, &qclass, &qend)) {
-        nfq_verdict(d, packet_id, NF_ACCEPT);
-        return;
-    }
-    g_last_qtype = qtype;
-    d->stat_queries++; g_pkt_queries = d->stat_queries;
-    if (!should_intercept(&d->cfg, &d->allow_uids, &d->block_uids, uid, uid_known)) {
-        d->stat_allowed++;
-        nfq_verdict(d, packet_id, NF_ACCEPT);
-        return;
-    }
-    g_stage = STAGE_RULE_MATCH;
-    int blocked;
-    char matched[MAX_DOMAIN + 1] = "";
-    if (!cache_get_ex(&d->cache, qname, &blocked, matched, sizeof(matched))) {
-        blocked = rules_match(&d->rules, qname, matched, sizeof(matched));
-        /* cache blocked verdicts only: allowed names are unbounded
-         * in variety (random subdomains) and cheap to re-check */
-        if (blocked) cache_put_ex(&d->cache, qname, 1, matched);
-    }
-    g_stage = STAGE_LOG_WRITE;
-    daemon_log(d, qname, blocked, uid_known ? uid : 0);
-    g_stage = STAGE_CACHE_TOP;
-    if (!blocked) {
-        d->stat_allowed++;
-        nfq_verdict(d, packet_id, NF_ACCEPT);
-        return;
-    }
-    int forge_ok = 0;
-    g_stage = STAGE_FORGE;
+    uint32_t scope = forge_scope_ifindex(&pi, indev, outdev);
     if (pi.proto == IPPROTO_UDP) {
-        uint8_t resp[2048];
-        size_t rlen = dns_build_response(dns, dns_len, qtype,
-                                         d->cfg.response_nxdomain,
-                                         resp, sizeof(resp));
-        forge_ok = rlen && forge_response(d, &pi, resp, rlen) == 0;
-        if (!forge_ok) d->stat_errors++;
+        DnsDecision dec;
+        evaluate_dns_message(d, pi.payload, pi.payload_len,
+                             uid, uid_known, &dec);
+        uint32_t verdict = NF_ACCEPT;
+        if (dec.kind == 2) {
+            int forge_ok = 0;
+            g_stage = STAGE_FORGE;
+            uint8_t resp[2048];
+            size_t rlen = dns_build_response(pi.payload, pi.payload_len,
+                                             dec.qtype,
+                                             d->cfg.response_nxdomain,
+                                             resp, sizeof(resp));
+            forge_ok = rlen && forge_response(d, &pi, resp, rlen, scope) == 0;
+            if (!forge_ok) d->stat_errors++;
+            verdict = verdict_for_blocked(1, forge_ok);
+        }
+        settle_decisions(d, &dec, 1, verdict, uid, uid_known);
+        g_stage = STAGE_VERDICT;
+        nfq_verdict(d, packet_id, verdict);
+        return;
     }
-    uint32_t verdict = verdict_for_blocked(pi.proto == IPPROTO_UDP, forge_ok);
-    if (verdict == NF_DROP) {
-        d->stat_blocked++;
-        top_add(&d->top, matched[0] ? matched : qname, 1);
+    /* TCP DNS: 2-byte length-prefixed messages, possibly several
+     * pipelined in one segment (v3.1 P2: the second query used to
+     * leak past). No stream reassembly: a message split across
+     * segments cannot be judged here -- default let it through,
+     * tcp_strict=1 drops it. Zero-payload control segments (SYN,
+     * pure ACK, FIN, RST) carry no query and are always let
+     * through, strict mode included (v3.1 P1-1: strict used to
+     * DROP them and break TCP DNS entirely). */
+    if (pi.payload_len == 0) {
+        nfq_verdict(d, packet_id, NF_ACCEPT);
+        return;
+    }
+    /* copy_range caps the payload at 2048 bytes, so at most ~100
+     * minimal messages fit; 128 decisions cover every case and a
+     * longer tail is treated as incomplete. */
+    static DnsDecision decs[128]; /* BSS, not stack (v1.9 stack lesson);
+                                     single-threaded packet path */
+    int ndec = 0, any_blocked = 0, incomplete = 0;
+    size_t off = 0;
+    while (off < pi.payload_len) {
+        if (pi.payload_len - off < 2 || ndec >= 128) { incomplete = 1; break; }
+        size_t mlen = (pi.payload[off] << 8) | pi.payload[off + 1];
+        if (mlen == 0 || mlen > pi.payload_len - off - 2) {
+            incomplete = 1;
+            break;
+        }
+        evaluate_dns_message(d, pi.payload + off + 2, mlen,
+                             uid, uid_known, &decs[ndec]);
+        if (decs[ndec].kind == 2) any_blocked = 1;
+        ndec++;
+        off += 2 + mlen;
+    }
+    uint32_t verdict;
+    if (any_blocked) {
+        verdict = NF_DROP;
+        g_stage = STAGE_FORGE;
+        forge_tcp_rst(d, &pi, scope); /* best-effort fast fail */
+    } else if (incomplete) {
+        verdict = verdict_for_tcp_incomplete(d->cfg.tcp_strict);
     } else {
-        d->stat_allowed++; /* forge failed: query let through (P0-2) */
+        verdict = NF_ACCEPT;
     }
+    settle_decisions(d, decs, ndec, verdict, uid, uid_known);
     g_stage = STAGE_VERDICT;
-    if (verdict == NF_DROP) g_pkt_blocked = d->stat_blocked;
-    else g_pkt_allowed = d->stat_allowed;
     nfq_verdict(d, packet_id, verdict);
     /* no periodic state write; SIGUSR1/reload/stop persist counters */
 }
+/* Convenience wrapper without interface indices (tests/tools). */
+static void __attribute__((unused)) handle_packet(
+                          Daemon *d, uint32_t packet_id,
+                          const uint8_t *payload, size_t len,
+                          uint32_t uid, int uid_known) {
+    handle_packet_ex(d, packet_id, payload, len, uid, uid_known, 0, 0);
+}
 
+/* NFQA_IFINDEX_INDEV/OUTDEV numeric values from the kernel enum
+ * (nfnetlink_queue.h); spelled out so an older header without the
+ * names still builds. The kernel attaches these to every packet
+ * message whose hook saw a device -- no config flag requests them. */
+#define ML_NFQA_IFINDEX_INDEV 5
+#define ML_NFQA_IFINDEX_OUTDEV 6
 /* Process every nlmsg in one recv buffer (kernel may batch several
  * queued packets per recv). Returns packets handled. Every queued
- * packet gets a verdict: unparseable ones are accepted. */
+ * packet gets a verdict: unparseable ones are accepted.
+ * v3.1 P2 fail-open: a malformed nlmsg/attr used to abandon the
+ * rest of the buffer, leaving those packets held in the kernel
+ * queue with no verdict and no timeout. Now a malformed message
+ * is salvaged as far as the buffer allows: attrs are scanned
+ * bounded by the buffer end, and if a packet_id is found it gets
+ * NF_ACCEPT before giving up on resynchronising (messages after a
+ * corrupt length cannot be located reliably -- principle limit,
+ * but the corrupt packet itself no longer hangs). */
 static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
     int processed = 0;
     if (!buf || len < sizeof(struct nlmsghdr)) return 0;
@@ -1803,18 +2303,28 @@ static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
     while (off + sizeof(struct nlmsghdr) <= len) {
         struct nlmsghdr h;
         memcpy(&h, buf + off, sizeof(h));
-        if (h.nlmsg_len < sizeof(struct nlmsghdr) + sizeof(struct nfgenmsg) ||
-            h.nlmsg_len > len - off) break;
-        size_t msg_end = off + h.nlmsg_len;
-        if ((h.nlmsg_type & 0xff) == NFQNL_MSG_PACKET) {
+        int malformed = 0;
+        size_t msg_end;
+        if (h.nlmsg_len < sizeof(struct nlmsghdr) + sizeof(struct nfgenmsg)) {
+            malformed = 1;
+            msg_end = len; /* salvage scan to buffer end, then stop */
+        } else if (h.nlmsg_len > len - off) {
+            malformed = 1;
+            msg_end = len;
+        } else {
+            msg_end = off + h.nlmsg_len;
+        }
+        if ((h.nlmsg_type & 0xff) == NFQNL_MSG_PACKET &&
+            off + sizeof(h) + sizeof(struct nfgenmsg) <= len) {
             uint32_t packet_id = 0, uid = 0; int uid_known = 0;
+            uint32_t indev = 0, outdev = 0;
             const uint8_t *payload = NULL; size_t plen = 0;
             size_t aoff = off + sizeof(h) + sizeof(struct nfgenmsg);
             while (aoff + sizeof(struct nlattr) <= msg_end) {
                 struct nlattr a;
                 memcpy(&a, buf + aoff, sizeof(a));
                 if (a.nla_len < sizeof(struct nlattr) ||
-                    a.nla_len > msg_end - aoff) break;
+                    a.nla_len > msg_end - aoff) { malformed = 1; break; }
                 const uint8_t *val = buf + aoff + sizeof(a);
                 size_t vlen = a.nla_len - sizeof(a);
                 switch (a.nla_type) {
@@ -1829,10 +2339,16 @@ static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
                 case NFQA_UID:
                     if (vlen >= 4) { memcpy(&uid, val, 4); uid = ntohl(uid); uid_known = 1; }
                     break;
+                case ML_NFQA_IFINDEX_INDEV:
+                    if (vlen >= 4) { memcpy(&indev, val, 4); indev = ntohl(indev); }
+                    break;
+                case ML_NFQA_IFINDEX_OUTDEV:
+                    if (vlen >= 4) { memcpy(&outdev, val, 4); outdev = ntohl(outdev); }
+                    break;
                 default: break;
                 }
                 size_t adv = (a.nla_len + 3u) & ~3u;
-                if (adv == 0 || adv > msg_end - aoff) break;
+                if (adv == 0 || adv > msg_end - aoff) { malformed = 1; break; }
                 aoff += adv;
             }
             if (packet_id) {
@@ -1840,13 +2356,15 @@ static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
                 g_last_packet_id = (long)packet_id;
                 g_last_plen = (int)plen;
                 g_last_uid = uid_known ? (int)uid : -1;
-                if (payload)
-                    handle_packet(d, packet_id, payload, plen, uid, uid_known);
+                if (payload && !malformed)
+                    handle_packet_ex(d, packet_id, payload, plen,
+                                     uid, uid_known, indev, outdev);
                 else
-                    nfq_verdict(d, packet_id, NF_ACCEPT);
+                    nfq_verdict(d, packet_id, NF_ACCEPT); /* fail-open */
                 g_stage = STAGE_NL_PARSE;
             }
         }
+        if (malformed) break; /* cannot resync past a corrupt length */
         size_t adv = (h.nlmsg_len + 3u) & ~3u;
         if (adv == 0 || adv > len - off) break;
         off += adv;
@@ -1888,6 +2406,23 @@ static void reopen_raw(Daemon *d) {
         if (d->raw6 >= 0) { int one = 1; setsockopt(d->raw6, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)); }
 #endif
     }
+    if (d->raw6tcp < 0) {
+        d->raw6tcp = socket(AF_INET6, SOCK_RAW, IPPROTO_TCP);
+#ifdef IPV6_FREEBIND
+        if (d->raw6tcp >= 0) { int one = 1; setsockopt(d->raw6tcp, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)); }
+#endif
+    }
+}
+/* v3.1 P2: raw-socket creation failure at startup used to be
+ * permanent (blocking silently fail-open forever, only a status
+ * clue). Retry at most once per 5s, driven by reloads and by
+ * forge attempts that find a socket missing. No timer, no idle
+ * wakeup: retries only happen on work the engine already does. */
+static void maybe_reopen_raw(Daemon *d, time_t now) {
+    if (d->raw4 >= 0 && d->raw6 >= 0 && d->raw6tcp >= 0) return;
+    if (d->last_raw_retry != 0 && now - d->last_raw_retry < 5) return;
+    d->last_raw_retry = now;
+    reopen_raw(d);
 }
 static int run_daemon(const char *data_dir, int daemonize) {
     /* Daemon 内含 8192 条缓存 + 4096 条 Top，约 262KB。放栈上在
@@ -1898,7 +2433,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
 #define d (*dp)
     snprintf(d.data_dir, sizeof(d.data_dir), "%s", data_dir);
     snprintf(g_data_dir, sizeof(g_data_dir), "%s", data_dir);
-    d.nl_sock = d.raw4 = d.raw6 = -1;
+    d.nl_sock = d.raw4 = d.raw6 = d.raw6tcp = -1;
     d.started = time(NULL);
     g_started_at = d.started;
     rules_init(&d.rules);
@@ -1993,10 +2528,10 @@ static int run_daemon(const char *data_dir, int daemonize) {
     while (nfq_setup(&d) < 0) {
         fprintf(stderr, "young_hosts: NFQUEUE setup failed: %s, retry in %ds\n",
                 strerror(errno), backoff);
-        d.load_error = 1; daemon_write_state(&d);
+        d.load_error = 1; daemon_write_state_throttled(&d, 30);
         if (g_stop) break;
         immortal_sleep(backoff);
-        if (backoff < 30) backoff = backoff * 2 > 30 ? 30 : backoff * 2;
+        backoff = backoff_next(backoff);
     }
     if (g_stop) { unlink(readypath); unlink(pidpath); close(pidfd); return 0; }
     reopen_raw(&d);
@@ -2005,7 +2540,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
         fprintf(stderr, "young_hosts: epoll create failed: %s, retry in %ds\n",
                 strerror(errno), backoff);
         immortal_sleep(backoff);
-        if (backoff < 30) backoff *= 2;
+        backoff = backoff_next(backoff);
     }
     if (g_stop) { unlink(readypath); unlink(pidpath); close(pidfd); return 0; }
     daemon_write_state(&d);
@@ -2026,6 +2561,26 @@ static int run_daemon(const char *data_dir, int daemonize) {
         if (g_reload) { g_reload = 0; daemon_load_all(&d); }
         if (g_stats) { g_stats = 0; daemon_write_state(&d); }
         if (g_reload || g_stats) continue; /* 重载期间到的信号不吞 */
+        if (d.nl_broken) {
+            /* Verdicts keep failing: held packets have no kernel
+             * timeout. Closing the NFQUEUE socket releases them
+             * fail-open; rebuild and carry on (never exit). */
+            fprintf(stderr, "young_hosts: verdicts failing, rebuilding queue\n");
+            d.nl_broken = 0;
+            d.verdict_fail_streak = 0;
+            close(ep); ep = -1;
+            if (d.nl_sock >= 0) close(d.nl_sock);
+            d.nl_sock = -1;
+            int bo = 1;
+            while (!g_stop) {
+                if (nfq_setup(&d) == 0 && (ep = make_epoll(&d)) >= 0) break;
+                if (d.nl_sock >= 0) { close(d.nl_sock); d.nl_sock = -1; }
+                immortal_sleep(bo);
+                bo = backoff_next(bo);
+            }
+            reopen_raw(&d);
+            continue;
+        }
         struct epoll_event events[4];
         /* 自管道在位时无限等待：包或信号才唤醒，空闲零唤醒；
          * 管道不可用才退回 5s 超时兜底查信号标志。 */
@@ -2042,7 +2597,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
             int bo = 1;
             while ((ep = make_epoll(&d)) < 0 && !g_stop) {
                 immortal_sleep(bo);
-                if (bo < 30) bo *= 2;
+                bo = backoff_next(bo);
                 /* nl 套接字可能已坏：重建 NFQUEUE 绑定再试 */
                 if (bo >= 4) {
                     if (d.nl_sock >= 0) close(d.nl_sock);
@@ -2059,12 +2614,18 @@ static int run_daemon(const char *data_dir, int daemonize) {
                 continue; /* 信号标志在循环顶处理 */
             }
             int enobufs_streak = 0;
-            for (;;) {
+            /* v3.1 P2: bounded drain. Unbounded recv looping let a
+             * DNS flood starve stop/reload signals indefinitely.
+             * Cap buffers per wakeup; epoll is level-triggered, so
+             * remaining packets re-fire immediately after the loop
+             * top has had a chance to service signals. */
+            for (int drained = 0; drained < 128; drained++) {
                 g_stage = STAGE_RECV;
                 ssize_t r = recv(d.nl_sock, buf, sizeof(buf), MSG_DONTWAIT);
                 if (r > 0) {
                     enobufs_streak = 0;
                     process_nl_buffer(&d, buf, (size_t)r);
+                    if (d.nl_broken) break; /* rebuild at loop top */
                     continue;
                 }
                 if (r < 0 && errno == ENOBUFS) {
@@ -2089,7 +2650,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
                         if (nfq_setup(&d) == 0 && (ep = make_epoll(&d)) >= 0) break;
                         if (d.nl_sock >= 0) { close(d.nl_sock); d.nl_sock = -1; }
                         immortal_sleep(bo);
-                        if (bo < 30) bo *= 2;
+                        bo = backoff_next(bo);
                     }
                     reopen_raw(&d);
                 }
@@ -2105,6 +2666,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
     if (d.nl_sock >= 0) close(d.nl_sock);
     if (d.raw4 >= 0) close(d.raw4);
     if (d.raw6 >= 0) close(d.raw6);
+    if (d.raw6tcp >= 0) close(d.raw6tcp);
     unlink(readypath);
     unlink(pidpath);
     close(pidfd);
@@ -2114,13 +2676,53 @@ static int run_daemon(const char *data_dir, int daemonize) {
 
 /* ---------------- manifest signature verification ----------------
  * Update manifest is signed offline with Ed25519; the private key
- * never ships. Only this public key is embedded. Signature file
+ * never ships. Only public keys are embedded. Signature file
  * format: one line of base64 text encoding the raw 64-byte
- * signature (trailing newline allowed). */
+ * signature (trailing newline allowed).
+ *
+ * v3.1 P1-15 backup-key slot: verification accepts a signature
+ * from EITHER the primary or the backup public key, so a lost or
+ * compromised primary private key no longer dead-ends updates.
+ * Rotation procedure:
+ *   1. Generate the backup keypair offline NOW, before it is
+ *      needed; fill MANIFEST_PUBKEY_BACKUP below with its public
+ *      key and ship that in a normal module release, while the
+ *      primary key still works.
+ *   2. Keep both private keys offline, encrypted, in two places.
+ *   3. If the primary is lost/compromised, start signing
+ *      manifests with the backup private key -- already-installed
+ *      engines accept it, no emergency module update needed.
+ *   4. In the next module release, promote the backup to primary,
+ *      generate a fresh backup, and repeat.
+ * Until step 1 is done the slot is all-zero, which is treated as
+ * "no backup key" and never passed to the verifier (an all-zero
+ * Ed25519 public key is a degenerate point and must not be
+ * trusted to reject forged signatures). */
 static const uint8_t MANIFEST_PUBKEY[32] = {
     0xc7,0x86,0xf6,0x4b,0xb0,0xbb,0x4b,0x29,0xde,0x88,0xdc,0xb9,0x90,0xbc,0xf6,0x7d,
     0x70,0x3a,0x35,0x15,0xc6,0xb5,0x67,0xb4,0x1e,0x8d,0x85,0x1a,0xbf,0x50,0x38,0x84
 };
+static const uint8_t MANIFEST_PUBKEY_BACKUP[32] = {0}; /* placeholder, see above */
+int manifest_pubkey_is_set(const uint8_t pubkey[32]) {
+    if (!pubkey) return 0;
+    for (int i = 0; i < 32; i++) if (pubkey[i]) return 1;
+    return 0;
+}
+/* Verify against primary, then backup (skipped when unset).
+ * Returns 1 if either key validates the signature. */
+int verify_manifest_signature(const uint8_t *manifest, size_t mlen,
+                              const uint8_t sig[64],
+                              const uint8_t primary[32],
+                              const uint8_t backup[32]) {
+    if (!manifest || !sig) return 0;
+    if (manifest_pubkey_is_set(primary) &&
+        ed25519_verify(primary, manifest, mlen, sig))
+        return 1;
+    if (manifest_pubkey_is_set(backup) &&
+        ed25519_verify(backup, manifest, mlen, sig))
+        return 1;
+    return 0;
+}
 int base64_decode(const char *in, uint8_t *out, size_t outsz, size_t *outlen) {
     static const signed char T[256] = {
         ['A']=0,['B']=1,['C']=2,['D']=3,['E']=4,['F']=5,['G']=6,['H']=7,['I']=8,
@@ -2180,7 +2782,9 @@ int verify_manifest_files(const char *manifest_path, const char *sig_path) {
     size_t sig_len = 0;
     int ok = base64_decode((const char *)sig_text, sig, sizeof(sig), &sig_len) &&
              sig_len == 64 &&
-             ed25519_verify(MANIFEST_PUBKEY, manifest, mlen, sig);
+             verify_manifest_signature(manifest, mlen, sig,
+                                       MANIFEST_PUBKEY,
+                                       MANIFEST_PUBKEY_BACKUP);
     free(manifest);
     free(sig_text);
     return ok ? 0 : 1;

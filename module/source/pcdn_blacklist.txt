@@ -1,4 +1,5 @@
-# My Love PCDN/边缘节点黑名单（2026-12-22 Young 日志实证查证后加入）
+# My Love 额外黑名单：PCDN/边缘节点 + 推送 SDK（文件名 pcdn_blacklist
+# 保留兼容打包清单；2026-12-22 Young 日志实证查证后加入）
 # 性质：PCDN 节点/调度域名，应用借此走 P2P 边缘分发并常配 HTTPDNS 绕过
 # 普通 DNS 拦截；拦后应用回退普通 CDN，正片/正常功能不受影响。
 # 证据：公开 PCDN 拦截名单收录（qtaeixd/wmzfylgdsz/ydycdn.cn/ctydoh.cn/

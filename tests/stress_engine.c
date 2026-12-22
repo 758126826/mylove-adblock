@@ -58,7 +58,7 @@ int main(int argc, char **argv) { setvbuf(stdout, NULL, _IONBF, 0);
     snprintf(d.data_dir, sizeof(d.data_dir), "/tmp/ml_stress_data");
     snprintf(g_data_dir, sizeof(g_data_dir), "%s", d.data_dir);
     mkdir(d.data_dir, 0755);
-    d.nl_sock = d.raw4 = d.raw6 = -1;
+    d.nl_sock = d.raw4 = d.raw6 = d.raw6tcp = -1;
     d.started = time(NULL); g_started_at = d.started;
     rules_init(&d.rules);
     config_defaults(&d.cfg);

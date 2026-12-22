@@ -12,6 +12,10 @@ CHAIN="NET_DNS_Q"
 IPT="${ML_IPTABLES:-iptables}"
 IP6T="${ML_IP6TABLES:-ip6tables}"
 PACKAGES_LIST="${ML_PACKAGES_LIST:-/data/system/packages.list}"
+CURL_BIN="${ML_CURL:-curl}"
+WGET_BIN="${ML_WGET:-wget}"
+BUSYBOX_BIN="${ML_BUSYBOX:-busybox}"
+SYNC_TMP=""; ADD_TMP1=""; ADD_TMP2=""
 mkdir -p "$DATA" 2>/dev/null
 
 # ---------- 并发锁（v1.3 修复真机根因） ----------
@@ -91,11 +95,20 @@ _lock_acquire() {
             eval "${kind}_LOCKDIR=\"$lockdir\""
             return 0
         fi
-        # 陈旧锁回收：持有者已死或 pid 已被复用（启动时刻不符）
+        # 陈旧锁回收：持有者已死或 pid 已被复用（启动时刻不符）。
+        # owner 空/半写可能是赢家刚 mkdir 还没写完：宽限 5 秒不抢，
+        # 否则双持有（P2 锁 owner 窗口竞态）。
         if [ -f "$lockdir/owner" ]; then
             read -r o_pid o_label o_ts o_ps < "$lockdir/owner" 2>/dev/null
             case "$o_pid" in
-                ''|*[!0-9]*) rm -rf "$lockdir"; continue ;;
+                ''|*[!0-9]*)
+                    lock_mtime=$(stat -c %Y "$lockdir" 2>/dev/null)
+                    case "$lock_mtime" in ''|*[!0-9]*) lock_mtime=0 ;; esac
+                    if [ $(( $(date +%s) - lock_mtime )) -lt 5 ]; then
+                        [ "$(date +%s)" -ge "$deadline" ] && { LOCK_BUSY_OWNER="$ownerfile"; return 1; }
+                        sleep 0.2 2>/dev/null || sleep 1; continue
+                    fi
+                    rm -rf "$lockdir"; continue ;;
                 *)
                     if ! kill -0 "$o_pid" 2>/dev/null; then rm -rf "$lockdir"; continue; fi
                     cur_ps=$(proc_start "$o_pid")
@@ -140,9 +153,35 @@ lock_release_sync() { _lock_release SYNC 8 "$DATA/.sync.lock"; }
 # 手动同步请求标记：自动同步见此主动让行（手动优先）
 manual_sync_requested() {
     [ -f "$DATA/.manual_sync" ] || return 1
-    read -r m_pid m_rest < "$DATA/.manual_sync" 2>/dev/null
+    read -r m_pid m_ts m_ps < "$DATA/.manual_sync" 2>/dev/null
     case "$m_pid" in ''|*[!0-9]*) rm -f "$DATA/.manual_sync"; return 1 ;; esac
     kill -0 "$m_pid" 2>/dev/null || { rm -f "$DATA/.manual_sync"; return 1; }
+    # PID 复用判活加强：启动时刻不符视为陈旧标记（旧格式无 m_ps 时
+    # 退回 cmdline 身份核对，避免无关进程长期挡住自动同步）
+    if [ -n "$m_ps" ]; then
+        cur_ps=$(proc_start "$m_pid")
+        if [ -n "$cur_ps" ] && [ "$cur_ps" != "$m_ps" ]; then
+            rm -f "$DATA/.manual_sync"; return 1
+        fi
+    elif [ -r "/proc/$m_pid/cmdline" ]; then
+        m_cmd=$(tr '\0' ' ' < "/proc/$m_pid/cmdline" 2>/dev/null)
+        case "$m_cmd" in *ctl.sh*) ;; *) rm -f "$DATA/.manual_sync"; return 1 ;; esac
+    fi
+    return 0
+}
+# 进程身份：pid 活着 + 启动时刻相符（无记录时查 cmdline 含特征串）
+pid_identity_ok() { # pid start feature
+    case "$1" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    if [ -n "$2" ]; then
+        cur_ps=$(proc_start "$1")
+        [ -z "$cur_ps" ] || [ "$cur_ps" = "$2" ] || return 1
+        return 0
+    fi
+    if [ -n "$3" ] && [ -r "/proc/$1/cmdline" ]; then
+        p_cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
+        case "$p_cmd" in *"$3"*) return 0 ;; *) return 1 ;; esac
+    fi
     return 0
 }
 
@@ -231,6 +270,20 @@ cmd_watchdog() {
     echo '{"ok":true,"watchdog":"disabled"}'
 }
 # 包名 -> UID 列表（空格分隔），严格校验包名格式
+expand_uids() { # 主 UID -> 各 user 变体（双开/工作资料 userId*100000+appId）
+    users="0 10 11 12 13 14 15"
+    if [ -d /data/user ]; then
+        for d in /data/user/*; do
+            u=${d##*/}; case "$u" in ''|*[!0-9]*) continue ;; esac
+            users="$users $u"
+        done
+    fi
+    for uid in $(resolve_uids "$1"); do
+        case "$uid" in ''|*[!0-9]*) continue ;; esac
+        app=$((uid % 100000))
+        for u in $users; do echo $((u * 100000 + app)); done
+    done | sort -un
+}
 resolve_uids() {
     file="$1"
     [ -f "$file" ] || return 0
@@ -290,7 +343,7 @@ apply_stack() { # cmd -> 0 全条校验通过
     "$cmd" -w 5 -t mangle -N "$CHAIN" 2>/dev/null || "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null || return 1
     STACK_OK=1
     if [ "$scope" = "apps" ]; then
-        for uid in $(resolve_uids "$DATA/block_apps.txt"); do
+        for uid in $(expand_uids "$DATA/block_apps.txt"); do
             case "$uid" in ''|*[!0-9]*) continue ;; esac
             [ "$quic" = "1" ] && add_rule "$cmd" udp 443 "$uid" DROP ""
             if [ "$dot" = "1" ]; then
@@ -301,7 +354,7 @@ apply_stack() { # cmd -> 0 全条校验通过
             add_rule "$cmd" tcp 53 "$uid" NFQUEUE "$nfq"
         done
     else
-        for uid in $(resolve_uids "$DATA/allow_apps.txt"); do
+        for uid in $(expand_uids "$DATA/allow_apps.txt"); do
             case "$uid" in ''|*[!0-9]*) continue ;; esac
             add_rule "$cmd" "" "" "$uid" RETURN ""
         done
@@ -333,10 +386,22 @@ apply_stack() { # cmd -> 0 全条校验通过
 IPT4_OK=0; IPT6_OK=0
 ipt_apply() {
     rm -f "$DATA/.quic_cache" 2>/dev/null
-    ipt_remove
+    # 空窗最小化（P2）：不先整链拆除再重建。apply_stack 在原链上
+    # flush+逐条重建，OUTPUT 跳转全程保留，空窗只剩单栈重建的
+    # 毫秒级；旧版 remove 后双栈重建空窗大得多。重建后清理
+    # 历史重复 OUTPUT 跳转（只留一条）。
     IPT4_OK=0; IPT6_OK=0
     apply_stack "$IPT" && IPT4_OK=1
     apply_stack "$IP6T" && IPT6_OK=1
+    for cmd in "$IPT" "$IP6T"; do
+        command -v "$cmd" >/dev/null 2>&1 || continue
+        jumps=$("$cmd" -w 5 -t mangle -S OUTPUT 2>/dev/null | grep -c -- "-j $CHAIN")
+        case "$jumps" in ''|*[!0-9]*) jumps=0 ;; esac
+        while [ "$jumps" -gt 1 ]; do
+            "$cmd" -w 5 -t mangle -D OUTPUT -j "$CHAIN" 2>/dev/null || break
+            jumps=$((jumps - 1))
+        done
+    done
     [ "$IPT4_OK" = "1" ] || [ "$IPT6_OK" = "1" ]
 }
 quic_dropped() { # P1-15：解析 iptables 计数器，失败为 0；v1.5 缓存 10 秒防 status 慢
@@ -403,6 +468,40 @@ activate_profile() {
     "$ENGINE" --fsync "$DATA/rules.txt" "$DATA" 2>/dev/null; return 0
 }
 ensure_key() { grep -qE "^$1=" "$DATA/config.conf" 2>/dev/null || echo "$1=$2" >> "$DATA/config.conf"; }
+# 自定义白名单升 $important（P1-12 配合）：用户一键加白必须压过
+# 上游 $important 黑名单。只升 @@ 白名单行（已有 $ 选项不重复加），
+# 黑名单/hosts/注释/空行原样保留。
+custom_important_transform() { # infile outfile
+    awk '
+        {
+            line=$0
+            t=line; sub(/^[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t)
+            if (t ~ /^@@/ && t !~ /\$/) print t "$important"
+            else print line
+        }' "$1" > "$2" 2>/dev/null
+}
+migrate_custom_important() {
+    [ -f "$DATA/.custom_important_v31" ] && return 0
+    [ -f "$DATA/custom_rules.txt" ] || return 0
+    # 只读命令不阻塞：抢不到主锁就跳过，下次再迁；已持锁时不重复加/释
+    eval "held_mode=\${MAIN_LOCK_MODE:-}"
+    if [ -z "$held_mode" ] && [ "${ML_LOCK_HELD:-}" != "1" ]; then
+        lock_acquire_main "迁移自定义白名单" 0 || return 0
+        mig_locked=1
+    else
+        mig_locked=0
+    fi
+    tmp="$DATA/custom_rules.txt.mig.$$"
+    if custom_important_transform "$DATA/custom_rules.txt" "$tmp"; then
+        if cmp -s "$tmp" "$DATA/custom_rules.txt"; then rm -f "$tmp"
+        else mv -f "$tmp" "$DATA/custom_rules.txt"; fi
+        : > "$DATA/.custom_important_v31" 2>/dev/null
+    else
+        rm -f "$tmp"
+    fi
+    [ "$mig_locked" = "1" ] && lock_release_main
+    return 0
+}
 ensure_defaults_inner() {
     fresh=0
     if [ ! -f "$DATA/config.conf" ]; then
@@ -464,6 +563,7 @@ ensure_defaults() {
     # v1.5 快速路径：关键文件齐全时跳过逐键 grep（status 每次都跑
     # 十余次 grep+cmp 是点击延迟来源之一）。customize 升级时会删标记
     # 强制全量迁移检查；标记缺失或文件缺失才走完整初始化。
+    migrate_custom_important
     if [ -f "$DATA/.defaults_ok" ] && [ -f "$DATA/config.conf" ] && \
        [ -f "$DATA/rules.txt" ] && [ -f "$DATA/rules_light.txt" ] && \
        [ -f "$DATA/rules_full.txt" ] && [ -f "$DATA/custom_rules.txt" ] && \
@@ -531,10 +631,10 @@ meta_key_now() {
 }
 meta_state() { # ready|generating|stale|none
     if [ -f "$DATA/.meta.lock.d/owner" ]; then
-        read -r m_pid m_rest < "$DATA/.meta.lock.d/owner" 2>/dev/null
-        case "$m_pid" in ''|*[!0-9]*) ;;
-            *) kill -0 "$m_pid" 2>/dev/null && { echo generating; return; } ;;
-        esac
+        read -r m_pid m_ts m_ps < "$DATA/.meta.lock.d/owner" 2>/dev/null
+        if pid_identity_ok "$m_pid" "$m_ps" "ctl.sh"; then
+            echo generating; return
+        fi
     fi
     if [ -f "$META_DIR/apps_meta.tsv" ] && [ -f "$META_DIR/meta.key" ]; then
         if [ "$(cat "$META_DIR/meta.key" 2>/dev/null)" = "$(meta_key_now)" ]; then
@@ -568,7 +668,7 @@ cmd_gen_apps_meta() {
     if ! mkdir "$lockdir" 2>/dev/null; then
         # 已有生成在跑（或陈旧锁）：owner 未写完给宽限期，不当陈旧删
         # （删赢家锁会双跑嵌套目录）；持有者活着退出，死了回收。
-        read -r m_pid m_rest < "$lockdir/owner" 2>/dev/null
+        read -r m_pid m_ts m_ps < "$lockdir/owner" 2>/dev/null
         case "$m_pid" in
             ''|*[!0-9]*)
                 lock_mtime=$(stat -c %Y "$lockdir" 2>/dev/null)
@@ -577,12 +677,12 @@ cmd_gen_apps_meta() {
                     echo '{"ok":true,"skipped":"generating"}'; return 0
                 fi
                 rm -rf "$lockdir" ;;
-            *) kill -0 "$m_pid" 2>/dev/null && { echo '{"ok":true,"skipped":"generating"}'; return 0; }
+            *) pid_identity_ok "$m_pid" "$m_ps" "ctl.sh" && { echo '{"ok":true,"skipped":"generating"}'; return 0; }
                rm -rf "$lockdir" ;;
         esac
         mkdir "$lockdir" 2>/dev/null || { echo '{"ok":true,"skipped":"generating"}'; return 0; }
     fi
-    printf '%s %s\n' "$$" "$(date +%s)" > "$lockdir/owner" 2>/dev/null
+    printf '%s %s %s\n' "$$" "$(date +%s)" "$(proc_start $$)" > "$lockdir/owner" 2>/dev/null
     key_before=$(meta_key_now)
     tmpdir="$DATA/apps_meta.tmp.$$"
     rm -rf "$tmpdir"; mkdir -p "$tmpdir/icons" 2>/dev/null
@@ -652,57 +752,248 @@ cmd_sync() { # $1=manual|auto $2=可选档位覆盖（默认当前档位，只�
     sync_profile="${2:-$(profile_get)}"
     case "$sync_profile" in light|full) ;; *) sync_profile=$(profile_get) ;; esac
     if [ "$sync_profile" = "light" ]; then target="$DATA/rules_light.txt"; else target="$DATA/rules_full.txt"; fi
-    sync_tmp="$DATA/.sync-diff.$$"; mkdir -p "$sync_tmp" 2>/dev/null
+    sync_tmp="$DATA/.sync-diff.$$"; SYNC_TMP="$sync_tmp"; mkdir -p "$sync_tmp" 2>/dev/null
     black_list "$target" > "$sync_tmp/old.txt"
     old_black=$(wc -l < "$sync_tmp/old.txt" | tr -d ' '); old_version=$(manifest_state_get version "$sync_profile")
     if [ "$mode" = "manual" ]; then
-        # 标记手动请求：后台自动同步见此让行，手动优先
-        printf '%s %s\n' "$$" "$(date +%s)" > "$DATA/.manual_sync" 2>/dev/null
+        # 标记手动请求：后台自动同步见此让行，手动优先（带启动时刻防 PID 复用）
+        printf '%s %s %s
+' "$$" "$(date +%s)" "$(proc_start $$)" > "$DATA/.manual_sync" 2>/dev/null
     fi
     out=$(ML_PROFILE="$sync_profile" ML_SYNC_MANUAL=$([ "$mode" = "manual" ] && echo 1 || echo 0) sh "$MODDIR/update_rules.sh" 8>&- 9>&- 2>&1)
     rc=$?
     [ "$mode" = "manual" ] && rm -f "$DATA/.manual_sync"
     if [ $rc -eq 3 ]; then
-        rm -rf "$sync_tmp"
+        rm -rf "$sync_tmp"; SYNC_TMP=""
         echo '{"ok":true,"skipped":"manual-priority"}'; return 0
     fi
     if [ $rc -ne 0 ]; then
-        rm -rf "$sync_tmp"
+        rm -rf "$sync_tmp"; SYNC_TMP=""
         echo '{"ok":false,"error":"规则更新失败，已保留旧规则"}'; return 1
     fi
+    # 与规则线约定：update_rules 输出 changed / needs_activate 任一
+    # 即需激活；NOCHANGE 也比对档位文件与 rules.txt，不一致补激活
+    # （P1-8：上次同步中断在替换后、激活前，旧规则不再长期残留）。
     changed=true
     case "$out" in *NOCHANGE*) changed=false ;; esac
-    if [ "$changed" = "true" ] && [ "$sync_profile" = "$(profile_get)" ]; then
-        # 下载合并全程未占主锁，只在激活+重载时短暂加锁
-        if ! lock_acquire_main "同步规则" 30; then lock_busy 30; fi
-        activate_profile
-        if ! cmd_reload >/dev/null; then
+    needs_activate=false
+    case "$out" in *needs_activate*) needs_activate=true ;; esac
+    case " $out " in *' changed '*|*'changed=true'*|*'changed: true'*) changed=true ;; esac
+    activated=false
+    if [ "$sync_profile" = "$(profile_get)" ]; then
+        if [ "$changed" = "true" ] || [ "$needs_activate" = "true" ] || \
+           ! cmp -s "$target" "$DATA/rules.txt" 2>/dev/null; then
+            # 下载合并全程未占主锁，只在激活+重载时短暂加锁
+            if ! lock_acquire_main "同步规则" 30; then
+                rm -rf "$sync_tmp"; SYNC_TMP=""; lock_busy 30
+            fi
+            # 锁内复查（期间可能已被别的同步激活）
+            if [ "$changed" = "true" ] || [ "$needs_activate" = "true" ] || \
+               ! cmp -s "$target" "$DATA/rules.txt" 2>/dev/null; then
+                activate_profile
+                if ! cmd_reload >/dev/null; then
+                    lock_release_main
+                    rm -rf "$sync_tmp"; SYNC_TMP=""
+                    echo '{"ok":false,"error":"规则已更新但重载失败"}'; return 1
+                fi
+                activated=true
+            fi
             lock_release_main
-            echo '{"ok":false,"error":"规则已更新但重载失败"}'; return 1
         fi
-        lock_release_main
     fi
+    # 手动同步成功即回到云端最新，清回退标记（自动同步见标记跳过，
+    # 防坏规则被自动同步重新装回，见 rollback-rules）
+    [ "$mode" = "manual" ] && rm -f "$DATA/.rules_rolled_back"
     black_list "$target" > "$sync_tmp/new.txt"
     new_black=$(wc -l < "$sync_tmp/new.txt" | tr -d ' ')
     if [ "$changed" = "true" ]; then
         added=$(comm -13 "$sync_tmp/old.txt" "$sync_tmp/new.txt" 2>/dev/null | wc -l | tr -d ' ')
         removed=$(comm -23 "$sync_tmp/old.txt" "$sync_tmp/new.txt" 2>/dev/null | wc -l | tr -d ' ')
     else added=0; removed=0; fi
-    rm -rf "$sync_tmp"
+    rm -rf "$sync_tmp"; SYNC_TMP=""
     case "$added" in ''|*[!0-9]*) added=0 ;; esac
     case "$removed" in ''|*[!0-9]*) removed=0 ;; esac
     new_version=$(manifest_state_get version "$sync_profile")
-    printf '{"ok":true,"profile":"%s","changed":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s"}\n' \
-        "$sync_profile" "$changed" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version"
+    printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s"}\n' \
+        "$sync_profile" "$changed" "$activated" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version"
 }
+# 回退上一版规则（P1-11）：规则线同步时保留 .prev 备份
+# （rules_light.txt.prev / rules_full.txt.prev，及 manifest/stats 的
+# .prev 若有）。回退与当前版互换（再点一次可换回），恢复后重载；
+# 置 .rules_rolled_back 标记：自动同步跳过防坏规则装回，手动同步
+# 成功后清标记回到云端最新。无 .prev 时如实报错不假装。
+prev_available() {
+    prof=$(profile_get)
+    [ -f "$DATA/rules_${prof}.txt.prev" ] || [ -f "$DATA/rules.txt.prev" ]
+}
+cmd_rollback_rules() {
+    ensure_defaults
+    prof=$(profile_get)
+    if [ "$prof" = "light" ]; then
+        target="$DATA/rules_light.txt"; statef="$DATA/manifest-light.state"
+        statsf="$DATA/rules_stats_light.txt"
+    else
+        target="$DATA/rules_full.txt"; statef="$DATA/manifest.state"
+        statsf="$DATA/rules_stats.txt"
+    fi
+    prev=""
+    if [ -f "$target.prev" ]; then prev="$target.prev"
+    elif [ -f "$DATA/rules.txt.prev" ]; then prev="$DATA/rules.txt.prev"; fi
+    if [ -z "$prev" ] || [ ! -s "$prev" ]; then
+        echo '{"ok":false,"error":"没有上一版规则备份（同步过一次后才有），无法回退"}'
+        return 1
+    fi
+    # 互换当前与上一版（原子 mv，任一步失败尽量还原）
+    swap_tmp="$DATA/.rollback-swap.$$"
+    rm -f "$swap_tmp"
+    if [ -f "$target" ]; then
+        cp -f "$target" "$swap_tmp" 2>/dev/null || {
+            echo '{"ok":false,"error":"回退失败：无法备份当前规则，未改动"}'; return 1; }
+    fi
+    cp -f "$prev" "$target.tmp.$$" 2>/dev/null && mv -f "$target.tmp.$$" "$target" || {
+        rm -f "$swap_tmp" "$target.tmp.$$"
+        echo '{"ok":false,"error":"回退失败：写入上一版规则失败"}'; return 1; }
+    if [ -f "$swap_tmp" ]; then mv -f "$swap_tmp" "$prev" 2>/dev/null; fi
+    # manifest/stats 的 .prev 一并互换（版本显示与防重放口径一致）
+    for f in "$statef" "$statsf"; do
+        if [ -f "$f.prev" ]; then
+            if [ -f "$f" ]; then
+                cp -f "$f" "$f.swap.$$" 2>/dev/null
+                cp -f "$f.prev" "$f.tmp.$$" 2>/dev/null && mv -f "$f.tmp.$$" "$f"
+                [ -f "$f.swap.$$" ] && mv -f "$f.swap.$$" "$f.prev"
+            else
+                cp -f "$f.prev" "$f" 2>/dev/null
+            fi
+        fi
+    done
+    printf '%s %s
+' "$prof" "$(date +%s)" > "$DATA/.rules_rolled_back" 2>/dev/null
+    if ! activate_profile; then
+        echo '{"ok":false,"error":"上一版已恢复到档位文件，但激活失败，请点重载引擎"}'
+        return 1
+    fi
+    if ! cmd_reload >/dev/null; then
+        echo '{"ok":false,"error":"上一版规则已恢复，但重载失败，重启引擎后生效"}'
+        return 1
+    fi
+    printf '{"ok":true,"rolled_back":true,"profile":"%s","version":"%s","black":%s}\n' \
+        "$prof" "$(json_escape "$(manifest_state_get version "$prof")")" \
+        "$(count_cached "$target" black)"
+}
+# 就绪严格判定（外部审计 P1-4）：进程身份对 + ready 文件内容
+# 必须是该 pid（空文件/旧 pid 不算）+ runtime.state 的 pid 对且
+# 规则已加载（black>0）。引擎 ready 本就在规则加载+NFQUEUE 绑定
+# +epoll 成功后才写，ctl 不再放宽。
+engine_ready() {
+    pid=$(daemon_pid)
+    [ -n "$pid" ] || return 1
+    rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
+    [ "$rpid" = "$pid" ] || return 1
+    [ "$(state_raw pid)" = "$pid" ] || return 1
+    blk=$(state_raw black)
+    case "$blk" in ''|*[!0-9]*|0) return 1 ;; esac
+    return 0
+}
+# 私人 DNS 检测（P1-1）：block_doh 默认开不变（Young 原令+真机
+# 验证），但私人 DNS 主机名在名单内会被拦。读 settings global
+# private_dns_mode/specifier 明示风险；读不到（无 settings/权限）
+# 只明示不猜。60 秒缓存防 status 高频调用 settings。
+SETTINGS_BIN="${ML_SETTINGS:-settings}"
+private_dns_info() { # -> "mode hostname"
+    cache="$DATA/.private_dns_cache"
+    now_s=$(date +%s)
+    if [ -f "$cache" ]; then
+        read -r c_ts c_mode c_host < "$cache" 2>/dev/null
+        case "$c_ts" in ''|*[!0-9]*) c_ts=0 ;; esac
+        if [ $((now_s - c_ts)) -lt 60 ] && [ $((now_s - c_ts)) -ge 0 ]; then
+            printf '%s %s' "${c_mode:-unknown}" "${c_host:-}"; return
+        fi
+    fi
+    mode="unknown"; host=""
+    if command -v "$SETTINGS_BIN" >/dev/null 2>&1; then
+        mode=$("$SETTINGS_BIN" get global private_dns_mode 2>/dev/null | tr -d '\r\n ')
+        case "$mode" in
+            off|opportunistic|hostname) ;;
+            *) mode="unknown" ;;
+        esac
+        if [ "$mode" = "hostname" ]; then
+            host=$("$SETTINGS_BIN" get global private_dns_specifier 2>/dev/null | tr -d '\r\n ' | tr 'A-Z' 'a-z')
+            host=${host%.}
+            valid_domain "$host" || host=""
+        fi
+    fi
+    printf '%s %s %s\n' "$now_s" "$mode" "$host" > "$cache" 2>/dev/null
+    printf '%s %s' "$mode" "$host"
+}
+# status 一次 awk 读完 config/runtime/双档 stats/manifest/module.prop
+# 与应用名单计数（P2：旧版约 25 次 grep+cut，status 是最高频命令）。
+# awk 只输出白名单键的赋值，值已剥控制字符与单引号，eval 安全；
+# 数值/枚举在 shell 侧再校验，配置损坏仍回退默认值出合法 JSON。
+status_fields() {
+    files=""
+    for f in "$DATA/config.conf" "$DATA/runtime.state" \
+             "$DATA/rules_stats_light.txt" "$DATA/rules_stats.txt" \
+             "$DATA/manifest-light.state" "$DATA/manifest.state" \
+             "$MODDIR/module.prop" "$DATA/allow_apps.txt" \
+             "$DATA/block_apps.txt" "$DATA/sync_status.txt"; do
+        [ -f "$f" ] && files="$files $f"
+    done
+    [ -n "$files" ] || return 0
+    # shellcheck disable=SC2086
+    awk '
+        BEGIN { q = sprintf("%c", 39) }
+        function clean(v) {
+            out = ""; del = sprintf("%c", 127)
+            for (i = 1; i <= length(v); i++) {
+                c = substr(v, i, 1)
+                if ((c >= " " || c == "\t") && c != del) out = out c
+            }
+            v = out
+            gsub(q, "", v)
+            if (substr(v, length(v)) == sprintf("%c", 13)) v = substr(v, 1, length(v) - 1)
+            return v
+        }
+        function put(k, v) { val[k] = clean(v) }
+        FILENAME ~ /allow_apps\.txt$/ { if ($0 ~ /./) na++; next }
+        FILENAME ~ /block_apps\.txt$/ { if ($0 ~ /./) nb++; next }
+        {
+            eq = index($0, "="); if (!eq) next
+            key = substr($0, 1, eq - 1); v = substr($0, eq + 1)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+            if (FILENAME ~ /config\.conf$/) {
+                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|mp_ad|tencent_ad|wechat_ad|queue)$/)
+                    put("cfg_" key, v)
+            } else if (FILENAME ~ /runtime\.state$/) {
+                if (key ~ /^(pid|black|white|queries|blocked|allowed|errors|enobufs|verdict_errors|forge_ok|forge4|forge6|load_error|top|queue|started)$/)
+                    put("rt_" key, v)
+            } else if (FILENAME ~ /rules_stats_light\.txt$/) {
+                if (key ~ /^(updated|package_bytes)$/) put("sl_" key, v)
+            } else if (FILENAME ~ /rules_stats\.txt$/) {
+                if (key ~ /^(updated|package_bytes)$/) put("sf_" key, v)
+            } else if (FILENAME ~ /manifest-light\.state$/) {
+                if (key == "version") put("ml_version", v)
+            } else if (FILENAME ~ /manifest\.state$/) {
+                if (key == "version") put("mf_version", v)
+            } else if (FILENAME ~ /sync_status\.txt$/) {
+                if (key ~ /^(degraded|reason|unsigned_sources|checked_at)$/)
+                    put("ss_" key, v)
+            } else if (FILENAME ~ /module\.prop$/) {
+                if (key == "version" && !("prop_version" in val)) put("prop_version", v)
+            }
+        }
+        END {
+            for (k in val) { printf "%s=%s%s%s", k, q, val[k], q; print "" }
+            printf "allow_count=%d\nblock_count=%d\n", na + 0, nb + 0
+        }' $files 2>/dev/null
+}
+num_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
+bool_or() { case "$1" in 0|1) echo "$1" ;; *) echo "$2" ;; esac; }
 cmd_status() {
     ensure_defaults
     kill_legacy_watchdog
     pid=$(daemon_pid)
     running=false; [ -n "$pid" ] && running=true
     # P1-12：先 SIGUSR1 触发引擎写最新状态，再读。
-    # v1.4：按文件内容比对（旧版比 mtime 秒级，状态没变化时白等满 1 秒，
-    # 是点击延迟来源之一）；最多等约 0.3 秒。
     if [ -n "$pid" ]; then
         before=$(cat "$DATA/runtime.state" 2>/dev/null)
         kill -USR1 "$pid" 2>/dev/null
@@ -714,33 +1005,82 @@ cmd_status() {
         pid=$(daemon_pid)
         [ -n "$pid" ] || running=false
     fi
-    profile=$(profile_get)
+    cfg_scope=""; cfg_block_quic=""; cfg_block_dot=""; cfg_block_doh=""
+    cfg_tcp_strict=""; cfg_log=""; cfg_log_since=""; cfg_response=""
+    cfg_profile=""; cfg_update_network=""; cfg_wifi_only=""; cfg_autostart=""
+    cfg_ui_style=""; cfg_ui_colors=""; cfg_mp_ad=""; cfg_tencent_ad=""
+    cfg_wechat_ad=""; rt_black=""; rt_white=""; rt_queries=""; rt_blocked=""
+    rt_allowed=""; rt_errors=""; rt_enobufs=""; rt_verdict_errors=""
+    rt_forge_ok=""; rt_forge4=""; rt_forge6=""; rt_load_error=""; rt_top=""; rt_pid=""
+    sl_updated=""; sl_package_bytes=""; sf_updated=""; sf_package_bytes=""
+    ml_version=""; mf_version=""; prop_version=""; allow_count=0; block_count=0
+    ss_degraded=""; ss_reason=""; ss_unsigned_sources=""; ss_checked_at=""
+    eval "$(status_fields)"
+    profile=light; [ "$cfg_profile" = "full" ] && profile=full
+    scope=global; [ "$cfg_scope" = "apps" ] && scope=apps
+    response=zero; [ "$cfg_response" = "nxdomain" ] && response=nxdomain
+    case "$cfg_update_network" in
+        wifi|mobile|both) update_network="$cfg_update_network" ;;
+        *) if [ "$(bool_or "$cfg_wifi_only" 1)" = "0" ]; then update_network=both
+           else update_network=wifi; fi ;;
+    esac
+    case "$cfg_ui_style" in
+        jade|material|miuix|aurora|glass) ui_style="$cfg_ui_style" ;;
+        *) ui_style=glass ;;
+    esac
+    ui_colors=$(printf '%s' "$cfg_ui_colors" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)
+    mp_ad_raw="$cfg_mp_ad"
+    [ -n "$mp_ad_raw" ] || mp_ad_raw="$cfg_tencent_ad"
+    [ -n "$mp_ad_raw" ] || mp_ad_raw="$cfg_wechat_ad"
+    mp_ad=$(bool_or "$mp_ad_raw" 1)
+    log_val=$(bool_or "$cfg_log" 0)
+    log_since=$(num_or "$cfg_log_since" 0)
+    log_auto_off=false
+    # 流量日志开启 24 小时自动关（P2 防忘关隐私）：到期在 status
+    # 抢主锁关掉并通知引擎；旧配置无 log_since 时从首次发现起算。
+    if [ "$log_val" = "1" ]; then
+        now_s=$(date +%s)
+        if [ "$log_since" -eq 0 ] || [ $((now_s - log_since)) -gt 86400 ]; then
+            if lock_acquire_main "日志自动关闭" 0; then
+                if [ "$log_since" -eq 0 ]; then
+                    cfg_set log_since "$now_s"; log_since="$now_s"
+                else
+                    cfg_set log 0; cfg_set log_since 0
+                    log_val=0; log_since=0; log_auto_off=true
+                    [ -n "$pid" ] && kill -USR2 "$pid" 2>/dev/null
+                fi
+                lock_release_main
+            fi
+        fi
+    fi
+    if [ "$profile" = "light" ]; then
+        updated=$(num_or "$sl_updated" 0); package_bytes=$(num_or "$sl_package_bytes" 0)
+        rules_version="$ml_version"
+    else
+        updated=$(num_or "$sf_updated" 0); package_bytes=$(num_or "$sf_package_bytes" 0)
+        rules_version="$mf_version"
+    fi
     light_black=$(count_cached "$DATA/rules_light.txt" black)
     full_black=$(count_cached "$DATA/rules_full.txt" black)
     if [ -n "$pid" ] && [ -f "$DATA/runtime.state" ]; then
-        black=$(state_get black 0); white=$(state_get white 0)
+        black=$(num_or "$rt_black" 0); white=$(num_or "$rt_white" 0)
     else
-        # 引擎未运行时按当前档位文件实数，黑白分开数（不再冒充）
         if [ "$profile" = "full" ]; then pf="$DATA/rules_full.txt"; else pf="$DATA/rules_light.txt"; fi
         black=$(( $(count_cached "$pf" black) + $(count_cached "$DATA/custom_rules.txt" black) ))
         white=$(( $(count_cached "$pf" white) + $(count_cached "$DATA/custom_rules.txt" white) ))
     fi
-    allow_count=$(grep -c . "$DATA/allow_apps.txt" 2>/dev/null); case "$allow_count" in ''|*[!0-9]*) allow_count=0 ;; esac
-    block_count=$(grep -c . "$DATA/block_apps.txt" 2>/dev/null); case "$block_count" in ''|*[!0-9]*) block_count=0 ;; esac
-    version=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')
-    version=$(trim "$version")
+    version=$(trim "$prop_version")
     echo "$version" | grep -Eq '^v[0-9]+(\.[0-9]+)*$' || version="unknown"
     ready=false
-    if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
+    if [ -n "$pid" ]; then
         rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
-        case "$rpid" in ''|*[!0-9]*) ready=true ;; *) [ "$rpid" = "$pid" ] && ready=true ;; esac
+        if [ "$rpid" = "$pid" ] && [ "$rt_pid" = "$pid" ]; then
+            case "$rt_black" in ''|*[!0-9]*|0) ;; *) ready=true ;; esac
+        fi
     fi
     ipv4_active=false; stack_active "$IPT" && ipv4_active=true
     ipv6_active=false; stack_active "$IP6T" && ipv6_active=true
     if [ -z "$pid" ] && { [ "$ipv4_active" = "true" ] || [ "$ipv6_active" = "true" ]; }; then
-        # 引擎已死但链残留（OOM/kill -9）：QUIC/DoT DROP 无人清理会
-        # 永久生效。非阻塞抢主锁，抢到且复查引擎仍死才清链，
-        # 抢不到说明有操作进行中，本次跳过不阻塞 status。
         if lock_acquire_main "清理残留链" 0; then
             if [ -z "$(daemon_pid)" ]; then
                 ipt_remove
@@ -752,36 +1092,62 @@ cmd_status() {
     fi
     forge_ok=false; forge4=false; forge6=false; load_error=0; load_error_msg=""; top=""
     if [ -n "$pid" ]; then
-        [ "$(state_raw forge_ok)" = "1" ] && forge_ok=true
-        [ "$(state_raw forge4)" = "1" ] && forge4=true
-        [ "$(state_raw forge6)" = "1" ] && forge6=true
-        le=$(state_raw load_error)
-        case "$le" in
+        [ "$rt_forge_ok" = "1" ] && forge_ok=true
+        [ "$rt_forge4" = "1" ] && forge4=true
+        [ "$rt_forge6" = "1" ] && forge6=true
+        case "$rt_load_error" in
             ''|0) load_error=0 ;;
-            *[!0-9]*) load_error=1; load_error_msg="$le" ;;
-            *) load_error="$le" ;;
+            *[!0-9]*) load_error=1; load_error_msg="$rt_load_error" ;;
+            *) load_error="$rt_load_error" ;;
         esac
-        top=$(state_raw top)
+        top=$(printf '%s' "$rt_top" | head -c 512)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s"}\n' \
+    sync_degraded=false; [ "$ss_degraded" = "1" ] && sync_degraded=true
+    scope_empty=false
+    if [ "$scope" = "apps" ] && [ "$(num_or "$block_count" 0)" -eq 0 ]; then
+        scope_empty=true
+    fi
+    pdns=$(private_dns_info)
+    pdns_mode=${pdns%% *}; pdns_host=${pdns#* }
+    [ "$pdns_host" = "$pdns" ] && pdns_host=""
+    case "$pdns_mode" in off|opportunistic|hostname) ;; *) pdns_mode=unknown ;; esac
+    valid_domain "$pdns_host" || pdns_host=""
+    pdns_blocked=false
+    if [ "$pdns_mode" = "hostname" ] && [ -n "$pdns_host" ] && [ "$(bool_or "$cfg_block_doh" 1)" = "1" ]; then
+        for d in dns.google dns64.dns.google cloudflare-dns.com mozilla.cloudflare-dns.com security.cloudflare-dns.com family.cloudflare-dns.com dns.quad9.net dns9.quad9.net dns10.quad9.net dns11.quad9.net dns12.quad9.net dns.adguard-dns.com family.adguard-dns.com unfiltered.adguard-dns.com doh.opendns.com doh.familyshield.opendns.com dns.nextdns.io doh.pub dns.alidns.com doh.360.cn doh.dns.sb doh.cleanbrowsing.org family-filter-dns.cleanbrowsing.org adult-filter-dns.cleanbrowsing.org dns.controld.com doh.mullvad.net dns.mullvad.net doh.libredns.gr doh.twnic.tw use-application-dns.net doh.iqiyi.com doh.ptqy.gitv.tv dot.pub dot.360.cn dot.sb 1dot1dot1dot1.cloudflare-dns.com tls.adguard-dns.com dot.dns.yandex.net dot.libredns.gr dot1.applied-privacy.net dot.ffmuc.net dns.digitale-gesellschaft.ch freedns.controld.com security-filter-dns.cleanbrowsing.org canadianshield.cira.ca dns.twnic.tw dot.dns.gcore.com dns.gcore.com dns.cmrg.net; do
+            case "$pdns_host" in "$d"|*."$d") pdns_blocked=true; break ;; esac
+        done
+        # 已一键 @@ 放行（或父域白名单覆盖）则不再报被拦
+        if [ "$pdns_blocked" = "true" ] && [ -f "$DATA/custom_rules.txt" ]; then
+            h="$pdns_host"
+            while [ -n "$h" ]; do
+                if grep -qiE "^@@(\|\|)?$(printf '%s' "$h" | sed 's/\./\\./g')\^?(\$important)?$" "$DATA/custom_rules.txt" 2>/dev/null; then
+                    pdns_blocked=false; break
+                fi
+                case "$h" in *.*) h=${h#*.} ;; *) break ;; esac
+            done
+        fi
+    fi
+    prev_avail=false; prev_available && prev_avail=true
+    rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
-        "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
-        "$(state_get enobufs 0)" "$(state_get verdict_errors 0)" "$forge_ok" "$forge4" "$forge6" "$load_error" \
+        "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
+        "$(num_or "$rt_enobufs" 0)" "$(num_or "$rt_verdict_errors" 0)" "$forge_ok" "$forge4" "$forge6" "$load_error" \
         "$(json_escape "$load_error_msg")" "$(json_escape "$top")" \
-        "$(cfg_enum scope global global apps)" "$(cfg_bool block_quic 1)" \
-        "$(cfg_bool block_dot 0)" "$(cfg_bool block_doh 1)" "$(cfg_bool tcp_strict 0)" "$(cfg_bool log 0)" \
-        "$(cfg_enum response zero zero nxdomain)" "$(stats_get updated "$profile")" "$profile" \
-        "$light_black" "$full_black" "$allow_count" "$block_count" \
-        "$(update_network_get)" \
-        "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes "$profile")" \
-        "$(cfg_bool autostart 1)" \
-        "$(cfg_enum ui_style glass jade material miuix aurora glass)" \
-        "$(cfg_get ui_colors "" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)" \
-        "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" \
-        "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" \
-        "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" \
-        "$(json_escape "$(manifest_state_get version "$profile")")"
+        "$scope" "$(bool_or "$cfg_block_quic" 1)" \
+        "$(bool_or "$cfg_block_dot" 0)" "$(bool_or "$cfg_block_doh" 1)" "$(bool_or "$cfg_tcp_strict" 0)" "$log_val" \
+        "$log_since" "$log_auto_off" "$response" "$updated" "$profile" \
+        "$light_black" "$full_black" "$(num_or "$allow_count" 0)" "$(num_or "$block_count" 0)" \
+        "$update_network" \
+        "$([ "$update_network" = "wifi" ] && echo 1 || echo 0)" "$package_bytes" \
+        "$(bool_or "$cfg_autostart" 1)" "$ui_style" "$ui_colors" \
+        "$mp_ad" "$mp_ad" "$mp_ad" \
+        "$(json_escape "$rules_version")" "$prev_avail" "$rolled_back" \
+        "$sync_degraded" "$(json_escape "$(printf '%s' "$ss_reason" | head -c 200)")" \
+        "$(num_or "$ss_unsigned_sources" 0)" "$pdns_mode" \
+        "$(json_escape "$pdns_host")" "$pdns_blocked" "$scope_empty"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -798,17 +1164,10 @@ launch_engine() {
     "$ENGINE" --daemon --data-dir "$DATA" --daemonize 8>&- 9>&- \
         >> "$DATA/engine.log" 2>&1
 }
-wait_ready() { # timeout_s -> 0 ready
+wait_ready() { # timeout_s -> 0 ready（严格判定见 engine_ready）
     deadline=$(( $(date +%s) + $1 ))
     while :; do
-        pid=$(daemon_pid)
-        if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
-            rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
-            case "$rpid" in
-                ''|*[!0-9]*) return 0 ;;
-                *) [ "$rpid" = "$pid" ] && return 0 ;;
-            esac
-        fi
+        engine_ready && return 0
         [ "$(date +%s)" -ge "$deadline" ] && return 1
         sleep_tick
     done
@@ -824,22 +1183,24 @@ cmd_start() {
     if [ -z "$pid" ]; then
         launch_engine
     fi
-    # 先下发拦截链（queue-bypass：引擎未绑定时 fail-open 不断网，
-    # 绑定成功后自动开始拦截），再等 ready。
-    ipt_rc=0; ipt_apply || ipt_rc=1
+    # ready 收紧不撤链（两份审计定案）：先下链（NFQUEUE 带
+    # --queue-bypass，引擎未绑定时 DNS fail-open 不断网；QUIC
+    # DROP 先行生效），再等就绪判定；超时不撤链不杀引擎，
+    # 保留进程内重试自愈路径，报错明示 QUIC 状态。
     timeout_s="${ML_READY_TIMEOUT:-15}"
     case "$timeout_s" in ''|*[!0-9]*) timeout_s=15 ;; esac
+    ipt_apply; ipt_rc=$?
     if wait_ready "$timeout_s"; then
         if [ "$ipt_rc" = "0" ]; then
-            printf '{"ok":true,"ready":true,"ipv4_active":%s,"ipv6_active":%s}\n' \
+            printf '{"ok":true,"ready":true,"ipv4_active":%s,"ipv6_active":%s}
+' \
                 "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")"
         else
             echo '{"ok":false,"ready":true,"ipv4_active":false,"ipv6_active":false,"error":"iptables 规则下发失败，引擎已运行但未拦截"}'
             return 1
         fi
     else
-        # 未就绪不杀引擎、不拆链：引擎进程内重试，成功后自动拦截。
-        echo '{"ok":false,"ready":false,"error":"引擎重试中未就绪（未杀引擎，绑定成功后自动拦截）"}'
+        echo '{"ok":false,"ready":false,"error":"引擎未就绪（规则加载/队列绑定重试中），拦截链保留不撤、QUIC 仍被丢弃、DNS 经 queue-bypass 放行不断网；引擎重试成功后自动拦截，如需完全停止请手动停止"}'
         return 1
     fi
 }
@@ -951,6 +1312,7 @@ cmd_check_domain() {
         2) printf '{"ok":false,"domain":"%s","result":"invalid","matched":""}\n' "$(json_escape "$dom")"; return 1 ;;
         *) printf '{"ok":false,"domain":"%s","result":"error","matched":""}\n' "$(json_escape "$dom")"; return 1 ;;
     esac
+    matched=${matched%%\$*}
     case "$matched" in *[!A-Za-z0-9._@-]*) matched="" ;; esac
     printf '{"ok":true,"domain":"%s","result":"%s","matched":"%s"}\n' \
         "$(json_escape "$dom")" "$result" "$(json_escape "$matched")"
@@ -976,7 +1338,7 @@ cmd_selfcheck() {
     ready=false
     if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
         rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
-        case "$rpid" in ''|*[!0-9]*) ready=true ;; *) [ "$rpid" = "$pid" ] && ready=true ;; esac
+        [ "$rpid" = "$pid" ] && ready=true
     fi
     ipv4=false; stack_active "$IPT" && ipv4=true
     ipv6=false; stack_active "$IP6T" && ipv6=true
@@ -1031,7 +1393,7 @@ cmd_diag() {
     ready_ok=false
     if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
         rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
-        case "$rpid" in ''|*[!0-9]*) ready_ok=true ;; *) [ "$rpid" = "$pid" ] && ready_ok=true ;; esac
+        [ "$rpid" = "$pid" ] && ready_ok=true
     fi
     case "$boot_completed" in 0|1) ;; *) boot_completed="?" ;; esac
     version=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')
@@ -1066,15 +1428,38 @@ cmd_upload_issue() {
     case "$desc_b64" in *[!A-Za-z0-9+/=]*) desc_b64="" ;; esac
     [ "${#desc_b64}" -gt 4096 ] && desc_b64=$(printf '%s' "$desc_b64" | cut -c1-4096)
     url="${ML_ISSUE_URL:-http://121.43.61.114:8789/report}"
-    if ! command -v curl >/dev/null 2>&1; then
-        echo '{"ok":false,"error":"本机无 curl，无法上传，请复制诊断发我"}'; return 1
-    fi
     diag_json=$(cmd_diag)
     self_json=$(ML_SELFCHECK_WAIT=0 cmd_selfcheck)
     payload=$(printf '{"app":"mylove-adblock","ts":%s,"desc_b64":"%s","diag":%s,"selfcheck":%s}' \
         "$(date +%s)" "$desc_b64" "$diag_json" "$self_json")
-    resp=$(printf '%s' "$payload" | curl -s --max-time 15 -X POST \
-        -H 'Content-Type: application/json' --data-binary @- "$url" 2>/dev/null)
+    # P1-7：stock Android toybox 无 curl。curl -> wget --post-file
+    # -> busybox wget --post-file 逐级回退，都没有才如实报错。
+    resp=""
+    if command -v "$CURL_BIN" >/dev/null 2>&1; then
+        resp=$(printf '%s' "$payload" | "$CURL_BIN" -s --proto '=http,https' --proto-redir '=http,https' --max-time 15 -X POST \
+            -H 'Content-Type: application/json' --data-binary @- "$url" 2>/dev/null)
+    fi
+    if [ -z "$resp" ]; then
+        payload_file="$DATA/.issue-payload.$$"
+        ( umask 077; printf '%s' "$payload" > "$payload_file" ) 2>/dev/null
+        if command -v "$WGET_BIN" >/dev/null 2>&1; then
+            resp=$("$WGET_BIN" -q -T 15 -O - \
+                --header='Content-Type: application/json' \
+                --post-file="$payload_file" "$url" 2>/dev/null)
+        fi
+        if [ -z "$resp" ] && command -v "$BUSYBOX_BIN" >/dev/null 2>&1; then
+            resp=$("$BUSYBOX_BIN" wget -q -T 15 -O - \
+                --header='Content-Type: application/json' \
+                --post-file="$payload_file" "$url" 2>/dev/null)
+        fi
+        rm -f "$payload_file"
+    fi
+    if [ -z "$resp" ] && ! command -v "$CURL_BIN" >/dev/null 2>&1 && \
+       ! command -v "$WGET_BIN" >/dev/null 2>&1 && \
+       ! command -v "$BUSYBOX_BIN" >/dev/null 2>&1; then
+        echo '{"ok":false,"error":"本机无 curl/wget，无法上传，请复制诊断发我"}'
+        return 1
+    fi
     case "$resp" in
         *'"ok":true'*)
             receipt=$(printf '%s' "$resp" | sed -n 's/.*"receipt":"\([A-Za-z0-9-]*\)".*/\1/p' | cut -c1-32)
@@ -1090,13 +1475,14 @@ cmd_upload_issue() {
 cmd_add_source() { # b64(url)
     ensure_defaults
     tmp="$DATA/addsrc.tmp.$$"; probe="$DATA/addsrc.probe.$$"
+    ADD_TMP1="$tmp"; ADD_TMP2="$probe"
     decode_limited "$1" "$tmp"; rc=$?
     if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"链接解码失败"}'; return 1; fi
     url=$(tr -d '\r\n' < "$tmp" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     rm -f "$tmp"
     case "$url" in
-        http://*|https://*|file://*) ;;
-        *) echo '{"ok":false,"error":"链接须以 http:// 或 https:// 开头"}'; return 1 ;;
+        http://*|https://*) ;;
+        *) echo '{"ok":false,"error":"链接须以 http:// 或 https:// 开头（file:// 等本地路径不允许）"}'; return 1 ;;
     esac
     case "$url" in
         *'|'*|*' '*|*'"'*|*"'"*|*'\'*|*'`'*|*'$'*|*';'*)
@@ -1115,17 +1501,17 @@ cmd_add_source() { # b64(url)
     # 可达与格式探测：只取前 64KB
     rm -f "$probe"
     case "$url" in
-        file://*)
-            src=${url#file://}
-            [ -f "$src" ] && head -c 65536 "$src" > "$probe" 2>/dev/null ;;
         *)
-            if command -v curl >/dev/null 2>&1; then
-                curl -fsSL --connect-timeout 8 -m 15 -r 0-65535 -o "$probe" "$url" 2>/dev/null \
-                    || curl -fsSL --connect-timeout 8 -m 15 "$url" 2>/dev/null | head -c 65536 > "$probe"
-            elif command -v wget >/dev/null 2>&1; then
-                wget -q -T 15 -O - "$url" 2>/dev/null | head -c 65536 > "$probe"
-            else
-                busybox wget -q -T 15 -O - "$url" 2>/dev/null | head -c 65536 > "$probe"
+            # 探测限量 64KB：一律管道 head -c 截断，绝不 -o 直写文件
+            # （服务器忽略 Range 时全量写盘可写满 /data，P2）
+            if command -v "$CURL_BIN" >/dev/null 2>&1; then
+                case "$url" in https://*) protos='=https' ;; *) protos='=http,https' ;; esac
+                "$CURL_BIN" -fsSL --proto "$protos" --proto-redir "$protos" --connect-timeout 8 -m 15 -r 0-65535 "$url" 2>/dev/null | head -c 65536 > "$probe"
+                [ -s "$probe" ] || "$CURL_BIN" -fsSL --proto "$protos" --proto-redir "$protos" --connect-timeout 8 -m 15 "$url" 2>/dev/null | head -c 65536 > "$probe"
+            elif command -v "$WGET_BIN" >/dev/null 2>&1; then
+                "$WGET_BIN" -q -T 15 -O - "$url" 2>/dev/null | head -c 65536 > "$probe"
+            elif command -v "$BUSYBOX_BIN" >/dev/null 2>&1; then
+                "$BUSYBOX_BIN" wget -q -T 15 -O - "$url" 2>/dev/null | head -c 65536 > "$probe"
             fi ;;
     esac
     if [ ! -s "$probe" ]; then
@@ -1145,7 +1531,7 @@ cmd_add_source() { # b64(url)
             echo '{"ok":false,"error":"清单格式不对（缺 version/rules_file），未添加"}'; return 1
         fi
     fi
-    rm -f "$probe"
+    rm -f "$probe"; ADD_TMP1=""; ADD_TMP2=""
     host=$(printf '%s' "$url" | sed 's|^[a-z]*://||; s|[/:?#].*||')
     name=$(printf '%s' "$host" | tr -c 'A-Za-z0-9_-' '-' | sed 's/^-*//; s/-*$//' | cut -c1-24)
     [ -n "$name" ] || name="user-source"
@@ -1160,7 +1546,15 @@ cmd_add_source() { # b64(url)
     printf '%s|%s|%s\n' "$name" "$url" "$type" >> "$DATA/sources.conf" || {
         echo '{"ok":false,"error":"写入失败，未添加"}'; return 1; }
     "$ENGINE" --fsync "$DATA/sources.conf" "$DATA" 2>/dev/null
-    printf '{"ok":true,"name":"%s","type":"%s"}\n' "$name" "$type"
+    warn=""
+    case "$type" in
+        raw) warn="规则列表(raw)源未签名、无签名校验，其白名单可放行任意域名，只添加可信源" ;;
+    esac
+    case "$url" in
+        http://*) warn="${warn:+$warn；}http 明文源可被中间人篡改，优先用 https" ;;
+    esac
+    printf '{"ok":true,"name":"%s","type":"%s","warning":"%s"}\n' \
+        "$name" "$type" "$(json_escape "$warn")"
 }
 
 # 配置已落盘但立即重载失败：如实报 warning，不假装没改成
@@ -1182,7 +1576,7 @@ case "$1" in
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     *) lock_acquire_main "设置" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
 esac
-trap 'lock_release_main' EXIT
+trap 'rm -rf "$SYNC_TMP" 2>/dev/null; rm -f "$ADD_TMP1" "$ADD_TMP2" 2>/dev/null; lock_release_main' EXIT
 
 case "$1" in
     status) cmd_status ;;
@@ -1196,6 +1590,9 @@ case "$1" in
     sync) cmd_sync manual "$2" ;;
     sync-auto)
         ensure_defaults
+        if [ -f "$DATA/.rules_rolled_back" ]; then
+            echo '{"ok":true,"skipped":"rolled-back"}'; exit 0
+        fi
         if ! update_network_allowed; then
             printf '{"ok":true,"skipped":"network","update_network":"%s"}\n' "$(update_network_get)"; exit 0
         fi
@@ -1232,7 +1629,20 @@ case "$1" in
         esac
         ;;
     set-scope)
-        case "$2" in global|apps) ensure_defaults; cfg_set scope "$2"; reload_or_warn ;; *) echo '{"ok":false,"error":"bad scope"}'; exit 1 ;; esac
+        case "$2" in
+            global) ensure_defaults; cfg_set scope global; reload_or_warn ;;
+            apps)
+                ensure_defaults; cfg_set scope apps
+                out=$(cmd_reload)
+                case "$out" in
+                    *'"ok":true'*)
+                        if [ "$(grep -c . "$DATA/block_apps.txt" 2>/dev/null)" = "0" ]; then
+                            echo '{"ok":true,"saved":true,"warning":"已切按应用拦截，但拦截名单为空：当前全部应用旁路、不拦截，请到应用页勾选要拦截的应用"}'
+                        else printf '%s\n' "$out"; fi ;;
+                    *) echo '{"ok":true,"saved":true,"warning":"已保存，但立即生效失败，重启引擎后生效"}' ;;
+                esac ;;
+            *) echo '{"ok":false,"error":"bad scope"}'; exit 1 ;;
+        esac
         ;;
     set-quic)
         case "$2" in 0|1) ensure_defaults; cfg_set block_quic "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
@@ -1247,7 +1657,11 @@ case "$1" in
         case "$2" in 0|1) ensure_defaults; cfg_set tcp_strict "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-log)
-        case "$2" in 0|1) ensure_defaults; cfg_set log "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in
+            1) ensure_defaults; cfg_set log 1; cfg_set log_since "$(date +%s)"; reload_or_warn ;;
+            0) ensure_defaults; cfg_set log 0; cfg_set log_since 0; reload_or_warn ;;
+            *) echo '{"ok":false}'; exit 1 ;;
+        esac
         ;;
     set-response)
         case "$2" in zero|nxdomain) ensure_defaults; cfg_set response "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
@@ -1406,11 +1820,20 @@ case "$1" in
         if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大（上限96KB）或解码失败"}'; exit 1; fi
         bad=$(validate_rules_file "$tmp")
         if [ "$bad" != "0" ]; then rm -f "$tmp"; printf '{"ok":false,"error":"有 %s 行格式错误，未保存"}\n' "$bad"; exit 1; fi
+        # 白名单升 $important 后原子落盘（注释行保留，黑名单不加）
+        if custom_important_transform "$tmp" "$tmp.imp"; then
+            mv -f "$tmp.imp" "$tmp"
+        else
+            rm -f "$tmp" "$tmp.imp"
+            echo '{"ok":false,"error":"保存失败，未改动原自定义规则"}'; exit 1
+        fi
         mv -f "$tmp" "$DATA/custom_rules.txt"
+        : > "$DATA/.custom_important_v31" 2>/dev/null
         "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
         reload_or_warn
         ;;
     add-source) cmd_add_source "$2" ;;
+    rollback-rules) cmd_rollback_rules ;;
     get-sources)
         ensure_defaults
         sz=$(wc -c < "$DATA/sources.conf" 2>/dev/null | tr -d ' ')
@@ -1425,7 +1848,7 @@ case "$1" in
         tmp="$DATA/sources.tmp.$$"
         decode_limited "$2" "$tmp"; rc=$?
         if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大（上限96KB）或解码失败"}'; exit 1; fi
-        bad=$(grep -vE '^([[:space:]]*#.*|[[:space:]]*|[A-Za-z0-9_-]+\|(https?|file)://[^|[:space:]]+\|(manifest|manifest-light|raw))$' "$tmp" | grep -c .)
+        bad=$(grep -vE '^([[:space:]]*#.*|[[:space:]]*|[A-Za-z0-9_-]+\|https?://[^|[:space:]]+\|(manifest|manifest-light|raw|raw-full))$' "$tmp" | grep -c .)
         if [ "$bad" != "0" ]; then rm -f "$tmp"; printf '{"ok":false,"error":"有 %s 行格式错误，未保存"}\n' "$bad"; exit 1; fi
         mv -f "$tmp" "$DATA/sources.conf"
         echo '{"ok":true}'

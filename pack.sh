@@ -13,6 +13,9 @@ grep -q "My Love 去广告 $version" module/customize.sh || {
     echo "错误：customize.sh 版本与 module.prop 不一致" >&2; exit 1; }
 grep -q "My Love 去广告 $version 说明" module/说明.txt || {
     echo "错误：说明.txt 版本与 module.prop 不一致" >&2; exit 1; }
+# P0-1：模块更新通道必须 HTTPS，未签名 HTTP 更新包禁止出包
+grep -q '^updateJson=https://' module/module.prop || {
+    echo "错误：module.prop updateJson 不是 HTTPS，拒绝出包" >&2; exit 1; }
 [ -x module/young_hosts ] || { echo "错误：缺 module/young_hosts，先跑 build.sh" >&2; exit 1; }
 if command -v file >/dev/null 2>&1; then
     file module/young_hosts | grep -q 'ARM aarch64' || {
@@ -24,7 +27,8 @@ fi
 OUT="${1:-$HOME/workspace/your_files/MyLove-去广告-$version.zip}"
 mkdir -p "$(dirname "$OUT")"
 
-# GPL 对应源补齐：build.sh + 种子源随 source/ 入包
+# GPL 对应源补齐：build.sh + 种子源随 source/ 入包；NOTICE 与仓库根同步
+cp NOTICE module/NOTICE
 cp build.sh module/source/build.sh
 cp data/seed_source.txt module/source/seed_source.txt
 cp data/captcha_whitelist.txt module/source/captcha_whitelist.txt

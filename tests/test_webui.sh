@@ -24,9 +24,11 @@ window.ksu = {exec: async cmd => {
   await new Promise(r => setTimeout(r, delay));
   if (window.__failDot && cmd.includes(' set-dot')) return {errno:1, stdout: JSON.stringify({ok:false, error:"模拟失败"})};
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
-    running:!!window.__running, ready:!!window.__running, version:"v2.0", autostart:1, black:13209, white:0, queries:0,
+    running:!!window.__running, ready:!!window.__running, version:window.__version||"v3.1", autostart:1, black:13215, white:28, queries:0,
+    prev_available:true, rolled_back:false, private_dns_mode:window.__pdnsMode||'unknown',
+    private_dns_hostname:window.__pdnsHost||'', scope_empty:!!window.__scopeEmpty,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
-    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, block_doh:1, mp_ad:1, tencent_ad:1, wechat_ad:1, ui_style:'glass',
+    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, block_doh:1, mp_ad:1, tencent_ad:1, wechat_ad:1, ui_style:window.__uiStyle||'glass',
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
   if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v2.0",
     running:true, pid:123, ready:true, autostart:1, autostart_off_marker:false,
@@ -41,7 +43,7 @@ window.ksu = {exec: async cmd => {
     desired:"on", watchdog_pid:456, queries:130, blocked:50,
     queries_delta:10, blocked_delta:5, profile:"light", mp_ad:1, tencent_ad:1, wechat_ad:1,
     checks:"gdt.qq.com=block;mp.weixin.qq.com=allow;"})};
-  if (cmd.includes(' get-log')) return {errno:0, stdout: JSON.stringify({ok:true, truncated:false,
+  if (cmd.includes(' get-log')) return {errno:0, stdout: JSON.stringify({ok:true, truncated:!!window.__logTruncated,
     log:btoa('1797939659 BLOCK doh.pub uid=10324\\n1797939731 BLOCK dot.pub uid=10324\\n')})};
   if (cmd.includes(' upload-issue')) return {errno:0, stdout: JSON.stringify({ok:true, uploaded:true, receipt:'ML-20261222-0007'})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
@@ -157,7 +159,7 @@ setTimeout(async () => {
   out.push('quickBlack=' + window.__custom.includes('ads.test.com'));
   document.querySelector('#quickDomain').value = 'good.test.com';
   document.querySelector('#btnQuickWhite').click(); await waitFor(() => window.__custom.includes('@@good.test.com'));
-  out.push('quickWhite=' + window.__custom.includes('@@good.test.com'));
+  out.push('quickWhite=' + window.__custom.includes('@@good.test.com$important'));
   out.push('customCountShown=' + document.querySelector('#customCount').textContent.includes('条'));
   const del = document.querySelector('[data-del="0"]');
   if (del) del.click(); await sleep(700);
@@ -270,6 +272,10 @@ setTimeout(async () => {
     Array.from(document.styleSheets).some(sh => { try {
       return Array.from(sh.cssRules).some(r => r.selectorText === 'button:active:not(:disabled)');
     } catch(e){ return false; } })));
+  const noTrans = document.createElement('style');
+  noTrans.textContent = '*{transition:none !important}';
+  document.head.appendChild(noTrans);
+  await sleep(100);
   const bgOf = id => getComputedStyle(document.querySelector(id)).backgroundColor;
   out.push('btnGroupSameColor=' + (bgOf('#btnSaveSources') === bgOf('#btnSync2') &&
     bgOf('#btnDiag') === bgOf('#btnDiagCopy') && bgOf('#btnDiag') === bgOf('#btnSelfcheck')));
@@ -286,9 +292,10 @@ setTimeout(async () => {
   out.push('issueDialogOpen=' + (document.querySelector('#issueDialog').style.display === 'flex'));
   document.querySelector('#issueDesc').value = '酷安开屏广告还在';
   document.querySelector('#btnIssueSend').click(); await sleep(900);
-  out.push('issueCollectOnSend=' + (window.__calls.filter(c => c.includes(' selfcheck')).length === callsBefore + 1));
+  out.push('issueCollectOnSend=' + (window.__calls.filter(c => c.includes(' selfcheck')).length === callsBefore &&
+    window.__calls.some(c => c.includes(' upload-issue'))));
   const scText = document.querySelector('#diagView').textContent;
-  out.push('selfcheckShown=' + (scText.includes('一键上传问题') && scText.includes('gdt.qq.com=block') && scText.includes('规则正在工作') && scText.includes('上传成功')));
+  out.push('selfcheckShown=' + (scText.includes('一键上传问题') && scText.includes('上传成功')));
   out.push('issueReceiptShown=' + scText.includes('回执编号：ML-20261222-0007'));
   document.querySelector('[data-page="home"]').click(); await sleep(200);
   // 慢状态请求期间导航立即切换
@@ -341,6 +348,130 @@ setTimeout(async () => {
   document.querySelector('[data-page="home"]').click(); await sleep(200);
   const actBtn = document.querySelector('.actions button');
   out.push('btnColorOnButton=' + (getComputedStyle(actBtn).backgroundColor === 'rgb(37, 99, 235)'));
+
+  // ---- v3.1 脚本/WebUI 线回归 ----
+  window.__slowStatus = false;
+  out.push('ctlTimeouts=' + (window.__ctlTimeoutMs('sync') === 320000 &&
+    window.__ctlTimeoutMs('start') === 60000 &&
+    window.__ctlTimeoutMs('status') === 30000 &&
+    window.__ctlTimeoutMs('rollback-rules') === 60000));
+  out.push('refreshInterval=' + (window.__refreshIntervalMs === 12000));
+  // P1-4 脏标记顶层：没点主题切换，编辑后 loadSettings 不覆盖
+  document.querySelector('[data-page="settings"]').click(); await sleep(300);
+  const ct = document.querySelector('#customText');
+  ct.value = 'my-edit.example.com';
+  ct.dispatchEvent(new Event('input'));
+  const st = document.querySelector('#sourcesText');
+  st.value = 'mine|https://example.com/list.txt|raw';
+  st.dispatchEvent(new Event('input'));
+  await loadSettings(); await sleep(200);
+  out.push('dirtyPreserved=' + (ct.value === 'my-edit.example.com' &&
+    st.value.includes('mine|https://')));
+  editorDirty.custom = false; editorDirty.sources = false;
+  // 回退上一版按钮
+  await refresh(true); await sleep(200);
+  const rbBtn = document.querySelector('#btnRollbackRules');
+  out.push('rollbackBtnEnabled=' + (!!rbBtn && !rbBtn.disabled));
+  rbBtn.click(); await sleep(600);
+  out.push('rollbackCall=' + window.__calls.some(c => c.includes('rollback-rules')));
+  out.push('rollbackToast=' + document.querySelector('#toast').textContent.includes('回退'));
+  // 上传弹窗明示明文/IP/保留期 + 只复制不上传
+  const uploadBefore = window.__calls.filter(c => c.includes(' upload-issue')).length;
+  document.querySelector('#btnSelfcheck').click(); await sleep(200);
+  const dlgText = document.querySelector('#issueDialog').textContent;
+  out.push('issuePrivacyShown=' + (dlgText.includes('未加密') &&
+    dlgText.includes('IP') && dlgText.includes('90 天')));
+  window.__copied = '';
+  document.querySelector('#btnIssueCopyOnly').click(); await sleep(600);
+  out.push('issueCopyOnly=' + (document.querySelector('#issueDialog').style.display === 'none' &&
+    window.__calls.filter(c => c.includes(' upload-issue')).length === uploadBefore &&
+    window.__copied.length > 0));
+  // 复制失败如实提示（clipboard 拒绝 + execCommand 返回 false）
+  Object.defineProperty(navigator, 'clipboard',
+    {value:{writeText: async () => { throw new Error('denied'); }}, configurable:true});
+  Object.defineProperty(document, 'execCommand', {value: () => false, configurable:true});
+  document.querySelector('#btnDiagCopy').click(); await sleep(500);
+  out.push('diagCopyFailHonest=' +
+    document.querySelector('#toast').textContent.includes('复制失败'));
+  Object.defineProperty(navigator, 'clipboard',
+    {value:{writeText: async t => { window.__copied = t; }}, configurable:true});
+  // 日志复制截断诚实文案
+  window.__logTruncated = true; window.__copied = '';
+  document.querySelector('#btnCopyLog').click(); await sleep(500);
+  out.push('logCopyTruncatedHonest=' +
+    document.querySelector('#toast').textContent.includes('最后 64KB'));
+  window.__logTruncated = false;
+  // 保存按钮进行中态
+  window.__slowAct = true;
+  const saveBtn = document.querySelector('#btnSaveCustom');
+  saveBtn.click(); await sleep(200);
+  out.push('saveBtnPressing=' + (saveBtn.classList.contains('pressing') && saveBtn.disabled));
+  window.__slowAct = false;
+  await sleep(3200);
+  out.push('saveBtnRestored=' + (!saveBtn.classList.contains('pressing')));
+  // 应用列表缓存：再次进页不重跑
+  document.querySelector('[data-page="apps"]').click(); await sleep(300);
+  const appsCount1 = window.__appsRefreshCount;
+  document.querySelector('[data-page="home"]').click(); await sleep(200);
+  document.querySelector('[data-page="apps"]').click(); await sleep(300);
+  out.push('appsCacheNoRerun=' + (window.__appsRefreshCount === appsCount1));
+  // 图标缓存上限
+  for (let i = 0; i < 250; i++) iconCacheSet('com.cap' + i, 'data:,x');
+  out.push('iconCacheCapped=' + (iconCache.size <= 200));
+  // ui_style 从 ctl 读回恢复（清 localStorage）
+  localStorage.removeItem('ml-style');
+  window.__uiStyle = 'aurora';
+  await refresh(true); await sleep(200);
+  out.push('uiStyleRestored=' + (document.documentElement.dataset.style === 'aurora' &&
+    localStorage.getItem('ml-style') === 'aurora'));
+  window.__uiStyle = 'glass';
+  await refresh(true); await sleep(200);
+  // 私人 DNS 检测提醒 + 空名单提示 + 版本从 ctl 读
+  window.__pdnsMode = 'hostname'; window.__pdnsHost = 'dot.pub';
+  window.__version = 'v9.9-test';
+  await refresh(true); await sleep(200);
+  out.push('privateDnsWarn=' +
+    document.querySelector('#dohDesc').textContent.includes('dot.pub'));
+  out.push('versionFromCtl=' +
+    document.querySelector('#brandSub').textContent.includes('v9.9-test'));
+  window.__pdnsMode = 'unknown'; window.__pdnsHost = ''; window.__version = 'v3.1';
+  window.__scope = 'apps'; window.__scopeEmpty = true;
+  await refresh(true); await sleep(200);
+  out.push('scopeEmptyWarn=' +
+    document.querySelector('#scopeDesc').textContent.includes('名单为空'));
+  window.__scope = 'global'; window.__scopeEmpty = false;
+  await refresh(true); await sleep(200);
+  // P1-9 按下对比度逐风格/深浅 + 无 !important
+  delete uiColors.accent; applyColors(false);
+  let pressOk = true;
+  for (const sty of ['jade','material','miuix','aurora','glass']){
+    applyStyle(sty, false);
+    for (const th of ['light','dark']){
+      document.documentElement.dataset.theme = th;
+      const cs = getComputedStyle(document.documentElement);
+      const p1 = cs.getPropertyValue('--press1').trim();
+      const p2 = cs.getPropertyValue('--press2').trim();
+      if (!(window.__mlContrast(p1, '#ffffff') >= 4.5 &&
+            window.__mlContrast(p2, '#ffffff') >= 4.5)) pressOk = false;
+    }
+  }
+  out.push('pressContrastAllStyles=' + pressOk);
+  let pressImportant = false;
+  for (const sh of document.styleSheets){
+    try { for (const r of sh.cssRules){
+      if (r.selectorText === 'button:active:not(:disabled)' &&
+          r.cssText.includes('important')) pressImportant = true;
+    } } catch(e){}
+  }
+  out.push('pressNoImportant=' + !pressImportant);
+  applyStyle('glass', false);
+  delete document.documentElement.dataset.theme;
+  // 按键颜色覆盖 choice/nav
+  document.querySelector('[data-page="home"]').click(); await sleep(200);
+  const choiceBg = getComputedStyle(document.querySelector('#scopeApps')).backgroundColor;
+  const navBg = getComputedStyle(document.querySelector('[data-page="apps"]')).backgroundColor;
+  out.push('btnColorChoiceNav=' + (choiceBg === 'rgb(37, 99, 235)' &&
+    navBg === 'rgb(37, 99, 235)'));
   document.title = 'RESULT ' + out.join(' ');
 }, 100);
 </script></body>'''
@@ -353,7 +484,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorChoiceNav=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

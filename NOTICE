@@ -14,7 +14,8 @@ My Love 去广告（young_hosts）第三方署名与许可证说明
 ------------------------------------------------------------
 来源：去广告 hosts 模块 v289 的 hosts 拦截条目（0.0.0.0 开头），
       转换去重后 17129 条，存于 data/seed_source.txt；
-      后缀最小化后 13209 条为 module/seed_rules.txt。
+      后缀最小化后黑 13213 条（另加本项目三类功能白名单 28 条
+      $important 与 PCDN 黑名单 10 条）为 module/seed_rules.txt。
 上游项目：lingeringsound/10007 与 lingeringsound/10007_auto
       （GitHub，hosts of block ads / 自动更新去广告的 hosts）
 许可证：GPL-3.0（上游仓库 LICENSE，GitHub 标注 GPL-3.0）
@@ -116,7 +117,15 @@ v1.2 起规则清单使用 Ed25519 签名验签：私钥只放在服务器之外
 - oisd big（sjhgvr/oisd，https://oisd.nl）：GPL-3.0。广告/追踪域名。
 - AdRules DNS List（Cats-Team/AdRules）：仓库 0BSD，文件头注明继承
   上游许可证（GPL-3.0、CC BY-SA 4.0 等）；中国地区广告/追踪域名。
-  再分发按 GPL-3.0 进行并保留本署名，以满足继承条款。
+  CC BY-SA 兼容复核（2026-12-22）：CC BY-SA 4.0 与 GPL-3.0 为
+  单向兼容——CC BY-SA 4.0 授权的作品可并入 GPLv3 项目并按
+  GPLv3 分发（Creative Commons 与 FSF 均有此声明），反向不
+  成立。本项目合并规则按 GPL-3.0 分发并保留本署名（含 AdRules
+  及文件头所列上游），同时满足 CC BY-SA 的署名（BY）要求；
+  相同方式共享（SA）经单向兼容由 GPL-3.0 的 copyleft 承接。
+  注意：若单独抽取 AdRules 条目再分发，仍须按其继承条款
+  （含 CC BY-SA 4.0）处理，不能只挂 GPL。本复核为工程记录，
+  非法律意见，大规模分发前请自行复核上游最新条款。
 - AWAvenue Ads Rule（TG-Twilight/AWAvenue-Ads-Rule）：GPL-3.0。
   国内应用广告域名。
 - hostsVN（bigdargon/hostsVN）：MIT，保留本署名即满足其条款。

@@ -7,11 +7,38 @@ CHAIN="NET_DNS_Q"
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 PATH="/system/bin:/system/xbin:/vendor/bin:/sbin:/data/adb/ksu/bin:/data/adb/magisk:$PATH"
 export PATH
-# 先停自启 worker/后台循环，再停引擎清链
+proc_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
+# 杀进程前身份核对（启动时刻相符或 cmdline 含特征串），防 PID
+# 复用误杀无关进程（P2）。
+kill_if_identity() { # pid start feature
+    case "$1" in ''|*[!0-9]*|0|1) return 0 ;; esac
+    kill -0 "$1" 2>/dev/null || return 0
+    if [ -n "$2" ]; then
+        cur_ps=$(proc_start "$1")
+        if [ -n "$cur_ps" ] && [ "$cur_ps" != "$2" ]; then return 0; fi
+    elif [ -n "$3" ] && [ -r "/proc/$1/cmdline" ]; then
+        p_cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
+        case "$p_cmd" in *"$3"*) ;; *) return 0 ;; esac
+    fi
+    # 先杀子进程（如同步循环的 sleep），再杀本体
+    for d in /proc/[0-9]*/stat; do
+        read -r _pid _comm _state _ppid _rest < "$d" 2>/dev/null
+        [ "$_ppid" = "$1" ] && kill "$_pid" 2>/dev/null
+    done
+    kill "$1" 2>/dev/null
+}
+# 先停自启 worker/后台同步循环，再停引擎清链
+: > "$DATA/.sync_loop.stop" 2>/dev/null
 if [ -f "$DATA/.service_worker.lock.d/owner" ]; then
-    read -r w_pid w_rest < "$DATA/.service_worker.lock.d/owner" 2>/dev/null
-    case "$w_pid" in ''|*[!0-9]*) ;; *) kill "$w_pid" 2>/dev/null ;; esac
+    read -r w_pid w_ts w_ps < "$DATA/.service_worker.lock.d/owner" 2>/dev/null
+    kill_if_identity "$w_pid" "$w_ps" "service.sh"
 fi
+if [ -f "$DATA/.sync_loop.pid" ]; then
+    read -r sl_pid sl_ts sl_ps < "$DATA/.sync_loop.pid" 2>/dev/null
+    kill_if_identity "$sl_pid" "$sl_ps" "service.sh"
+    rm -f "$DATA/.sync_loop.pid"
+fi
+rm -rf "$DATA/.service_worker.lock.d"
 sh "$MODDIR/ctl.sh" stop >/dev/null 2>&1
 # ctl 停不掉时兜底杀 daemon（身份校验防 pid 复用）
 epid=$(cat "$DATA/daemon.pid" 2>/dev/null | tr -d ' \r\n')

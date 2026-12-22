@@ -48,14 +48,40 @@ if [ "${ML_SERVICE_WORKER:-}" != "1" ]; then
     fi
 fi
 
+proc_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
+# 进程身份：活着 + 启动时刻相符（防 PID 复用误判/误杀）；
+# 无启动时刻记录时查 cmdline 含特征串。
+pid_identity_ok() { # pid start feature
+    case "$1" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    if [ -n "$2" ]; then
+        cur_ps=$(proc_start "$1")
+        [ -z "$cur_ps" ] || [ "$cur_ps" = "$2" ] || return 1
+        return 0
+    fi
+    if [ -n "$3" ] && [ -r "/proc/$1/cmdline" ]; then
+        p_cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
+        case "$p_cmd" in *"$3"*) return 0 ;; *) return 1 ;; esac
+    fi
+    return 0
+}
 # ---- worker 主体 ----
-# 防重复 worker（service.sh 被重复执行时只跑一个）
+# 防重复 worker（service.sh 被重复执行时只跑一个）。
+# owner 空/半写是赢家刚 mkdir 的窗口：宽限内退出不抢锁；
+# owner pid 身份核对（启动时刻/cmdline）防 PID 复用误判。
 wlock="$DATA/.service_worker.lock.d"
 if ! mkdir "$wlock" 2>/dev/null; then
-    read -r w_pid w_rest < "$wlock/owner" 2>/dev/null
+    read -r w_pid w_ts w_ps < "$wlock/owner" 2>/dev/null
     case "$w_pid" in
-        ''|*[!0-9]*) rm -rf "$wlock" ;;
-        *) if kill -0 "$w_pid" 2>/dev/null; then
+        ''|*[!0-9]*)
+            lock_mtime=$(stat -c %Y "$wlock" 2>/dev/null)
+            case "$lock_mtime" in ''|*[!0-9]*) lock_mtime=0 ;; esac
+            if [ $(( $(date +%s) - lock_mtime )) -lt 10 ]; then
+                slog "自启 worker 锁刚建立（owner 未写完），本次退出"
+                exit 0
+            fi
+            rm -rf "$wlock" ;;
+        *) if pid_identity_ok "$w_pid" "$w_ps" "service.sh"; then
                slog "已有自启 worker（pid $w_pid）在跑，本次退出"
                exit 0
            fi
@@ -63,8 +89,9 @@ if ! mkdir "$wlock" 2>/dev/null; then
     esac
     mkdir "$wlock" 2>/dev/null || exit 0
 fi
-printf '%s %s\n' "$$" "$(date +%s)" > "$wlock/owner" 2>/dev/null
-trap 'rm -rf "$wlock"' EXIT
+printf '%s %s %s\n' "$$" "$(date +%s)" "$(proc_start $$)" > "$wlock/owner" 2>/dev/null
+# 只清自己持有的锁（被回收后不删新持有者的锁）
+trap 'read -r _op _or < "$wlock/owner" 2>/dev/null; [ "$_op" = "$$" ] && rm -rf "$wlock"' EXIT
 boot_timeout="${ML_BOOT_TIMEOUT:-600}"
 case "$boot_timeout" in ''|*[!0-9]*) boot_timeout=600 ;; esac
 slog "worker 等待 boot_completed（上限 ${boot_timeout}s，当前=$(getprop sys.boot_completed 2>/dev/null)）"
@@ -101,6 +128,15 @@ else
         if [ "$autostart" = "0" ] && [ -f "$DATA/.autostart_off" ]; then
             slog "用户已关闭自启，停止自启重试"; started=1; break
         fi
+        # desired 复查（P2）：首次尝试后 ctl start 已写 desired=on，
+        # 重试等待期间用户手动停止会写 desired=off，绝不复活。
+        # （开机首次尝试不查：上次关机前的手动停止不挡开机自启。）
+        if [ "$attempt" -gt 1 ]; then
+            desired=$(cat "$DATA/.engine_desired" 2>/dev/null | tr -d ' \r\n')
+            if [ "$desired" = "off" ]; then
+                slog "用户已手动停止（desired=off），停止自启重试"; started=1; break
+            fi
+        fi
         out=$(sh "$MODDIR/ctl.sh" start 2>&1)
         case "$out" in
             *'"ok":true'*) started=1; slog "自启成功（第${attempt}次）：$out"; break ;;
@@ -116,10 +152,33 @@ fi
 # 自动同步全量规则：后台低频复查（每 6 小时），不阻塞开机；
 # 网络模式（仅WiFi/仅流量/WiFi+流量）与24小时间隔在 ctl sync-auto
 # 内判断，跳过不算完成、连 WiFi 后下轮自动补上；模块禁用/卸载即停。
-( sleep 20
-  while :; do
-      [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break
-      sh "$MODDIR/ctl.sh" sync-auto >/dev/null 2>&1
-      sleep 21600
-  done ) >/dev/null 2>&1 </dev/null &
+# 后台同步循环记 pid（带启动时刻）：重复执行 service 不叠加，
+# 卸载时按 pid 身份核对后清理，不残留每 6 小时唤醒（P2）。
+sync_loop_alive=0
+if [ -f "$DATA/.sync_loop.pid" ]; then
+    read -r sl_pid sl_ts sl_ps < "$DATA/.sync_loop.pid" 2>/dev/null
+    pid_identity_ok "$sl_pid" "$sl_ps" "service.sh" && sync_loop_alive=1
+fi
+if [ "$sync_loop_alive" = "1" ]; then
+    slog "后台同步循环已在跑（pid $sl_pid），不叠加"
+else
+    ( sleep 20
+      while :; do
+          [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break
+          [ -f "$DATA/.sync_loop.stop" ] && break
+          sh "$MODDIR/ctl.sh" sync-auto >/dev/null 2>&1
+          # 分段睡（每小时查一次停止标记，卸载/禁用后最迟 1 小时自停；
+          # 正常卸载由 uninstall 直接杀循环，不等这里）
+          n=0
+          while [ $n -lt 6 ]; do
+              sleep 3600; n=$((n + 1))
+              [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break 2
+              [ -f "$DATA/.sync_loop.stop" ] && break 2
+          done
+      done
+      rm -f "$DATA/.sync_loop.pid" ) >/dev/null 2>&1 </dev/null &
+    printf '%s %s %s\n' "$!" "$(date +%s)" "$(proc_start $!)" > "$DATA/.sync_loop.pid" 2>/dev/null
+    rm -f "$DATA/.sync_loop.stop"
+    slog "后台同步循环已启动（pid $!，每 6 小时复查）"
+fi
 exit 0

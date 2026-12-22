@@ -31,25 +31,31 @@ static size_t wrap_nl(uint8_t*out,const uint8_t*pkt,size_t pl){
  nl_add_attr(out,4096,&off,NFQA_PACKET_HDR,&ph,sizeof(ph));
  uint32_t uid=htonl(10123);nl_add_attr(out,4096,&off,NFQA_UID,&uid,4);
  uint32_t gid=htonl(10123);nl_add_attr(out,4096,&off,NFQA_GID,&gid,4);
+ uint32_t indev=htonl(0);nl_add_attr(out,4096,&off,ML_NFQA_IFINDEX_INDEV,&indev,4);
+ uint32_t outdev=htonl(7);nl_add_attr(out,4096,&off,ML_NFQA_IFINDEX_OUTDEV,&outdev,4);
  nl_add_attr(out,4096,&off,NFQA_PAYLOAD,pkt,pl);
  h->nlmsg_len=off;return off;
 }
 int main(int argc,char**argv){ long iters=argc>1?atol(argv[1]):500000; const char*rules_path=argc>2?argv[2]:"module/seed_rules.txt";
  Daemon*d=calloc(1,sizeof(Daemon));snprintf(d->data_dir,sizeof(d->data_dir),"/tmp/ml_fuzz_data");snprintf(g_data_dir,sizeof(g_data_dir),"%s",d->data_dir);mkdir(d->data_dir,0755);
- d->nl_sock=open("/dev/null",O_RDWR);d->raw4=socket(AF_INET,SOCK_DGRAM,0);d->raw6=socket(AF_INET6,SOCK_DGRAM,0);
+ d->nl_sock=open("/dev/null",O_RDWR);d->raw4=socket(AF_INET,SOCK_DGRAM,0);d->raw6=socket(AF_INET6,SOCK_DGRAM,0);d->raw6tcp=-1;d->cfg.tcp_strict=1;
  d->started=time(NULL);g_started_at=d->started;rules_init(&d->rules);config_defaults(&d->cfg);d->cfg.log_enabled=1;
  if(rules_load_file(&d->rules,rules_path,NULL)!=0){printf("FUZZ SKIP rules\n");return 1;}
  rules_add_mp_ad(&d->rules);d->have_rules=1;
  /* enable log path */
- daemon_load_all(d);
+ daemon_load_all(d);d->cfg.tcp_strict=1; /* exercise strict paths incl. zero-payload control segments */
  const char*names[]={"gdt.qq.com","ads.example.com","www.google.com","mp.weixin.qq.com","a.b.c.d.e.f.g.h.example.org","x.y.pglstatp-toutiao.com"};
  uint8_t dns[1024],pkt[2048],nl[4096];
  for(long i=0;i<iters;i++){
   int kind=rnd()%12;size_t pl=0;
   if(kind<3){size_t dl=build_query(dns,names[rnd()%6],(uint16_t[]){1,28,65,64,16,255}[rnd()%6],rnd()%2);
    if(kind==0){struct in_addr s,dd;inet_pton(AF_INET,"10.0.0.2",&s);inet_pton(AF_INET,"8.8.8.8",&dd);pl=build_ipv4_udp(s,dd,12345,53,dns,dl,pkt,sizeof(pkt));}
-   else if(kind==1)pl=wrap6(pkt,dns,dl,0);
-   else{uint8_t td[1026];td[0]=dl>>8;td[1]=dl&255;memcpy(td+2,dns,dl);pl=wrap6(pkt,td,dl+2,1);}
+   else if(kind==1){pl=wrap6(pkt,dns,dl,0);
+    if(rnd()%2){pkt[8]=0xfe;pkt[9]=0x80;pkt[24]=0xfe;pkt[25]=0x80;} /* link-local src/dst: scope path */}
+   else if(rnd()%4==0){pl=wrap6(pkt,dns,0,1);pkt[40+13]=(uint8_t[]){0x02,0x10,0x11,0x04}[rnd()%4];} /* zero-payload TCP control */
+   else{uint8_t td[2048];size_t to=0;td[to++]=dl>>8;td[to++]=dl&255;memcpy(td+to,dns,dl);to+=dl;
+    if(rnd()%2){size_t d2=build_query(dns,names[rnd()%6],1,0);td[to++]=d2>>8;td[to++]=d2&255;memcpy(td+to,dns,d2);to+=d2;} /* pipelined */
+    pl=wrap6(pkt,td,to,1);pkt[40+13]=0x18;pkt[40+8]=0x11;pkt[40+9]=0x22;pkt[40+10]=0x33;pkt[40+11]=0x44;}
   }else if(kind<6){size_t dl=build_query(dns,names[rnd()%6],1,rnd()%2);pl=wrap6(pkt,dns,dl,rnd()%2);
    for(int m=0;m<16;m++)pkt[rnd()%pl]=rnd()&255;
    if(rnd()%2)pl=rnd()%pl;
