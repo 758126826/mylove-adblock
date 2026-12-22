@@ -1,0 +1,8 @@
+# My Love 图片/静态 CDN 防误杀白名单（2026-12-22 Young 确认）
+# 只放行已验证的抖音图片 CDN 与字节静态 CDN 精确域名；
+# p*-ad.byteimg.com 等广告子域、极光/友盟/个推推送 SDK 维持拦截。
+# 云规则双档与种子合并时必须带上本文件，每周更新后逐项验证不被拦。
+@@p1-tt.byteimg.com
+@@p3-tt.byteimg.com
+@@sf1-ttcdn-tos.pstatp.com
+@@sf3-ttcdn-tos.pstatp.com

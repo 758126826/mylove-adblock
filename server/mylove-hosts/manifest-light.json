@@ -1,11 +1,11 @@
 {
   "name": "My Love 去广告轻量云规则",
-  "version": "2026.12.22.4",
-  "updated": 1797925902,
+  "version": "2026.12.22.8",
+  "updated": 1797940710,
   "rules_file": "rules-light.txt.gz",
-  "sha256": "218e61a88606952e9833acde9fcd94360336b3b3fc35089ef4d1d889822adb41",
-  "black": 19611,
-  "white": 236,
+  "sha256": "39e2ab98ad90b4b405da2a212cdb182e9a5758bed1b21dffba167331ed2ff54d",
+  "black": 19621,
+  "white": 246,
   "sources": [
     "去广告 hosts 种子 13209 条",
     "AWAvenue Ads Rule 国内应用",
@@ -13,7 +13,7 @@
     "国内各大应用广告域（腾讯/字节/百度/阿里/快手/B站/视频站/厂商等）",
     "国内色情/弹窗广告域"
   ],
-  "added": 6918,
-  "removed": 516,
-  "prev_version": "seed-13209"
+  "added": 10,
+  "removed": 0,
+  "prev_version": "2026.12.22.7"
 }

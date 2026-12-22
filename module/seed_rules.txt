@@ -1,4 +1,16 @@
-# My Love merged rules: black=13209 white=0
+# My Love merged rules: black=13215 white=12
+@@a.hcaptcha.com
+@@fp.tongdun.net
+@@p1-tt.byteimg.com
+@@p3-tt.byteimg.com
+@@sf1-ttcdn-tos.pstatp.com
+@@sf3-ttcdn-tos.pstatp.com
+@@sms.mob.com
+@@sphinx.tongdun.net
+@@static.tongdun.net
+@@verification.jiguang.cn
+@@verify.mob.com
+@@ws-keyboard.shouji.sogou.com
 0355394ad2.4lr.fun
 066ad25a9f.dsxnpls.one
 0af40ad917.nfxsh.fun
@@ -5377,6 +5389,7 @@ androiddownload.damai.cn
 androidgo.duapp.com
 andrqd.play.aiseet.atianqi.com
 animaladvisor.com
+ankltoken.com
 anon.doubleclick.speedera.net
 anonads.net
 anonymousads.com
@@ -7025,6 +7038,7 @@ collect.mounthermonadventures.com
 colloquialismshhhighroads.info
 com.yxcorp.gifshow.ad
 com.yxcorp.gifshow.map
+comfylink.com
 commercial-waste-removal.com
 commercial.shouji.360.cn
 commercialprop.oneadv.co.uk
@@ -7149,6 +7163,7 @@ ctologger01.analytics.go.com
 ctr.hd.sohu.com
 ctv-ads.api.leiniao.com
 ctx.matchads.net
+ctydoh.cn
 cuisineenvoyadvertise.com
 cupid.qiyi.com
 cursecrookadvantage.com
@@ -9498,6 +9513,7 @@ nbsdk-baichuan.alicdn.com
 ncads.s3.amazonaws.com
 nclog.pad.baofeng.net
 ncqnu.sedonasouladventures.com
+ndcpp.com
 neads.delivery
 needadvertising.com
 nellads.com
@@ -10238,6 +10254,7 @@ qqshow2-item.qq.com
 qsptv.net
 qsskp.legalinjuryadvocates.com
 qstore.inner.api.sj.360.cn
+qtaeixd.com
 quanjing.cnzz.com
 quantivaadvisoryprogrammes.pro
 quantumads.com
@@ -10998,7 +11015,6 @@ seure-update.fartit.com
 sexyadsrun.com
 sezads.store
 sf-ads.io
-sf3-ttcdn-tos.pstatp.com
 sfads.osdn.com
 sfp-adserver-cdn.sharethrough.com
 sfradsl.fr
@@ -11074,6 +11090,7 @@ site.theshowerheadstore.com
 siteadvisor.com-br.site
 sjarvis.taobao.com
 sjbaiduadv1.redou.com
+sjxydc.com
 skads.gxsky.com
 skadsdk.appsflyer.com
 skadsdk.appsflyersdk.com
@@ -11126,7 +11143,6 @@ smooth-roadster.com
 smr.snssdk.com
 smrtads.com
 sms-olx.dns-live.shop
-sms.mob.com
 smtp.ciudadvictoria.bluehornet.com
 smtp.gadsden.bluehornet.com
 smtp.hadsel.bluehornet.com
@@ -11335,6 +11351,7 @@ star-advertising.com
 starc.adv.koznak.tv
 starfish.pandora.xiaomi.com
 starget.workingadvantage.com
+starrydyn.com
 startup-mobile.ap.yandex-net.ru
 startup.mobile.yandex.net
 startup.oupeng.com
@@ -12198,10 +12215,8 @@ vcdn.subiz-cdn.com
 vdapprecv.app.cntvwb.cn
 veads.veinteractive.com
 veim.lrswl.com
-verification.jiguang.cn
 verify-ad-retrictions-8n8.vercel.app
 verify-ad-retrictions-x45.vercel.app
-verify.mob.com
 vexhilladvisors.pro
 vf-corp.com
 vfqhvr.hearing-aid-advice.com
@@ -12701,6 +12716,7 @@ wm.baidu.com
 wm.lrswl.com
 wmadv.go2cloud.org
 wmedia-track.uc.cn
+wmzfylgdsz.com
 wnvqeizwbpads.online
 wonderlandads.com
 wondoads.de
@@ -12727,6 +12743,7 @@ wss.cnzz.com
 wtads.webtrekk.net
 wtg-ads.com
 wtrwx.top
+wuchuyun.com
 wudoti.photonads.com
 ww2.ads-on-line.com
 wwads.cn
@@ -13087,6 +13104,7 @@ yaolu.mh.163.com
 yaolu.yuedu.163.com
 yayaoi.adsmadesimple.info
 ydpushserver.youdao.com
+ydycdn.cn
 yelads2.life
 yepads.com
 yesads.com

@@ -76,6 +76,14 @@ int main(void) {
     CHECK(rules_is_blocked(&doh, "dns.google"));
     CHECK(rules_is_blocked(&doh, "mozilla.cloudflare-dns.com"));
     CHECK(rules_is_blocked(&doh, "doh.pub"));
+    /* v3.0 DoT 主机名：dot.pub 等全拦，主域名不误杀 */
+    CHECK(rules_is_blocked(&doh, "dot.pub"));
+    CHECK(rules_is_blocked(&doh, "dot.360.cn"));
+    CHECK(rules_is_blocked(&doh, "dot.sb"));
+    CHECK(rules_is_blocked(&doh, "common.dot.dns.yandex.net"));
+    CHECK(!rules_is_blocked(&doh, "pub"));
+    CHECK(!rules_is_blocked(&doh, "360.cn"));
+    CHECK(!rules_is_blocked(&doh, "yandex.net"));
     CHECK(rules_is_blocked(&doh, "x.dns.alidns.com"));
     CHECK(!rules_is_blocked(&doh, "google.com"));
     CHECK(!rules_is_blocked(&doh, "cloudflare.com"));
@@ -83,6 +91,8 @@ int main(void) {
     CHECK(!rules_is_blocked(&doh, "doh.dns.apple.com"));
     rules_add_line(&doh, "@@dns.google", NULL);
     CHECK(!rules_is_blocked(&doh, "dns.google")); /* 白名单优先放行 */
+    rules_add_line(&doh, "@@dot.pub", NULL);
+    CHECK(!rules_is_blocked(&doh, "dot.pub")); /* 私人 DNS 可单独放行 */
     rules_free(&doh);
     Config cfg9; config_defaults(&cfg9); CHECK(cfg9.block_doh == 1);
     /* v2.9 arena：大量插入/删除/释放不崩，删除后可重插 */

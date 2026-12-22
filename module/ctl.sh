@@ -1084,6 +1084,85 @@ cmd_upload_issue() {
     esac
 }
 
+
+# 一键添加规则源（v3.0）：粘贴链接自动识别类型/名称，校验可达与格式，
+# 去重后落盘。网络探测不占主锁，仅落盘时短暂持锁；失败不改现有源。
+cmd_add_source() { # b64(url)
+    ensure_defaults
+    tmp="$DATA/addsrc.tmp.$$"; probe="$DATA/addsrc.probe.$$"
+    decode_limited "$1" "$tmp"; rc=$?
+    if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"链接解码失败"}'; return 1; fi
+    url=$(tr -d '\r\n' < "$tmp" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    rm -f "$tmp"
+    case "$url" in
+        http://*|https://*|file://*) ;;
+        *) echo '{"ok":false,"error":"链接须以 http:// 或 https:// 开头"}'; return 1 ;;
+    esac
+    case "$url" in
+        *'|'*|*' '*|*'"'*|*"'"*|*'\'*|*'`'*|*'$'*|*';'*)
+            echo '{"ok":false,"error":"链接含非法字符"}'; return 1 ;;
+    esac
+    [ "${#url}" -le 2048 ] || { echo '{"ok":false,"error":"链接过长"}'; return 1; }
+    if awk -F'|' -v u="$url" '$2==u{f=1} END{exit !f}' "$DATA/sources.conf" 2>/dev/null; then
+        echo '{"ok":false,"error":"该规则源已存在，未重复添加"}'; return 1
+    fi
+    clean=${url%%\?*}; clean=${clean%%#*}
+    case "$clean" in
+        */manifest-light.json) type="manifest-light" ;;
+        */manifest.json) type="manifest" ;;
+        *) type="raw" ;;
+    esac
+    # 可达与格式探测：只取前 64KB
+    rm -f "$probe"
+    case "$url" in
+        file://*)
+            src=${url#file://}
+            [ -f "$src" ] && head -c 65536 "$src" > "$probe" 2>/dev/null ;;
+        *)
+            if command -v curl >/dev/null 2>&1; then
+                curl -fsSL --connect-timeout 8 -m 15 -r 0-65535 -o "$probe" "$url" 2>/dev/null \
+                    || curl -fsSL --connect-timeout 8 -m 15 "$url" 2>/dev/null | head -c 65536 > "$probe"
+            elif command -v wget >/dev/null 2>&1; then
+                wget -q -T 15 -O - "$url" 2>/dev/null | head -c 65536 > "$probe"
+            else
+                busybox wget -q -T 15 -O - "$url" 2>/dev/null | head -c 65536 > "$probe"
+            fi ;;
+    esac
+    if [ ! -s "$probe" ]; then
+        rm -f "$probe"
+        echo '{"ok":false,"error":"链接打不开或内容为空，未添加"}'; return 1
+    fi
+    if [ "$type" = "raw" ]; then
+        hits=$(grep -Ec '^(\|\||@@|0\.0\.0\.0[[:space:]]+|127\.0\.0\.1[[:space:]]+)?[A-Za-z0-9_*.-]+\.[A-Za-z]{2,}([[:space:]^$/]|$)' "$probe" 2>/dev/null)
+        case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
+        if [ "$hits" -lt 3 ]; then
+            rm -f "$probe"
+            echo '{"ok":false,"error":"内容不像规则列表（域名行太少），未添加"}'; return 1
+        fi
+    else
+        if ! grep -q '"version"' "$probe" || ! grep -qE '"(rules_file|sha256)"' "$probe"; then
+            rm -f "$probe"
+            echo '{"ok":false,"error":"清单格式不对（缺 version/rules_file），未添加"}'; return 1
+        fi
+    fi
+    rm -f "$probe"
+    host=$(printf '%s' "$url" | sed 's|^[a-z]*://||; s|[/:?#].*||')
+    name=$(printf '%s' "$host" | tr -c 'A-Za-z0-9_-' '-' | sed 's/^-*//; s/-*$//' | cut -c1-24)
+    [ -n "$name" ] || name="user-source"
+    lock_acquire_main "添加规则源" 30 || lock_busy 30
+    if awk -F'|' -v u="$url" '$2==u{f=1} END{exit !f}' "$DATA/sources.conf" 2>/dev/null; then
+        echo '{"ok":false,"error":"该规则源已存在，未重复添加"}'; return 1
+    fi
+    base="$name"; i=2
+    while awk -F'|' -v n="$name" '$1==n{f=1} END{exit !f}' "$DATA/sources.conf" 2>/dev/null; do
+        name="$base-$i"; i=$((i+1))
+    done
+    printf '%s|%s|%s\n' "$name" "$url" "$type" >> "$DATA/sources.conf" || {
+        echo '{"ok":false,"error":"写入失败，未添加"}'; return 1; }
+    "$ENGINE" --fsync "$DATA/sources.conf" "$DATA" 2>/dev/null
+    printf '{"ok":true,"name":"%s","type":"%s"}\n' "$name" "$type"
+}
+
 # 配置已落盘但立即重载失败：如实报 warning，不假装没改成
 # （WebUI 回滚界面会误导用户以为重启也不生效）
 reload_or_warn() {
@@ -1097,7 +1176,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -1331,6 +1410,7 @@ case "$1" in
         "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
         reload_or_warn
         ;;
+    add-source) cmd_add_source "$2" ;;
     get-sources)
         ensure_defaults
         sz=$(wc -c < "$DATA/sources.conf" 2>/dev/null | tr -d ' ')
@@ -1345,7 +1425,7 @@ case "$1" in
         tmp="$DATA/sources.tmp.$$"
         decode_limited "$2" "$tmp"; rc=$?
         if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大（上限96KB）或解码失败"}'; exit 1; fi
-        bad=$(grep -vE '^([[:space:]]*#.*|[[:space:]]*|[A-Za-z0-9_-]+\|(https?|file)://[^|[:space:]]+\|(manifest|raw))$' "$tmp" | grep -c .)
+        bad=$(grep -vE '^([[:space:]]*#.*|[[:space:]]*|[A-Za-z0-9_-]+\|(https?|file)://[^|[:space:]]+\|(manifest|manifest-light|raw))$' "$tmp" | grep -c .)
         if [ "$bad" != "0" ]; then rm -f "$tmp"; printf '{"ok":false,"error":"有 %s 行格式错误，未保存"}\n' "$bad"; exit 1; fi
         mv -f "$tmp" "$DATA/sources.conf"
         echo '{"ok":true}'

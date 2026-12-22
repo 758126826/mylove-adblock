@@ -41,6 +41,8 @@ window.ksu = {exec: async cmd => {
     desired:"on", watchdog_pid:456, queries:130, blocked:50,
     queries_delta:10, blocked_delta:5, profile:"light", mp_ad:1, tencent_ad:1, wechat_ad:1,
     checks:"gdt.qq.com=block;mp.weixin.qq.com=allow;"})};
+  if (cmd.includes(' get-log')) return {errno:0, stdout: JSON.stringify({ok:true, truncated:false,
+    log:btoa('1797939659 BLOCK doh.pub uid=10324\\n1797939731 BLOCK dot.pub uid=10324\\n')})};
   if (cmd.includes(' upload-issue')) return {errno:0, stdout: JSON.stringify({ok:true, uploaded:true, receipt:'ML-20261222-0007'})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
     {allow:["com.example.chat"], block:[]})};
@@ -234,6 +236,16 @@ setTimeout(async () => {
   document.querySelector('#btnDiagCopy').click(); await sleep(400);
   out.push('diagCopy=' + (window.__copied.includes('应用 API 路径') && window.__copied.includes('service.log')));
   out.push('diagCopyToast=' + document.querySelector('#toast').textContent.includes('已复制'));
+  // v3.0 复制日志按钮：一键复制全部日志、完成恢复
+  window.__copied = '';
+  document.querySelector('#btnCopyLog').click(); await sleep(400);
+  out.push('logCopy=' + (window.__copied.includes('BLOCK doh.pub') && window.__copied.includes('BLOCK dot.pub')));
+  out.push('logCopyToast=' + document.querySelector('#toast').textContent.includes('已复制全部流量日志'));
+  out.push('logCopyRestored=' + !document.querySelector('#btnCopyLog').classList.contains('pressing'));
+  document.querySelector('#sourceUrl').value='https://example.com/list.txt';
+  document.querySelector('#btnAddSource').click(); await sleep(500);
+  out.push('addSourceCall=' + window.__calls.some(c => c.includes('add-source')));
+  out.push('addSourceCleared=' + (document.querySelector('#sourceUrl').value===''));
   // 界面风格五套切换 + 持久化
   out.push('styleDefaultGlass=' + (document.documentElement.dataset.style === 'glass'));
   out.push('styleLabelDefault=' + (document.querySelector('#styleLabel').textContent === '透明反光玻璃'));
@@ -341,7 +353,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

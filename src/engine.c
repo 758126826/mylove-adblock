@@ -1310,10 +1310,13 @@ static void rules_add_mp_ad(Rules *r) {
         rules_add_line(r, line, NULL);
     }
 }
-/* v2.9 阻止 DoH 绕过（默认开）：已知公共 DoH 服务商的专用域名。
- * 只收 DoH 专用主机名，不收兼作其它服务的域名（如 one.one.one.one、
- * doh.dns.apple.com 私人中继），避免误杀；白名单优先，用户可用
- * @@域名 单独放行。应用硬编码 DoH IP 时 DNS 层仍拦不到，如实标注。 */
+/* v2.9 阻止 DoH 绕过（默认开）+ v3.0 补 DoT 主机名：已知公共
+ * DoH/DoT 服务商的专用域名。Young 日志实证 dot.pub 大量放行是绕过
+ * 漏洞（应用先普通 DNS 解析 DoT 主机名再走 853 加密查询）。
+ * 只收加密 DNS 专用主机名，不收兼作其它服务的域名（如 one.one.one.one、
+ * doh.dns.apple.com 私人中继），避免误杀主域名；白名单优先，用户可用
+ * @@域名 单独放行。系统私人 DNS 若填了这些主机名会被一并拦下，
+ * 界面已明示，关开关或加白名单即可。应用硬编码 IP 时仍拦不到。 */
 static const char *DOH_DOMAINS[] = {
     "dns.google", "dns64.dns.google",
     "cloudflare-dns.com", "mozilla.cloudflare-dns.com",
@@ -1329,6 +1332,15 @@ static const char *DOH_DOMAINS[] = {
     "dns.controld.com", "doh.mullvad.net", "dns.mullvad.net",
     "doh.libredns.gr", "doh.twnic.tw", "use-application-dns.net",
     "doh.iqiyi.com", "doh.ptqy.gitv.tv",
+    /* v3.0 DoT 专用主机名（853 私人 DNS） */
+    "dot.pub", "dot.360.cn", "dot.sb",
+    "1dot1dot1dot1.cloudflare-dns.com", "tls.adguard-dns.com",
+    "dot.dns.yandex.net", "dot.libredns.gr",
+    "dot1.applied-privacy.net", "dot.ffmuc.net",
+    "dns.digitale-gesellschaft.ch", "freedns.controld.com",
+    "security-filter-dns.cleanbrowsing.org",
+    "canadianshield.cira.ca", "dns.twnic.tw",
+    "dot.dns.gcore.com", "dns.gcore.com", "dns.cmrg.net",
 };
 static void rules_add_doh(Rules *r) {
     for (size_t i = 0; i < sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS); i++) {

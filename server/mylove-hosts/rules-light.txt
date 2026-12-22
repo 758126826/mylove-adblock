@@ -1,4 +1,4 @@
-# My Love 轻量云规则：国内软件广告+国内色情/弹窗+种子同类（去重后缀最小化）
+# My Love merged rules: black=19621 white=246
 *-ad.sm.cn*
 *-ad.video.yximgs.com*
 *-ad.wtzw.com*
@@ -19610,9 +19610,20 @@ zzm.cn
 zzpush.58.com
 zzpxw.cn
 zztxr.cn
+qtaeixd.com
+ankltoken.com
+wmzfylgdsz.com
+ydycdn.cn
+sjxydc.com
+ctydoh.cn
+wuchuyun.com
+starrydyn.com
+comfylink.com
+ndcpp.com
 @@5471782.fls.doubleclick.net
 @@79423.analytics.edgekey.net
 @@a.adwolf.ru
+@@a.hcaptcha.com
 @@a.sellpoint.net
 @@aax-fe.amazon.co.jp
 @@ac.ebis.ne.jp
@@ -19711,6 +19722,7 @@ zztxr.cn
 @@f-gear.ec-optimizer.com
 @@feed.adrelayer.com
 @@forum.notebookreview.com
+@@fp.tongdun.net
 @@ftp.bmp.ovh
 @@future.biz.weibo.com
 @@gate.first-id.fr
@@ -19799,14 +19811,19 @@ zztxr.cn
 @@secureimage.securedataimages.com
 @@sedge.nfl.com
 @@settings-win.data.microsoft.com
+@@sf1-ttcdn-tos.pstatp.com
+@@sf3-ttcdn-tos.pstatp.com
 @@skyapi.onedrive.live.com
 @@skydrivesync.policies.live.net
+@@sms.mob.com
 @@smtp.focusgroupresearch.com
 @@spartaindependent.com
+@@sphinx.tongdun.net
 @@sponsor.nitropay.com
 @@ssai.aniview.com
 @@stash.roistat.com
 @@stat.jseea.cn
+@@static.tongdun.net
 @@stats.gov.cn
 @@stats.uptimerobot.com
 @@storage.live.com
@@ -19839,6 +19856,8 @@ zztxr.cn
 @@validate.perfdrive.com
 @@vcentry2.valuecommerce.ne.jp
 @@vcentry3.valuecommerce.ne.jp
+@@verification.jiguang.cn
+@@verify.mob.com
 @@widget.intercom.io
 @@www.datadoghq-browser-agent.com
 @@www.dogpile.com
@@ -19846,3 +19865,4 @@ zztxr.cn
 @@www.jdoqocy.com
 @@www.msftconnecttest.com
 @@www.statcounter.com
+@@ws-keyboard.shouji.sogou.com

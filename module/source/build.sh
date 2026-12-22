@@ -17,7 +17,7 @@ ZIG_VERSION="0.13.0"
 # 实测：zig-linux-x86_64-0.13.0 官方包内 zig 二进制的 sha256（2026-12-22 本地实测）
 ZIG_SHA256_DEFAULT="7f9e3a661e909d5188d1b8b14f082b98a19c323a30d43bfdd1b2893ed37273e0"
 SEED_SOURCE_COUNT=17129
-SEED_EXPECTED_BLACK=13209
+SEED_EXPECTED_BLACK=13215
 
 ZIG="${ZIG:-./tools/zig/zig}"
 if [ ! -x "$ZIG" ]; then
@@ -84,7 +84,7 @@ fi
 CC="${CC:-cc}"
 "$CC" -O2 -Wall -Wextra -o build/young_hosts_x86 src/engine.c
 ./build/young_hosts_x86 --merge-rules --out module/seed_rules.txt \
-    --stats build/seed_stats.txt data/seed_source.txt
+    --stats build/seed_stats.txt data/seed_source.txt data/captcha_whitelist.txt data/image_cdn_whitelist.txt data/functional_whitelist.txt data/pcdn_blacklist.txt
 seed_black="$(grep -vc -e '^#' -e '^$' -e '^@@' module/seed_rules.txt)"
 if [ "$seed_black" != "$SEED_EXPECTED_BLACK" ]; then
     echo "错误：种子去重后应为 $SEED_EXPECTED_BLACK 条，实际 $seed_black 条，拒绝出包。" >&2

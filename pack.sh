@@ -27,6 +27,10 @@ mkdir -p "$(dirname "$OUT")"
 # GPL 对应源补齐：build.sh + 种子源随 source/ 入包
 cp build.sh module/source/build.sh
 cp data/seed_source.txt module/source/seed_source.txt
+cp data/captcha_whitelist.txt module/source/captcha_whitelist.txt
+cp data/image_cdn_whitelist.txt module/source/image_cdn_whitelist.txt
+cp data/functional_whitelist.txt module/source/functional_whitelist.txt
+cp data/pcdn_blacklist.txt module/source/pcdn_blacklist.txt
 
 python3 - "$OUT" <<'PYEOF'
 import os, sys, zipfile
@@ -43,6 +47,10 @@ files = {
     "LICENSE": 0o644, "NOTICE": 0o644,
     "source/engine.c": 0o644, "source/AppMeta.java": 0o644,
     "source/build.sh": 0o755, "source/seed_source.txt": 0o644,
+    "source/captcha_whitelist.txt": 0o644,
+    "source/image_cdn_whitelist.txt": 0o644,
+    "source/functional_whitelist.txt": 0o644,
+    "source/pcdn_blacklist.txt": 0o644,
     "source/vendor/ed25519_verify.c": 0o644,
     "source/vendor/ed25519_verify.h": 0o644,
     "source/vendor/LICENSE": 0o644,

@@ -397,9 +397,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="row"><div><div class="t">阻止 DoT（私人 DNS）</div>
         <div class="d">默认关。开启丢弃 TCP/UDP 853，防加密 DNS 绕过拦截；<b>会断掉系统「私人 DNS」</b>，开了私人 DNS 的手机可能解析变慢或报错，慎开。</div></div>
         <label class="switch"><input type="checkbox" id="swDot" data-act aria-label="阻止 DoT 私人 DNS"><i></i></label></div>
-      <div class="row"><div><div class="t">阻止 DoH 绕过</div>
-        <div class="d">默认开：拦已知公共 DoH 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dns.alidns.com 等 29 个），让走域名找 DoH 的应用回退普通 DNS 被拦截。自己在用 DoH 隐私解析的关掉，或用 @@域名 单独放行；硬编码 DoH IP 的应用仍拦不到。</div></div>
-        <label class="switch"><input type="checkbox" id="swDoh" data-act aria-label="阻止 DoH 绕过"><i></i></label></div>
+      <div class="row"><div><div class="t">阻止 DoH/DoT 绕过</div>
+        <div class="d">默认开：拦已知公共 DoH/DoT 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dot.pub、dns.alidns.com 等 46 个），让走域名找加密 DNS 的应用回退普通 DNS 被拦截。系统私人 DNS 若填了这些主机名会被一并拦下，自己在用加密解析的关掉，或用 @@域名 单独放行；硬编码 IP 的应用仍拦不到。</div></div>
+        <label class="switch"><input type="checkbox" id="swDoh" data-act aria-label="阻止 DoH/DoT 绕过"><i></i></label></div>
       <div class="row"><div><div class="t">TCP DNS 严格模式</div>
         <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
@@ -573,6 +573,13 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         </div></div>
       <p id="syncInfo" style="margin-top:10px">上次同步：-</p>
       <div class="errbox" id="sourcesErr" style="display:none"></div>
+      <input type="text" id="sourceUrl" placeholder="粘贴规则源链接，例：https://example.com/list.txt"
+        aria-label="规则源链接" autocomplete="off" spellcheck="false">
+      <div class="btns">
+        <button id="btnAddSource" data-act aria-label="一键添加规则源">一键添加规则源</button>
+      </div>
+      <p>粘贴链接点添加：自动识别类型（清单/轻量清单/规则列表）、校验打得开且格式对、去重后保存。
+        规则列表源在全量档同步时合并，轻量档只用轻量清单源。</p>
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
       <div class="btns">
         <button id="btnSaveSources" data-act aria-label="保存更新源">保存更新源</button>
@@ -585,6 +592,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <p>日志含全部查询域名，属隐私信息，只存本机。排查完建议关掉流量日志开关。</p>
       <div class="btns">
         <button id="btnViewLog" data-act aria-label="查看流量日志">查看日志</button>
+        <button id="btnCopyLog" data-act aria-label="复制全部流量日志">复制日志</button>
         <button id="btnClearLog" data-act aria-label="清除流量日志">清除日志</button>
       </div>
       <div class="console" id="logView" aria-label="流量日志内容"></div>
@@ -1643,6 +1651,17 @@ $("#btnSaveCustom").onclick = () => {
   act("set-custom " + b64($("#customText").value), "自定义规则已保存")
     .then(r => { if (r && r.ok) editorDirty.custom = false; });
 };
+$("#btnAddSource").onclick = () => {
+  const url = $("#sourceUrl").value.trim();
+  if (!/^https?:\/\/[^\s|]+$/.test(url)){ toast("先粘贴 http/https 规则源链接"); return; }
+  act("add-source " + b64(url), "规则源已添加").then(r => {
+    if (r && r.ok){
+      $("#sourceUrl").value = "";
+      log("已添加规则源 " + (r.name || "") + "（" + (r.type || "") + "），点立即同步生效");
+      editorDirty.sources = false; loadSettings();
+    }
+  });
+};
 $("#btnSaveSources").onclick = () => {
   if (!settingsLoaded.sources){ toast("更新源未成功读取，已禁止保存"); return; }
   if (!confirmSave("更新源", $("#sourcesText").value)) return;
@@ -1824,27 +1843,58 @@ $("#btnClearCustomSettings").onclick = e => clearCustomRules(e.currentTarget);
 
 $("#btnClearLog").onclick = () => {
   if (!confirm("确定清除全部流量日志（含轮转旧文件）吗？")) return;
-  act("clear-log", "日志已清除").then(() => { $("#logView").textContent = ""; });
+  act("clear-log", "日志已清除").then(() => { $("#logView").textContent = ""; __logText = ""; });
 };
-/* 日志查看 */
+/* 日志查看与复制（v3.0 复制日志按钮：一键复制全部日志） */
+let __logText = "";
+async function fetchLogText(){
+  const r = await ctl("get-log");
+  if (!r.ok) throw new Error(r.error || "未知错误");
+  const raw = r.log != null ? r.log : (r.data != null ? r.data : (r.base64 != null ? r.base64 : (r.content != null ? r.content : "")));
+  const text = raw ? unb64Loose(String(raw).replace(/\s/g, "")) : "";
+  __logText = text;
+  return { text, truncated: !!r.truncated };
+}
 $("#btnViewLog").onclick = async () => {
   const view = $("#logView");
   view.style.display = "block";
   if (!hasBridge()){ view.textContent = "预览模式：管理器内可查看真实日志。"; return; }
   view.textContent = "读取中…";
   try {
-    const r = await ctl("get-log");
-    if (!r.ok){ view.textContent = "读取失败：" + (r.error || "未知错误"); return; }
-    const raw = r.log != null ? r.log : (r.data != null ? r.data : (r.base64 != null ? r.base64 : (r.content != null ? r.content : "")));
-    let text = "";
-    text = raw ? unb64Loose(String(raw).replace(/\s/g, "")) : "";
-    view.textContent = (r.truncated ? "（日志较长，只显示最后 64KB，首行可能不完整）\n" : "") +
+    const { text, truncated } = await fetchLogText();
+    view.textContent = (truncated ? "（日志较长，只显示最后 64KB，首行可能不完整）\n" : "") +
       (text || "（日志为空：流量日志未开启或尚无记录）");
     view.scrollTop = view.scrollHeight;
     log("已读取流量日志（" + text.length + " 字符）");
   } catch(e){
     view.textContent = "读取失败：" + (e.message || e);
-  } finally { }
+  }
+};
+$("#btnCopyLog").onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.classList.add("pressing");
+  try {
+    if (!hasBridge()){ toast("预览模式：管理器内可复制真实日志"); return; }
+    const { text } = await fetchLogText();
+    if (!text){ toast("日志为空：流量日志未开启或尚无记录"); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    toast("已复制全部流量日志（" + text.length + " 字符）");
+    log("已复制流量日志（" + text.length + " 字符）");
+  } catch(err){
+    toast("复制失败：" + (err.message || err));
+  } finally {
+    btn.classList.remove("pressing");  /* 完成恢复默认色（跟随按键颜色） */
+  }
 };
 
 /* 诊断区：官方 API 可用性 + ctl diag（自启/引擎/meta 日志） */

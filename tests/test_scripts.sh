@@ -128,11 +128,11 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v2.9' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.0' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
-pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
-ok "status JSON v1.3 新字段 + 默认轻量 13209"
+pycheck "$out" "d['light_black']==13215 and d['black']==13215 and d['white']==12 and d['top']==''"
+ok "status JSON v1.3 新字段 + 默认轻量 13215+白12"
 
 # ---- manifest 验签通过更新 ----
 mkdir -p "$T/srv"
@@ -228,6 +228,28 @@ grep -qx 'my-ads.example.com' "$DATA/custom_rules.txt" || fail "custom preserved
 badpkg=$(printf 'bad pkg; rm -rf /\n' | base64 | tr -d '\n')
 if timeout 10 sh "$MOD/ctl.sh" set-apps allow "$badpkg" | grep -q '"ok":true'; then fail "bad pkg accepted"; fi
 ok "自定义/源表限大小 + 格式校验"
+
+# ---- v3.0 一键添加规则源 + set-sources manifest-light 正则修复 ----
+printf 'ecs|https://example.com/manifest.json|manifest\necs-light|https://example.com/manifest-light.json|manifest-light\n' > "$T/srcs.txt"
+srcb64=$(base64 < "$T/srcs.txt" | tr -d '\n')
+timeout 10 sh "$MOD/ctl.sh" set-sources "$srcb64" | grep -q '"ok":true' || fail "set-sources manifest-light rejected"
+printf '||ads1.example.com^\n||ads2.example.net^\n0.0.0.0 ads3.example.org\n' > "$T/newlist.txt"
+u=$(printf 'file://%s/newlist.txt' "$T" | base64 | tr -d '\n')
+out=$(timeout 10 sh "$MOD/ctl.sh" add-source "$u") || fail "add-source raw"
+pycheck "$out" "d['ok']==True and d['type']=='raw'"
+grep -q "file://$T/newlist.txt|raw" "$DATA/sources.conf" || fail "add-source not saved"
+if timeout 10 sh "$MOD/ctl.sh" add-source "$u" | grep -q '"ok":true'; then fail "add-source duplicate accepted"; fi
+printf 'hello world\nnot rules\n' > "$T/notrules.txt"
+u2=$(printf 'file://%s/notrules.txt' "$T" | base64 | tr -d '\n')
+if timeout 10 sh "$MOD/ctl.sh" add-source "$u2" | grep -q '"ok":true'; then fail "add-source bad format accepted"; fi
+grep -q 'notrules' "$DATA/sources.conf" && fail "add-source bad format saved"
+u3=$(printf 'ftp://example.com/list.txt' | base64 | tr -d '\n')
+if timeout 10 sh "$MOD/ctl.sh" add-source "$u3" | grep -q '"ok":true'; then fail "add-source ftp accepted"; fi
+mkdir -p "$T/srvm"; printf '{"version":"x1","rules_file":"rules-light.txt.gz","sha256":"abc"}\n' > "$T/srvm/manifest-light.json"
+u4=$(printf 'file://%s/srvm/manifest-light.json' "$T" | base64 | tr -d '\n')
+out=$(timeout 10 sh "$MOD/ctl.sh" add-source "$u4") || fail "add-source manifest-light"
+pycheck "$out" "d['ok']==True and d['type']=='manifest-light'"
+ok "v3.0 一键添加规则源：识别/校验/去重/失败不落盘 + manifest-light 保存修复"
 
 # ---- 双档切换 + v2.2 双云规则：同步只动当前档位 ----
 "$MOD/young_hosts" --check-domain raw-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
@@ -537,7 +559,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v2.9' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.0' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -767,14 +789,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v2.9' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=22' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.0' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=23' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v2.9/versionCode 22、签名注释、无原作者标识"
+ok "v3.0/versionCode 23、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -783,8 +805,8 @@ grep -qx 'updateJson=http://121.43.61.114/mylove-hosts/update.json' "$ROOT/modul
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v2.9' and d['versionCode']==22, d
-assert d['zipUrl'].endswith('/mylove-hosts/mylove-adblock-v2.9.zip'), d
+assert d['version']=='v3.0' and d['versionCode']==23, d
+assert d['zipUrl'].endswith('/mylove-hosts/mylove-adblock-v3.0.zip'), d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -793,10 +815,10 @@ prop=dict(l.split('=',1) for l in open(sys.argv[1]) if '=' in l)
 installed=int(prop['versionCode']); remote=json.load(open(sys.argv[2]))['versionCode']
 # 管理器口径：remote > installed 才提示更新；同版/旧版不提示
 assert remote==installed and not (remote>installed), (remote,installed)
-assert (23>installed) and not (installed>installed) and not (14>installed)
+assert (24>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v2.9 模块内更新 updateJson 字段与 update.json 格式（versionCode 比较）"
+ok "v3.0 模块内更新 updateJson 字段与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -879,7 +901,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v2.9' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.0' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -975,10 +997,12 @@ ok "公众号去广告加强开关切换 + 文章域名不误杀"
 out=$(timeout 10 sh "$MOD/ctl.sh" status); pycheck "$out" "d['block_doh']==1"
 out=$(timeout 10 sh "$MOD/ctl.sh" check-domain dns.google); pycheck "$out" "d['result']=='block'"
 out=$(timeout 10 sh "$MOD/ctl.sh" check-domain google.com); pycheck "$out" "d['result']=='allow'"
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain dot.pub); pycheck "$out" "d['result']=='block'"
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain dot.360.cn); pycheck "$out" "d['result']=='block'"
 timeout 10 sh "$MOD/ctl.sh" set-doh 0 >/dev/null
 out=$(timeout 10 sh "$MOD/ctl.sh" check-domain dns.google); pycheck "$out" "d['result']=='allow'"
 timeout 10 sh "$MOD/ctl.sh" set-doh 1 >/dev/null
-ok "v2.9 阻止 DoH 绕过开关 + 不误杀主域名"
+ok "v3.0 阻止 DoH/DoT 绕过开关 + 不误杀主域名"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"

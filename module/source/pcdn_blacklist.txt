@@ -1,0 +1,17 @@
+# My Love PCDN/边缘节点黑名单（2026-12-22 Young 日志实证查证后加入）
+# 性质：PCDN 节点/调度域名，应用借此走 P2P 边缘分发并常配 HTTPDNS 绕过
+# 普通 DNS 拦截；拦后应用回退普通 CDN，正片/正常功能不受影响。
+# 证据：公开 PCDN 拦截名单收录（qtaeixd/wmzfylgdsz/ydycdn.cn/ctydoh.cn/
+# wuchuyun）、HomeAdBlock 收录（comfylink/ndcpp）、子域名落在各地
+# 家庭宽带/动态 IP 的节点型域名（ankltoken/sjxydc）、百度边缘动态
+# 分发域名（starrydyn，含 douyin 子域）。云规则双档与种子合并必须带上。
+qtaeixd.com
+ankltoken.com
+wmzfylgdsz.com
+ydycdn.cn
+sjxydc.com
+ctydoh.cn
+wuchuyun.com
+starrydyn.com
+comfylink.com
+ndcpp.com
