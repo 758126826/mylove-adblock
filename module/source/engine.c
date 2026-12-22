@@ -45,7 +45,7 @@
 
 #include "vendor/ed25519_verify.c"
 
-#define ML_VERSION "1.7"
+#define ML_VERSION "1.9"
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
 #define RULES_FILE_MAX (32u * 1024u * 1024u) /* hard cap per rules file */
@@ -543,7 +543,7 @@ typedef struct {
     int profile_full;      /* 0=light seed rules, 1=full merged rules */
     int block_dot;         /* script-layer iptables switch; engine
                               only stores/echoes it in runtime.state */
-    int wechat_ad;         /* 1 (default): extra WeChat/GDT ad domains */
+    int tencent_ad;         /* 1 (default): extra Tencent/GDT ad domains */
     int tcp_strict;        /* 1: incomplete TCP DNS segment -> DROP;
                               0 (default): let it through (no stream
                               reassembly; strict can break legit
@@ -552,7 +552,7 @@ typedef struct {
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
     c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
-    c->block_dot = 0; c->tcp_strict = 0; c->wechat_ad = 1;
+    c->block_dot = 0; c->tcp_strict = 0; c->tencent_ad = 1;
 }
 int config_load(Config *c, const char *path) {
     config_defaults(c);
@@ -574,7 +574,7 @@ int config_load(Config *c, const char *path) {
         else if (strcmp(k, "profile") == 0) c->profile_full = (strcmp(v, "full") == 0);
         else if (strcmp(k, "block_dot") == 0) c->block_dot = atoi(v) != 0;
         else if (strcmp(k, "tcp_strict") == 0) c->tcp_strict = atoi(v) != 0;
-        else if (strcmp(k, "wechat_ad") == 0) c->wechat_ad = atoi(v) != 0;
+        else if (strcmp(k, "tencent_ad") == 0 || strcmp(k, "wechat_ad") == 0) c->tencent_ad = atoi(v) != 0;
         /* unknown keys are tolerated (script layer owns e.g. wifi_only) */
     }
     fclose(f);
@@ -683,10 +683,13 @@ void cache_put_ex(Cache *c, const char *domain, int blocked, const char *matched
         e->matched = matched ? xstrdup(matched) : NULL;
         return;
     }
+    char *nd = xstrdup(domain);
+    if (!nd) return; /* 分配失败保留旧条目，不留半成品 */
+    char *nm = matched ? xstrdup(matched) : NULL;
     if (!e->domain) c->count++;
     free(e->domain); free(e->matched);
-    e->domain = xstrdup(domain);
-    e->matched = matched ? xstrdup(matched) : NULL;
+    e->domain = nd;
+    e->matched = nm;
     e->blocked = blocked;
 }
 void cache_put(Cache *c, const char *domain, int blocked) {
@@ -725,6 +728,7 @@ int dns_parse_question(const uint8_t *buf, size_t len, char *qname, size_t qsz,
 /* Find EDNS OPT in the additional section; returns advertised UDP
  * size (512..4096) or 0 when the query carries no OPT. */
 uint16_t dns_query_edns_size(const uint8_t *buf, size_t len, size_t qend) {
+    if (!buf || len < 12 || qend > len) return 0;
     uint16_t an = (buf[6] << 8) | buf[7];
     uint16_t ns = (buf[8] << 8) | buf[9];
     uint16_t ar = (buf[10] << 8) | buf[11];
@@ -974,7 +978,11 @@ void top_add(TopTable *t, const char *domain, long delta) {
     size_t j = fnv1a(domain) & (TOP_CAP - 1);
     for (size_t probe = 0; probe < TOP_CAP; probe++) {
         TopEntry *e = &t->e[(j + probe) & (TOP_CAP - 1)];
-        if (!e->domain) { e->domain = xstrdup(domain); if (e->domain) e->count = delta; return; }
+        if (!e->domain) {
+            char *nd = xstrdup(domain);
+            if (nd) { e->domain = nd; e->count = delta; }
+            return;
+        }
         if (strcmp(e->domain, domain) == 0) { e->count += delta; return; }
     }
     /* table full: drop the sample rather than grow unbounded */
@@ -1003,13 +1011,17 @@ void top_format(const TopTable *t, char *out, size_t outsz) {
         }
     }
     size_t off = 0;
-    if (outsz) out[0] = 0;
+    if (!out || outsz == 0) return;
+    out[0] = 0;
     for (int k = 0; k < 5 && best[k]; k++) {
-        int n = snprintf(out + off, off < outsz ? outsz - off : 0,
+        if (off >= outsz - 1) break;
+        int n = snprintf(out + off, outsz - off,
                          "%s%s:%ld", k ? "," : "", best[k]->domain, best[k]->count);
         if (n < 0) break;
+        /* snprintf returns would-be length: clamp, never let off
+         * run past the buffer (v1.9 audit: out+off OOB pointer). */
+        if ((size_t)n >= outsz - off) { off = outsz - 1; break; }
         off += (size_t)n;
-        if (off >= outsz) break;
     }
 }
 
@@ -1037,6 +1049,42 @@ static volatile sig_atomic_t g_stop_sig = 0;
 static char g_data_dir[512] = "";
 static time_t g_started_at = 0;
 static char g_exit_reason[256] = "";
+/* v1.9 SIGSEGV 深挖：阶段标记 + 最近包元信息。真机 8 秒段错误，
+ * 模拟未复现，必须让崩溃日志自带 fault address 与处理阶段，
+ * Young 复制诊断即可定因。全部为普通全局量，包路径只写内存
+ * 不做 IO，不耗电。 */
+enum {
+    STAGE_BOOT = 0, STAGE_LOAD_RULES, STAGE_NFQ_SETUP, STAGE_EPOLL,
+    STAGE_RECV, STAGE_NL_PARSE, STAGE_PACKET_PARSE, STAGE_DNS_PARSE,
+    STAGE_RULE_MATCH, STAGE_CACHE_TOP, STAGE_FORGE, STAGE_VERDICT,
+    STAGE_STATE_WRITE, STAGE_RELOAD, STAGE_LOG_WRITE
+};
+static volatile sig_atomic_t g_stage = STAGE_BOOT;
+static volatile sig_atomic_t g_last_proto = 0, g_last_version = 0;
+static volatile sig_atomic_t g_last_qtype = 0, g_last_plen = 0;
+static volatile sig_atomic_t g_last_uid = -1;
+static volatile long g_last_packet_id = 0;
+static volatile long g_pkt_queries = 0, g_pkt_blocked = 0, g_pkt_allowed = 0;
+static const char *stage_name(int st) {
+    switch (st) {
+        case STAGE_BOOT: return "boot";
+        case STAGE_LOAD_RULES: return "load-rules";
+        case STAGE_NFQ_SETUP: return "nfq-setup";
+        case STAGE_EPOLL: return "epoll";
+        case STAGE_RECV: return "recv";
+        case STAGE_NL_PARSE: return "nl-parse";
+        case STAGE_PACKET_PARSE: return "packet-parse";
+        case STAGE_DNS_PARSE: return "dns-parse";
+        case STAGE_RULE_MATCH: return "rule-match";
+        case STAGE_CACHE_TOP: return "cache-top";
+        case STAGE_FORGE: return "forge";
+        case STAGE_VERDICT: return "verdict";
+        case STAGE_STATE_WRITE: return "state-write";
+        case STAGE_RELOAD: return "reload";
+        case STAGE_LOG_WRITE: return "log-write";
+        default: return "unknown";
+    }
+}
 /* v1.6 真机：自启成功后引擎短时间死亡且无任何日志。退出原因必须
  * 落盘 engine.exit + stderr，诊断区可见：正常停/信号/崩溃/epoll 错误
  * 分得清，不再靠猜。SIGHUP 改为忽略（重载改 SIGUSR2）：会话/worker
@@ -1050,25 +1098,72 @@ static const char *sig_name(int sig) {
         default: return "SIG?";
     }
 }
-static void write_engine_exit(const char *reason, int sig) {
-    if (!g_data_dir[0]) return;
-    char path[640], buf[640];
-    snprintf(path, sizeof(path), "%s/engine.exit", g_data_dir);
-    int n = snprintf(buf, sizeof(buf),
-        "time=%lld\npid=%ld\nstarted=%lld\nreason=%s\nsignal=%d %s\n",
-        (long long)time(NULL), (long)getpid(), (long long)g_started_at,
-        reason, sig, sig ? sig_name(sig) : "-");
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd >= 0) { if (write(fd, buf, (size_t)n) < 0) {} close(fd); }
-    char line[768];
-    int m = snprintf(line, sizeof(line),
-        "[engine] exit pid=%ld reason=%s signal=%d %s uptime=%llds\n",
-        (long)getpid(), reason, sig, sig ? sig_name(sig) : "-",
-        (long long)(time(NULL) - g_started_at));
-    if (write(STDERR_FILENO, line, (size_t)m) < 0) {}
+/* Async-signal-safe formatting for the crash path: no snprintf /
+ * time / malloc (crash may be inside libc). Manual decimal/hex. */
+static size_t fmt_long(char *out, long long v) {
+    char tmp[24]; size_t n = 0, i = 0;
+    unsigned long long u;
+    if (v < 0) { out[n++] = '-'; u = (unsigned long long)(-(v + 1)) + 1; }
+    else u = (unsigned long long)v;
+    if (u == 0) tmp[i++] = '0';
+    while (u) { tmp[i++] = (char)('0' + (u % 10)); u /= 10; }
+    while (i) out[n++] = tmp[--i];
+    return n;
 }
-static void on_crash_signal(int sig) {
-    write_engine_exit("crash", sig);
+static size_t fmt_hex(char *out, unsigned long long v) {
+    static const char hexd[] = "0123456789abcdef";
+    char tmp[16]; size_t n = 0, i = 0;
+    out[n++] = '0'; out[n++] = 'x';
+    if (v == 0) tmp[i++] = '0';
+    while (v) { tmp[i++] = hexd[v & 0xf]; v >>= 4; }
+    while (i) out[n++] = tmp[--i];
+    return n;
+}
+static size_t fmt_str(char *out, const char *s) {
+    size_t n = 0;
+    while (s && s[n]) { out[n] = s[n]; n++; }
+    return n;
+}
+static void write_engine_exit_ex(const char *reason, int sig,
+                                 void *fault_addr, int sig_code) {
+    if (!g_data_dir[0]) return;
+    char path[640]; size_t pn = 0;
+    pn += fmt_str(path + pn, g_data_dir);
+    pn += fmt_str(path + pn, "/engine.exit");
+    path[pn] = 0;
+    char buf[1024]; size_t n = 0;
+    n += fmt_str(buf + n, "pid="); n += fmt_long(buf + n, (long long)getpid());
+    n += fmt_str(buf + n, "\nstarted="); n += fmt_long(buf + n, (long long)g_started_at);
+    n += fmt_str(buf + n, "\nreason="); n += fmt_str(buf + n, reason ? reason : "?");
+    n += fmt_str(buf + n, "\nsignal="); n += fmt_long(buf + n, sig);
+    n += fmt_str(buf + n, " "); n += fmt_str(buf + n, sig ? sig_name(sig) : "-");
+    n += fmt_str(buf + n, "\nsig_code="); n += fmt_long(buf + n, sig_code);
+    n += fmt_str(buf + n, "\nfault_addr=");
+    n += fmt_hex(buf + n, (unsigned long long)(uintptr_t)fault_addr);
+    n += fmt_str(buf + n, "\nstage="); n += fmt_str(buf + n, stage_name((int)g_stage));
+    n += fmt_str(buf + n, "\nlast_packet_id="); n += fmt_long(buf + n, g_last_packet_id);
+    n += fmt_str(buf + n, "\nlast_proto="); n += fmt_long(buf + n, (int)g_last_proto);
+    n += fmt_str(buf + n, "\nlast_ip_version="); n += fmt_long(buf + n, (int)g_last_version);
+    n += fmt_str(buf + n, "\nlast_qtype="); n += fmt_long(buf + n, (int)g_last_qtype);
+    n += fmt_str(buf + n, "\nlast_plen="); n += fmt_long(buf + n, (int)g_last_plen);
+    n += fmt_str(buf + n, "\nlast_uid="); n += fmt_long(buf + n, (int)g_last_uid);
+    n += fmt_str(buf + n, "\nqueries="); n += fmt_long(buf + n, g_pkt_queries);
+    n += fmt_str(buf + n, "\nblocked="); n += fmt_long(buf + n, g_pkt_blocked);
+    n += fmt_str(buf + n, "\nallowed="); n += fmt_long(buf + n, g_pkt_allowed);
+    n += fmt_str(buf + n, "\n");
+    if (n > sizeof(buf)) n = sizeof(buf);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { if (write(fd, buf, n) < 0) {} close(fd); }
+    if (write(STDERR_FILENO, buf, n) < 0) {}
+}
+static void write_engine_exit(const char *reason, int sig) {
+    write_engine_exit_ex(reason, sig, NULL, 0);
+}
+static void on_crash_signal(int sig, siginfo_t *info, void *uctx) {
+    (void)uctx;
+    write_engine_exit_ex("crash", sig,
+                         info ? info->si_addr : NULL,
+                         info ? info->si_code : 0);
     signal(sig, SIG_DFL);
     raise(sig);
     _exit(128 + sig);
@@ -1090,6 +1185,7 @@ static int daemon_forge_ok(const Daemon *d) {
  * periodically (flash wear, P2-2). Counters persist across restarts
  * by restoring from the previous runtime.state at startup. */
 static void daemon_write_state(Daemon *d) {
+    g_stage = STAGE_STATE_WRITE;
     char path[640], tmp[700], top[1024];
     path_join(path, sizeof(path), d->data_dir, "runtime.state");
     snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
@@ -1111,6 +1207,12 @@ static void daemon_write_state(Daemon *d) {
     atomic_finish(f, tmp, path);
     if (d->logf) fflush(d->logf);
 }
+static long clamp_counter(const char *v) {
+    long n = atol(v);
+    if (n < 0) return 0;
+    if (n > 1000000000000L) return 1000000000000L;
+    return n;
+}
 /* Restore persisted counters + top list from a previous state file. */
 static void daemon_restore_stats(Daemon *d) {
     char path[640];
@@ -1124,12 +1226,12 @@ static void daemon_restore_stats(Daemon *d) {
         if (!eq) continue;
         *eq = 0;
         const char *k = t, *v = eq + 1;
-        if (strcmp(k, "queries") == 0) d->stat_queries = atol(v);
-        else if (strcmp(k, "blocked") == 0) d->stat_blocked = atol(v);
-        else if (strcmp(k, "allowed") == 0) d->stat_allowed = atol(v);
-        else if (strcmp(k, "errors") == 0) d->stat_errors = atol(v);
-        else if (strcmp(k, "enobufs") == 0) d->stat_enobufs = atol(v);
-        else if (strcmp(k, "verdict_errors") == 0) d->stat_verdict_errors = atol(v);
+        if (strcmp(k, "queries") == 0) d->stat_queries = clamp_counter(v);
+        else if (strcmp(k, "blocked") == 0) d->stat_blocked = clamp_counter(v);
+        else if (strcmp(k, "allowed") == 0) d->stat_allowed = clamp_counter(v);
+        else if (strcmp(k, "errors") == 0) d->stat_errors = clamp_counter(v);
+        else if (strcmp(k, "enobufs") == 0) d->stat_enobufs = clamp_counter(v);
+        else if (strcmp(k, "verdict_errors") == 0) d->stat_verdict_errors = clamp_counter(v);
         else if (strcmp(k, "top") == 0) {
             char buf[1024];
             snprintf(buf, sizeof(buf), "%s", v);
@@ -1141,7 +1243,7 @@ static void daemon_restore_stats(Daemon *d) {
                 *colon = 0;
                 char dom[MAX_DOMAIN + 1];
                 if (normalize_domain(tok, dom, sizeof(dom)))
-                    top_add(&d->top, dom, atol(colon + 1));
+                    top_add(&d->top, dom, clamp_counter(colon + 1));
             }
         }
     }
@@ -1169,16 +1271,16 @@ static int load_profile_rules(Rules *r, const char *data_dir, int profile_full) 
     rules_free(&fb);
     return -1;
 }
-/* 微信广告加强（v1.6，默认开）：腾讯广点通/GDT 广告专用域名。
+/* 腾讯去广告加强（v1.6 引入，v1.9 改名，默认开）：腾讯广点通/GDT 广告专用域名。
  * 公众号文章域名 mp.weixin.qq.com 不在内、绝不误杀；与文章同
  * 域名下发的图文广告 DNS 层无法区分，如实标注盲区。 */
-static const char *WECHAT_AD_DOMAINS[] = {
+static const char *TENCENT_AD_DOMAINS[] = {
     "gdt.qq.com", "pgdt.gtimg.cn", "gdtimg.com", "ad.weixin.qq.com",
 };
-static void rules_add_wechat_ad(Rules *r) {
-    for (size_t i = 0; i < sizeof(WECHAT_AD_DOMAINS)/sizeof(*WECHAT_AD_DOMAINS); i++) {
+static void rules_add_tencent_ad(Rules *r) {
+    for (size_t i = 0; i < sizeof(TENCENT_AD_DOMAINS)/sizeof(*TENCENT_AD_DOMAINS); i++) {
         char line[300];
-        snprintf(line, sizeof(line), "%s\n", WECHAT_AD_DOMAINS[i]);
+        snprintf(line, sizeof(line), "%s\n", TENCENT_AD_DOMAINS[i]);
         rules_add_line(r, line, NULL);
     }
 }
@@ -1188,6 +1290,7 @@ static void rules_add_wechat_ad(Rules *r) {
  * load_error is set; blocking never silently turns off. Queue
  * changes are ignored until restart (P0-4). */
 static int daemon_load_all(Daemon *d) {
+    g_stage = STAGE_LOAD_RULES;
     char path[640];
     path_join(path, sizeof(path), d->data_dir, "config.conf");
     config_load(&d->cfg, path);
@@ -1198,7 +1301,7 @@ static int daemon_load_all(Daemon *d) {
     int profile_ok = profile_rc >= 0;
     path_join(path, sizeof(path), d->data_dir, "custom_rules.txt");
     rules_load_file(&fresh, path, NULL); /* optional */
-    if (d->cfg.wechat_ad) rules_add_wechat_ad(&fresh);
+    if (d->cfg.tencent_ad) rules_add_tencent_ad(&fresh);
     int fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
     if (fresh_ok) {
         rules_free(&d->rules);
@@ -1277,7 +1380,7 @@ static uint32_t g_nl_seq = 1;
 /* 等内核 ACK：NLMSG_ERROR error=0 成功，负数即 -errno。
  * 无 ACK 时队列被占用/标志未生效也会假报就绪（假守护）。 */
 static int nfq_wait_ack(int sock, uint32_t seq) {
-    uint8_t buf[4096];
+    uint8_t buf[8192];
     for (int i = 0; i < 50; i++) {
         struct pollfd pfd = { .fd = sock, .events = POLLIN };
         int pr = poll(&pfd, 1, 100);
@@ -1285,16 +1388,75 @@ static int nfq_wait_ack(int sock, uint32_t seq) {
         if (pr == 0) continue;
         ssize_t r = recv(sock, buf, sizeof(buf), 0);
         if (r < 0) { if (errno == EINTR) continue; return -1; }
-        for (struct nlmsghdr *h = (struct nlmsghdr *)buf;
-             NLMSG_OK(h, (unsigned)r); h = NLMSG_NEXT(h, r)) {
-            if (h->nlmsg_seq != seq) continue;
-            if (h->nlmsg_type == NLMSG_ERROR) {
-                struct nlmsgerr *e = (struct nlmsgerr *)NLMSG_DATA(h);
-                if (e->error == 0) return 0;
-                errno = -e->error;
-                return -1;
+        /* 手工严格边界解析（v1.9）：不用 NLMSG_OK/NEXT 宏——
+         * remaining 为无符号时对齐推进可下溢成天文数字，
+         * 随后越界读 nlmsg_len 即 SIGSEGV（模糊测试实锤）。 */
+        size_t off = 0;
+        while (off + sizeof(struct nlmsghdr) <= (size_t)r) {
+            struct nlmsghdr h;
+            memcpy(&h, buf + off, sizeof(h));
+            if (h.nlmsg_len < sizeof(struct nlmsghdr) ||
+                h.nlmsg_len > (size_t)r - off) break;
+            if ((h.nlmsg_type & 0xff) == NFQNL_MSG_PACKET &&
+                h.nlmsg_len >= sizeof(struct nlmsghdr) + sizeof(struct nfgenmsg)) {
+                /* 设置期旧链送来的包：直接放行，别让它悬挂/被吞。
+                 * 解析 packet_id + queue 后发 ACCEPT verdict。 */
+                struct nfgenmsg g;
+                memcpy(&g, buf + off + sizeof(h), sizeof(g));
+                size_t aoff = off + sizeof(h) + sizeof(g);
+                size_t aend = off + h.nlmsg_len;
+                uint32_t pid32 = 0;
+                while (aoff + sizeof(struct nlattr) <= aend) {
+                    struct nlattr a;
+                    memcpy(&a, buf + aoff, sizeof(a));
+                    if (a.nla_len < sizeof(struct nlattr) ||
+                        a.nla_len > aend - aoff) break;
+                    if (a.nla_type == NFQA_PACKET_HDR &&
+                        a.nla_len >= sizeof(struct nlattr) +
+                                     sizeof(struct nfqnl_msg_packet_hdr)) {
+                        struct nfqnl_msg_packet_hdr ph;
+                        memcpy(&ph, buf + aoff + sizeof(a), sizeof(ph));
+                        pid32 = ntohl(ph.packet_id);
+                    }
+                    aoff += (a.nla_len + 3u) & ~3u;
+                }
+                if (pid32) {
+                    uint8_t vb[256]; memset(vb, 0, sizeof(vb));
+                    struct nlmsghdr *vh = (struct nlmsghdr *)vb;
+                    vh->nlmsg_type = (NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_VERDICT;
+                    vh->nlmsg_flags = NLM_F_REQUEST;
+                    struct nfgenmsg *vg = (struct nfgenmsg *)(vb + sizeof(*vh));
+                    vg->nfgen_family = AF_UNSPEC; vg->version = NFNETLINK_V0;
+                    vg->res_id = g.res_id;
+                    size_t voff = sizeof(*vh) + sizeof(*vg);
+                    struct nfqnl_msg_verdict_hdr vhdr;
+                    vhdr.verdict = htonl(NF_ACCEPT); vhdr.id = htonl(pid32);
+                    if (nl_add_attr(vb, sizeof(vb), &voff, NFQA_VERDICT_HDR,
+                                    &vhdr, sizeof(vhdr)) == 0) {
+                        vh->nlmsg_len = voff;
+                        struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst));
+                        dst.nl_family = AF_NETLINK;
+                        if (sendto(sock, vb, voff, 0,
+                                   (struct sockaddr *)&dst, sizeof(dst)) < 0) {}
+                    }
+                }
             }
-            if (h->nlmsg_type == NLMSG_DONE) return 0;
+            if (h.nlmsg_seq == seq) {
+                if (h.nlmsg_type == NLMSG_ERROR) {
+                    if (h.nlmsg_len < sizeof(h) + sizeof(struct nlmsgerr)) {
+                        errno = EPROTO; return -1;
+                    }
+                    struct nlmsgerr e;
+                    memcpy(&e, buf + off + sizeof(h), sizeof(e));
+                    if (e.error == 0) return 0;
+                    errno = -e.error;
+                    return -1;
+                }
+                if (h.nlmsg_type == NLMSG_DONE) return 0;
+            }
+            size_t adv = (h.nlmsg_len + 3u) & ~3u;
+            if (adv == 0 || adv > (size_t)r - off) break;
+            off += adv;
         }
     }
     errno = ETIMEDOUT;
@@ -1367,8 +1529,10 @@ static int nfq_setup(Daemon *d) {
     size_t off = sizeof(*nlh) + sizeof(*nfgen);
     uint32_t mask = htonl(NFQA_CFG_F_UID_GID | NFQA_CFG_F_FAIL_OPEN);
     uint32_t flags = mask;
-    nl_add_attr(buf, sizeof(buf), &off, NFQA_CFG_MASK, &mask, 4);
-    nl_add_attr(buf, sizeof(buf), &off, NFQA_CFG_FLAGS, &flags, 4);
+    if (nl_add_attr(buf, sizeof(buf), &off, NFQA_CFG_MASK, &mask, 4) < 0 ||
+        nl_add_attr(buf, sizeof(buf), &off, NFQA_CFG_FLAGS, &flags, 4) < 0) {
+        close(s); return -1;
+    }
     nlh->nlmsg_len = off;
     struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst)); dst.nl_family = AF_NETLINK;
     if (sendto(s, buf, off, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0 ||
@@ -1396,7 +1560,8 @@ static int nfq_verdict(Daemon *d, uint32_t packet_id, uint32_t verdict) {
     size_t off = sizeof(*nlh) + sizeof(*nfgen);
     struct nfqnl_msg_verdict_hdr vh;
     vh.verdict = htonl(verdict); vh.id = htonl(packet_id);
-    nl_add_attr(buf, sizeof(buf), &off, NFQA_VERDICT_HDR, &vh, sizeof(vh));
+    if (nl_add_attr(buf, sizeof(buf), &off, NFQA_VERDICT_HDR, &vh, sizeof(vh)) < 0)
+        return -1;
     nlh->nlmsg_len = off;
     struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst)); dst.nl_family = AF_NETLINK;
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -1448,10 +1613,11 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
     if (!n) return -1;
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
+    dst.sin6_port = htons(pi->sport); /* v1.9: was 0, forge never landed */
     /* set source address to the DNS server the app queried */
     struct in6_pktinfo pktinfo; memset(&pktinfo, 0, sizeof(pktinfo));
     pktinfo.ipi6_addr = pi->dst6;
-    char cbuf[CMSG_SPACE(sizeof(pktinfo))];
+    _Alignas(8) char cbuf[CMSG_SPACE(sizeof(pktinfo))];
     struct iovec iov = { seg, n };
     struct msghdr msg; memset(&msg, 0, sizeof(msg));
     msg.msg_name = &dst; msg.msg_namelen = sizeof(dst);
@@ -1468,6 +1634,10 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
 static void handle_packet(Daemon *d, uint32_t packet_id,
                           const uint8_t *payload, size_t len,
                           uint32_t uid, int uid_known) {
+    g_stage = STAGE_PACKET_PARSE;
+    g_last_packet_id = (long)packet_id;
+    g_last_plen = (int)len;
+    g_last_uid = uid_known ? (int)uid : -1;
     PacketInfo pi;
     if (!packet_parse(payload, len, &pi) || pi.dport != 53) {
         nfq_verdict(d, packet_id, NF_ACCEPT);
@@ -1496,17 +1666,21 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
         }
         dns += 2; dns_len = mlen;
     }
+    g_last_proto = pi.proto; g_last_version = pi.version;
+    g_stage = STAGE_DNS_PARSE;
     char qname[MAX_DOMAIN + 1]; uint16_t qtype, qclass; size_t qend;
     if (!dns_parse_question(dns, dns_len, qname, sizeof(qname), &qtype, &qclass, &qend)) {
         nfq_verdict(d, packet_id, NF_ACCEPT);
         return;
     }
-    d->stat_queries++;
+    g_last_qtype = qtype;
+    d->stat_queries++; g_pkt_queries = d->stat_queries;
     if (!should_intercept(&d->cfg, &d->allow_uids, &d->block_uids, uid, uid_known)) {
         d->stat_allowed++;
         nfq_verdict(d, packet_id, NF_ACCEPT);
         return;
     }
+    g_stage = STAGE_RULE_MATCH;
     int blocked;
     char matched[MAX_DOMAIN + 1] = "";
     if (!cache_get_ex(&d->cache, qname, &blocked, matched, sizeof(matched))) {
@@ -1515,13 +1689,16 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
          * in variety (random subdomains) and cheap to re-check */
         if (blocked) cache_put_ex(&d->cache, qname, 1, matched);
     }
+    g_stage = STAGE_LOG_WRITE;
     daemon_log(d, qname, blocked, uid_known ? uid : 0);
+    g_stage = STAGE_CACHE_TOP;
     if (!blocked) {
         d->stat_allowed++;
         nfq_verdict(d, packet_id, NF_ACCEPT);
         return;
     }
     int forge_ok = 0;
+    g_stage = STAGE_FORGE;
     if (pi.proto == IPPROTO_UDP) {
         uint8_t resp[2048];
         size_t rlen = dns_build_response(dns, dns_len, qtype,
@@ -1537,6 +1714,9 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
     } else {
         d->stat_allowed++; /* forge failed: query let through (P0-2) */
     }
+    g_stage = STAGE_VERDICT;
+    if (verdict == NF_DROP) g_pkt_blocked = d->stat_blocked;
+    else g_pkt_allowed = d->stat_allowed;
     nfq_verdict(d, packet_id, verdict);
     /* no periodic state write; SIGUSR1/reload/stop persist counters */
 }
@@ -1546,45 +1726,64 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
  * packet gets a verdict: unparseable ones are accepted. */
 static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
     int processed = 0;
-    struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
-    size_t remaining = len;
-    for (; NLMSG_OK(nlh, remaining);
-         nlh = NLMSG_NEXT(nlh, remaining)) {
-        if ((nlh->nlmsg_type & 0xff) != NFQNL_MSG_PACKET) continue;
-        uint8_t *msg = (uint8_t *)nlh;
-        size_t msglen = nlh->nlmsg_len;
-        size_t off = sizeof(*nlh) + sizeof(struct nfgenmsg);
-        uint32_t packet_id = 0, uid = 0; int uid_known = 0;
-        const uint8_t *payload = NULL; size_t plen = 0;
-        while (off + sizeof(struct nlattr) <= msglen) {
-            struct nlattr *a = (struct nlattr *)(msg + off);
-            if (a->nla_len < sizeof(struct nlattr) ||
-                off + a->nla_len > msglen) break;
-            const uint8_t *val = msg + off + sizeof(struct nlattr);
-            size_t vlen = a->nla_len - sizeof(struct nlattr);
-            switch (a->nla_type) {
-            case NFQA_PACKET_HDR:
-                if (vlen >= sizeof(struct nfqnl_msg_packet_hdr)) {
-                    const struct nfqnl_msg_packet_hdr *h =
-                        (const struct nfqnl_msg_packet_hdr *)val;
-                    packet_id = ntohl(h->packet_id);
+    if (!buf || len < sizeof(struct nlmsghdr)) return 0;
+    g_stage = STAGE_NL_PARSE;
+    size_t off = 0;
+    /* 手工严格边界解析（v1.9 SIGSEGV 深挖实锤）：旧版
+     * NLMSG_OK/NEXT + size_t remaining，nlmsg_len 未对齐且贴
+     * 缓冲尾时对齐推进使 remaining 下溢，下一轮越界读
+     * nlmsg_len。真机内核批量包/截断包即可触发段错误。
+     * 属性头/包头一律 memcpy 读，杜绝 aarch64 未对齐访问。 */
+    while (off + sizeof(struct nlmsghdr) <= len) {
+        struct nlmsghdr h;
+        memcpy(&h, buf + off, sizeof(h));
+        if (h.nlmsg_len < sizeof(struct nlmsghdr) + sizeof(struct nfgenmsg) ||
+            h.nlmsg_len > len - off) break;
+        size_t msg_end = off + h.nlmsg_len;
+        if ((h.nlmsg_type & 0xff) == NFQNL_MSG_PACKET) {
+            uint32_t packet_id = 0, uid = 0; int uid_known = 0;
+            const uint8_t *payload = NULL; size_t plen = 0;
+            size_t aoff = off + sizeof(h) + sizeof(struct nfgenmsg);
+            while (aoff + sizeof(struct nlattr) <= msg_end) {
+                struct nlattr a;
+                memcpy(&a, buf + aoff, sizeof(a));
+                if (a.nla_len < sizeof(struct nlattr) ||
+                    a.nla_len > msg_end - aoff) break;
+                const uint8_t *val = buf + aoff + sizeof(a);
+                size_t vlen = a.nla_len - sizeof(a);
+                switch (a.nla_type) {
+                case NFQA_PACKET_HDR:
+                    if (vlen >= sizeof(struct nfqnl_msg_packet_hdr)) {
+                        struct nfqnl_msg_packet_hdr ph;
+                        memcpy(&ph, val, sizeof(ph));
+                        packet_id = ntohl(ph.packet_id);
+                    }
+                    break;
+                case NFQA_PAYLOAD: payload = val; plen = vlen; break;
+                case NFQA_UID:
+                    if (vlen >= 4) { memcpy(&uid, val, 4); uid = ntohl(uid); uid_known = 1; }
+                    break;
+                default: break;
                 }
-                break;
-            case NFQA_PAYLOAD: payload = val; plen = vlen; break;
-            case NFQA_UID:
-                if (vlen >= 4) { memcpy(&uid, val, 4); uid = ntohl(uid); uid_known = 1; }
-                break;
-            default: break;
+                size_t adv = (a.nla_len + 3u) & ~3u;
+                if (adv == 0 || adv > msg_end - aoff) break;
+                aoff += adv;
             }
-            off += (a->nla_len + 3) & ~3u;
+            if (packet_id) {
+                processed++;
+                g_last_packet_id = (long)packet_id;
+                g_last_plen = (int)plen;
+                g_last_uid = uid_known ? (int)uid : -1;
+                if (payload)
+                    handle_packet(d, packet_id, payload, plen, uid, uid_known);
+                else
+                    nfq_verdict(d, packet_id, NF_ACCEPT);
+                g_stage = STAGE_NL_PARSE;
+            }
         }
-        if (packet_id) {
-            processed++;
-            if (payload)
-                handle_packet(d, packet_id, payload, plen, uid, uid_known);
-            else
-                nfq_verdict(d, packet_id, NF_ACCEPT);
-        }
+        size_t adv = (h.nlmsg_len + 3u) & ~3u;
+        if (adv == 0 || adv > len - off) break;
+        off += adv;
     }
     return processed;
 }
@@ -1616,7 +1815,12 @@ static void reopen_raw(Daemon *d) {
     }
 }
 static int run_daemon(const char *data_dir, int daemonize) {
-    Daemon d; memset(&d, 0, sizeof(d));
+    /* Daemon 内含 8192 条缓存 + 4096 条 Top，约 262KB。放栈上在
+     * service/ksud 栈上限未知时是真机栈压力嫌疑（v1.9 改 BSS）。 */
+    static Daemon d_storage;
+    Daemon *dp = &d_storage;
+    memset(dp, 0, sizeof(*dp));
+#define d (*dp)
     snprintf(d.data_dir, sizeof(d.data_dir), "%s", data_dir);
     snprintf(g_data_dir, sizeof(g_data_dir), "%s", data_dir);
     d.nl_sock = d.raw4 = d.raw6 = -1;
@@ -1683,12 +1887,20 @@ static int run_daemon(const char *data_dir, int daemonize) {
 #ifdef SIGQUIT
     signal(SIGQUIT, SIG_IGN);
 #endif
+    /* 崩溃处理用独立信号栈：栈溢出类崩溃也能写下诊断 */
+    static char crash_stack[65536];
+    stack_t ss; memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = crash_stack; ss.ss_size = sizeof(crash_stack);
+    sigaltstack(&ss, NULL);
     struct sigaction ca; memset(&ca, 0, sizeof(ca));
-    ca.sa_handler = on_crash_signal;
+    ca.sa_sigaction = on_crash_signal;
+    ca.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&ca.sa_mask);
     sigaction(SIGSEGV, &ca, NULL);
     sigaction(SIGABRT, &ca, NULL);
     sigaction(SIGBUS, &ca, NULL);
     sigaction(SIGFPE, &ca, NULL);
+    sigaction(SIGILL, &ca, NULL);
 
     daemon_restore_stats(&d); /* counters persist across restarts */
     daemon_load_all(&d);
@@ -1696,6 +1908,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
      * 退避重试直到成功或手动停止，绝不退出。ready 文件成功后才写，
      * ctl 等待超时也不会杀引擎（v1.7 ctl 同步修改）。 */
     int backoff = 1;
+    g_stage = STAGE_NFQ_SETUP;
     while (nfq_setup(&d) < 0) {
         fprintf(stderr, "young_hosts: NFQUEUE setup failed: %s, retry in %ds\n",
                 strerror(errno), backoff);
@@ -1735,6 +1948,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
         struct epoll_event events[4];
         /* 5s 超时兜底复查信号标志（信号在重载/批处理期间到达时
          * 不会再唤醒 epoll）；平时仍事件驱动，耗电可忽略 */
+        g_stage = STAGE_EPOLL;
         int n = epoll_wait(ep, events, 4, 5000);
         if (n < 0) {
             if (errno == EINTR) continue;
@@ -1760,6 +1974,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
         for (int i = 0; i < n; i++) {
             int enobufs_streak = 0;
             for (;;) {
+                g_stage = STAGE_RECV;
                 ssize_t r = recv(d.nl_sock, buf, sizeof(buf), MSG_DONTWAIT);
                 if (r > 0) {
                     enobufs_streak = 0;
@@ -1808,6 +2023,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
     unlink(pidpath);
     close(pidfd);
     return 0;
+#undef d
 }
 
 /* ---------------- manifest signature verification ----------------
@@ -1976,7 +2192,7 @@ int main(int argc, char **argv) {
         }
         path_join(path, sizeof(path), data_dir, "custom_rules.txt");
         rules_load_file(&r, path, NULL);
-        if (cfg.wechat_ad) rules_add_wechat_ad(&r);
+        if (cfg.tencent_ad) rules_add_tencent_ad(&r);
         char matched[MAX_DOMAIN + 1];
         int blocked = rules_match(&r, dom, matched, sizeof(matched));
         printf("%s\nmatched=%s\n", blocked ? "block" : "allow", matched);

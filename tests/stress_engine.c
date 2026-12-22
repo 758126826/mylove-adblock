@@ -65,7 +65,7 @@ int main(int argc, char **argv) { setvbuf(stdout, NULL, _IONBF, 0);
     if (rules_load_file(&d.rules, rules_path, NULL) != 0) {
         printf("STRESS SKIP cannot load %s\n", rules_path); return 1;
     }
-    rules_add_wechat_ad(&d.rules); d.have_rules = 1;
+    rules_add_tencent_ad(&d.rules); d.have_rules = 1;
     printf("rules black=%zu white=%zu\n", rules_black_count(&d.rules), rules_white_count(&d.rules));
     /* verdict 套接字用 /dev/null fd 冒充：sendto 失败走错误计数路径，不死 */
     d.nl_sock = open("/dev/null", O_RDWR);

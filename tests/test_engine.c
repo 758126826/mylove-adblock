@@ -535,10 +535,10 @@ int main(void) {
         CHECK(rules_is_blocked(&rd.rules, "tracker.example.net"));
         rules_free(&rd.rules);
     }
-    /* ---- v1.6: 微信广告加强域名 + 文章域名不误杀 ---- */
+    /* ---- v1.6: 腾讯去广告加强域名 + 文章域名不误杀 ---- */
     {
         Rules wr; rules_init(&wr);
-        rules_add_wechat_ad(&wr);
+        rules_add_tencent_ad(&wr);
         CHECK(rules_is_blocked(&wr, "gdt.qq.com"));
         CHECK(rules_is_blocked(&wr, "pgdt.gtimg.cn"));
         CHECK(rules_is_blocked(&wr, "adsmind.gdtimg.com"));
@@ -546,6 +546,41 @@ int main(void) {
         CHECK(!rules_is_blocked(&wr, "mp.weixin.qq.com"));
         CHECK(!rules_is_blocked(&wr, "res.wx.qq.com"));
         rules_free(&wr);
+    }
+    /* ---- v1.9 SIGSEGV: netlink 未对齐尾消息不得下溢越界 ---- */
+    {
+        Daemon nd; memset(&nd, 0, sizeof(nd));
+        nd.nl_sock = -1; nd.raw4 = nd.raw6 = -1; nd.bound_queue = 42137;
+        config_defaults(&nd.cfg); rules_init(&nd.rules);
+        /* nlmsg_len=21（未对齐）贴缓冲尾：旧 NLMSG_NEXT 使
+         * size_t remaining 下溢，下一轮越界读 -> SIGSEGV */
+        uint8_t *buf = malloc(21);
+        memset(buf, 0, 21);
+        struct nlmsghdr h; memset(&h, 0, sizeof(h));
+        h.nlmsg_len = 21;
+        h.nlmsg_type = (NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_PACKET;
+        memcpy(buf, &h, sizeof(h));
+        CHECK(process_nl_buffer(&nd, buf, 21) == 0);
+        free(buf);
+        /* 截断属性 / 超大 nlmsg_len / 零长度一律安全返回 */
+        uint8_t buf2[64]; memset(buf2, 0xff, sizeof(buf2));
+        CHECK(process_nl_buffer(&nd, buf2, sizeof(buf2)) == 0);
+        CHECK(process_nl_buffer(&nd, buf2, 3) == 0);
+        CHECK(process_nl_buffer(&nd, NULL, 0) == 0);
+        rules_free(&nd.rules);
+    }
+    /* ---- v1.9: top_format 小缓冲不得溢出 ---- */
+    {
+        TopTable tt; memset(&tt, 0, sizeof(tt));
+        char dom[128];
+        for (int i = 0; i < 20; i++) {
+            snprintf(dom, sizeof(dom), "very-long-ad-domain-%d.example.com", i);
+            top_add(&tt, dom, 100 - i);
+        }
+        char small[32]; top_format(&tt, small, sizeof(small));
+        CHECK(strlen(small) < sizeof(small));
+        char tiny[1]; top_format(&tt, tiny, sizeof(tiny));
+        CHECK(tiny[0] == 0);
     }
     printf("ALL %d CHECKS PASSED\n", passed);
     return 0;

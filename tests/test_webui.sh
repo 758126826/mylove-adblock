@@ -24,11 +24,11 @@ window.ksu = {exec: async cmd => {
   await new Promise(r => setTimeout(r, delay));
   if (window.__failDot && cmd.includes(' set-dot')) return {errno:1, stdout: JSON.stringify({ok:false, error:"模拟失败"})};
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
-    running:!!window.__running, ready:!!window.__running, version:"v1.8", autostart:1, black:13209, white:0, queries:0,
+    running:!!window.__running, ready:!!window.__running, version:"v1.9", autostart:1, black:13209, white:0, queries:0,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
-    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, wechat_ad:1, ui_style:'glass',
+    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, tencent_ad:1, wechat_ad:1, ui_style:'glass',
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
-  if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v1.8",
+  if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v1.9",
     running:true, pid:123, ready:true, autostart:1, autostart_off_marker:false,
     boot_completed:"1", profile:"light", scope:"global", meta_state:"ready",
     meta_lines:3, meta_icons:1, desired:"on", watchdog_pid:456,
@@ -39,7 +39,7 @@ window.ksu = {exec: async cmd => {
   if (cmd.includes(' selfcheck')) return {errno:0, stdout: JSON.stringify({ok:true,
     running:true, pid:123, ready:true, ipv4_active:true, ipv6_active:true,
     desired:"on", watchdog_pid:456, queries:130, blocked:50,
-    queries_delta:10, blocked_delta:5, profile:"light", wechat_ad:1,
+    queries_delta:10, blocked_delta:5, profile:"light", tencent_ad:1, wechat_ad:1,
     checks:"gdt.qq.com=block;mp.weixin.qq.com=allow;"})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
     {allow:["com.example.chat"], block:[]})};
@@ -222,7 +222,7 @@ setTimeout(async () => {
       document.querySelector('[data-style-opt="' + st + '"]').classList.contains('active')));
   }
   out.push('styleCtlCall=' + window.__calls.some(c => c.includes('set-ui-style glass')));
-  out.push('wechatSwitchOn=' + (document.querySelector('#swWechatAd') && document.querySelector('#swWechatAd').checked === true));
+  out.push('tencentSwitchOn=' + (document.querySelector('#swTencentAd') && document.querySelector('#swTencentAd').checked === true));
   document.querySelector('#btnSelfcheck').click(); await sleep(600);
   const scText = document.querySelector('#diagView').textContent;
   out.push('selfcheckShown=' + (scText.includes('一键自检') && scText.includes('gdt.qq.com=block') && scText.includes('规则正在工作')));
@@ -244,7 +244,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'wechatSwitchOn=true' 'selfcheckShown=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'tencentSwitchOn=true' 'selfcheckShown=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

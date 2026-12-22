@@ -434,6 +434,10 @@ ensure_defaults_inner() {
     fi
     ensure_key block_dot 0
     ensure_key tcp_strict 0
+    # v1.9 改名迁移：微信广告加强 -> 腾讯去广告加强（旧键 wechat_ad 兼容读）
+    if ! grep -qE '^tencent_ad=' "$DATA/config.conf" 2>/dev/null; then
+        echo "tencent_ad=$(cfg_bool wechat_ad 1)" >> "$DATA/config.conf"
+    fi
     ensure_key autostart 1
     [ -f "$DATA/rules.txt" ] || activate_profile
     [ -f "$DATA/custom_rules.txt" ] || printf '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n' > "$DATA/custom_rules.txt"
@@ -721,7 +725,7 @@ cmd_status() {
         esac
         top=$(state_raw top)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","wechat_ad":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","tencent_ad":%s,"wechat_ad":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
@@ -735,7 +739,8 @@ cmd_status() {
         "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)" \
         "$(cfg_bool autostart 1)" \
         "$(cfg_enum ui_style glass jade material miuix aurora glass)" \
-        "$(cfg_bool wechat_ad 1)"
+        "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" \
+        "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -952,10 +957,10 @@ cmd_selfcheck() {
         case "$first" in block|allow) res="$first" ;; *) res="error" ;; esac
         checks="$checks$dom=$res;"
     done
-    printf '{"ok":true,"running":%s,"pid":%s,"ready":%s,"ipv4_active":%s,"ipv6_active":%s,"desired":"%s","watchdog_pid":%s,"queries":%s,"blocked":%s,"queries_delta":%s,"blocked_delta":%s,"checks":"%s","profile":"%s","wechat_ad":%s}\n' \
+    printf '{"ok":true,"running":%s,"pid":%s,"ready":%s,"ipv4_active":%s,"ipv6_active":%s,"desired":"%s","watchdog_pid":%s,"queries":%s,"blocked":%s,"queries_delta":%s,"blocked_delta":%s,"checks":"%s","profile":"%s","tencent_ad":%s,"wechat_ad":%s}\n' \
         "$running" "${pid:-0}" "$ready" "$ipv4" "$ipv6" "$(desired_get)" \
         "${wpid_sc:-0}" "$q2" "$b2" "$((q2 - q1))" "$((b2 - b1))" \
-        "$checks" "$(profile_get)" "$(cfg_bool wechat_ad 1)"
+        "$checks" "$(profile_get)" "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")"
 }
 cmd_diag() {
     # v1.5 诊断区数据源：自启/引擎/meta 日志尾部 + 关键状态，
@@ -1204,8 +1209,8 @@ case "$1" in
             *) echo '{"ok":false}'; exit 1 ;;
         esac
         ;;
-    set-wechat-ad)
-        case "$2" in 0|1) ensure_defaults; cfg_set wechat_ad "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
+    set-tencent-ad|set-wechat-ad)
+        case "$2" in 0|1) ensure_defaults; cfg_set tencent_ad "$2"; cfg_set wechat_ad "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-autostart)
         case "$2" in
