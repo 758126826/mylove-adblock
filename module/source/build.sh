@@ -10,7 +10,7 @@
 # 种子规则：data/seed_source.txt（17129 条源清单，来源与许可证见 NOTICE）
 #   加 data/ 三类白名单（$important）与 PCDN 黑名单，经引擎
 #   --merge-rules 后缀最小化去重生成 module/seed_rules.txt
-#   （黑 13213 条 / 白 30 条，v3.1 实数），条数不符直接报错，
+#   （黑 13211 条 / 白 30 条，v3.2 实数），条数不符直接报错，
 #   防止种子被误改后静默出包。生成后跑核心域名门禁（种子档）。
 set -e
 cd "$(dirname "$0")"
@@ -19,7 +19,7 @@ ZIG_VERSION="0.13.0"
 # 实测：zig-linux-x86_64-0.13.0 官方包内 zig 二进制的 sha256（2026-12-22 本地实测）
 ZIG_SHA256_DEFAULT="7f9e3a661e909d5188d1b8b14f082b98a19c323a30d43bfdd1b2893ed37273e0"
 SEED_SOURCE_COUNT=17129
-SEED_EXPECTED_BLACK=13213
+SEED_EXPECTED_BLACK=13211
 SEED_EXPECTED_WHITE=30
 
 ZIG="${ZIG:-./tools/zig/zig}"

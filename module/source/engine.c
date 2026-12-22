@@ -1569,6 +1569,13 @@ static int load_profile_rules(Rules *r, const char *data_dir, int profile_full) 
  * 域名下发的图文广告 DNS 层无法区分，如实标注盲区。 */
 static const char *TENCENT_AD_DOMAINS[] = {
     "gdt.qq.com", "pgdt.gtimg.cn", "gdtimg.com", "ad.weixin.qq.com",
+    /* v3.2 公众号列表/小程序广告卡补漏：微信广告投放主域 wxs.qq.com
+     * （含 wxa/wximg/wxsmw 小程序广告子域）、广点通素材域 ugdtimg.com、
+     * 朋友圈广告素材 wxsnsad/wxsnsdy。云规则双档多已含 wxs，种子/轻量
+     * 未同步时靠加强清单兜底。订阅列表广告卡由微信长连接/mp 域名
+     * 同域下发时 DNS 删不掉卡片本身，只能断素材/投放请求。 */
+    "wxs.qq.com", "ugdtimg.com",
+    "wxsnsad.tc.qq.com", "wxsnsdy.tc.qq.com", "wxsnsdy.video.qq.com",
 };
 static void rules_add_mp_ad(Rules *r) {
     for (size_t i = 0; i < sizeof(TENCENT_AD_DOMAINS)/sizeof(*TENCENT_AD_DOMAINS); i++) {

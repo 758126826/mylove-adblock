@@ -1,4 +1,4 @@
-# My Love merged rules: black=19605 white=260
+# My Love merged rules: black=19603 white=260
 @@||a.hcaptcha.com^$important
 @@||challenges.cloudflare.com^$important
 @@||cm.passport.iqiyi.com^$important
@@ -2129,6 +2129,7 @@ admaster.com.cn
 admatch-syndication.mochila.com
 admate.cn
 admatex.cn
+admaven.com
 admeld.adnxs.com
 admeridianads.com
 admidadsp.com
@@ -2767,7 +2768,6 @@ ads.exactseek.com
 ads.exakt24.se
 ads.examiner.net
 ads.exdynsrv.com
-ads.exoclick.com
 ads.expat-blog.biz
 ads.expekt.com
 ads.expekt.se
@@ -7370,6 +7370,7 @@ barrister.org.cn
 base.api.my7v.com
 baseniao.com.cn
 bastionwealthadvisors.pro
+bat.bing.com
 baycode.cn
 bazinga.mse.sogou.com
 bb2.ifeng.com
@@ -8281,6 +8282,7 @@ click.zipcodez.com
 click2.hd.sohu.com
 click4.chinaliftoff.io
 clickadsource.com
+clickadu.com
 clickeye.cn
 clicki.cn
 clickmeniaads.com
@@ -9212,6 +9214,7 @@ duocpa2.cn
 duologinsupersdk.ewan.cn
 duomeng.cn
 duoroumao.cn
+dup.baidustatic.com
 duzhanread.cdn.bcebos.com
 dv.amtwcvh.cn
 dvb.pandora.xiaomi.com
@@ -9732,6 +9735,7 @@ exeporno.club
 exevcl.cn
 exit-ad.com
 exit-ad.de
+exoclick.com
 exosrv.com
 exoticads.com
 exp.17wo.cn
@@ -14039,7 +14043,6 @@ oregonadventuretravel.com
 oregonfamilyadventure.com
 org-upgrade.com
 organicleadsmagnet.com
-origin-ads.exoclick.com
 orlen.royaladverts.info
 orlen.royaladverts.pro
 ort-stsdk.vivo.com.cn
@@ -14619,6 +14622,7 @@ pop.redirect.adsjudo.com
 popads.media
 popads.net
 popadscdn.net
+popcash.net
 popinads.com
 popme.163.com
 popmyads.com
@@ -16875,15 +16879,9 @@ sync-share.com
 sync.ads.oveeo.com
 sync.adspend.space
 sync.mobojoy.baidu.com
-syndication-adblock.exoclick.com
-syndication-evo.exoclick.com
-syndication-gceuw1.exoclick.com
-syndication-p.exoclick.com
-syndication-whk1.exoclick.com
 syndication.adlinknetwork.vn
 syndication.cntrafficpro.com
 syndication.exdynsrv.com
-syndication.exoclick.com
 syndication.intel.com
 syndication.jsadapi.com
 syndication.optimizesrv.com

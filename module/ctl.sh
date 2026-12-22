@@ -1025,7 +1025,7 @@ cmd_status() {
            else update_network=wifi; fi ;;
     esac
     case "$cfg_ui_style" in
-        jade|material|miuix|aurora|glass) ui_style="$cfg_ui_style" ;;
+        jade|material|miuix|aurora|glass|terminal|newspaper|hud|amp|bento) ui_style="$cfg_ui_style" ;;
         *) ui_style=glass ;;
     esac
     ui_colors=$(printf '%s' "$cfg_ui_colors" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)
@@ -1769,7 +1769,7 @@ case "$1" in
         ;;
     set-ui-style)
         case "$2" in
-            jade|material|miuix|aurora|glass)
+            jade|material|miuix|aurora|glass|terminal|newspaper|hud|amp|bento)
                 ensure_defaults; cfg_set ui_style "$2"; echo '{"ok":true}' ;;
             *) echo '{"ok":false}'; exit 1 ;;
         esac

@@ -1,7 +1,7 @@
 {
-  "version": "v3.1",
-  "versionCode": 24,
-  "zipUrl": "https://github.com/758126826/mylove-adblock/releases/download/v3.1/mylove-adblock-v3.1.zip",
+  "version": "v3.2",
+  "versionCode": 25,
+  "zipUrl": "https://github.com/758126826/mylove-adblock/releases/download/v3.2/mylove-adblock-v3.2.zip",
   "changelog": "https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/changelog.txt",
-  "sha256": "910bf3d07876c07b3f88e85749f37af2db67751afa5e5cdae836ab54bf230266"
+  "sha256": "6d4f58ff2a3f925b4678c3e33b3f5474758cc32fbf32b2e0abbedc35f2f75826"
 }

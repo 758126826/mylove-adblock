@@ -1,4 +1,4 @@
-# My Love merged rules: black=13213 white=30
+# My Love merged rules: black=13211 white=30
 @@||a.hcaptcha.com^$important
 @@||challenges.cloudflare.com^$important
 @@||cm.passport.iqiyi.com^$important
@@ -1484,6 +1484,7 @@ adm.funshion.com
 adm.leju.sina.com.cn
 admaster.com.cn
 admatch-syndication.mochila.com
+admaven.com
 admeld.adnxs.com
 admeridianads.com
 admidadsp.com
@@ -2096,7 +2097,6 @@ ads.exactseek.com
 ads.exakt24.se
 ads.examiner.net
 ads.exdynsrv.com
-ads.exoclick.com
 ads.expat-blog.biz
 ads.expekt.com
 ads.expekt.se
@@ -6411,6 +6411,7 @@ barclays-grads.twinehr.com
 barking-heads.ru
 base.api.my7v.com
 bastionwealthadvisors.pro
+bat.bing.com
 bbads.sv.publicus.com
 bbads.sx.atl.publicus.com
 bbm-ad-stack-production.up.railway.app
@@ -6987,6 +6988,7 @@ click.yhd.com
 click.zipcodez.com
 click2.hd.sohu.com
 clickadsource.com
+clickadu.com
 clickjs.cnzz.com
 clickmeniaads.com
 clickmintads.site
@@ -7557,6 +7559,7 @@ dsp.youdao.com
 dspsdk.pinduoduo.com
 dunandbradstreet.122.2o7.net
 duologinsupersdk.ewan.cn
+dup.baidustatic.com
 duzhanread.cdn.bcebos.com
 dvb.pandora.xiaomi.com
 dw-collect.ksosoft.com
@@ -7731,6 +7734,7 @@ exactadvertising.com
 exc.mob.com
 exit-ad.com
 exit-ad.de
+exoclick.com
 exosrv.com
 exoticads.com
 explorads.com
@@ -9746,7 +9750,6 @@ oregonadventuretravel.com
 oregonfamilyadventure.com
 org-upgrade.com
 organicleadsmagnet.com
-origin-ads.exoclick.com
 orlen.royaladverts.info
 orlen.royaladverts.pro
 ort-stsdk.vivo.com.cn
@@ -10125,6 +10128,7 @@ pop.redirect.adsjudo.com
 popads.media
 popads.net
 popadscdn.net
+popcash.net
 popinads.com
 popme.163.com
 popmyads.com
@@ -11533,15 +11537,9 @@ synad3.nuffnang.com.my
 sync-share.com
 sync.ads.oveeo.com
 sync.adspend.space
-syndication-adblock.exoclick.com
-syndication-evo.exoclick.com
-syndication-gceuw1.exoclick.com
-syndication-p.exoclick.com
-syndication-whk1.exoclick.com
 syndication.adlinknetwork.vn
 syndication.cntrafficpro.com
 syndication.exdynsrv.com
-syndication.exoclick.com
 syndication.intel.com
 syndication.jsadapi.com
 syndication.optimizesrv.com

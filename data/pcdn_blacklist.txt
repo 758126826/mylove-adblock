@@ -16,3 +16,12 @@ wuchuyun.com
 starrydyn.com
 comfylink.com
 ndcpp.com
+# v3.2 浏览器搜索广告/色情弹窗广告网络补漏（双档核查：全量多已含，
+# 轻量/种子漏以下；搜索结果页同域名广告与 JS 弹窗本身 DNS 删不掉，
+# 只能断广告联盟投放/弹窗网络域名）
+dup.baidustatic.com
+bat.bing.com
+exoclick.com
+popcash.net
+clickadu.com
+admaven.com

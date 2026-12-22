@@ -628,6 +628,9 @@ int main(void) {
         CHECK(rules_is_blocked(&wr, "pgdt.gtimg.cn"));
         CHECK(rules_is_blocked(&wr, "adsmind.gdtimg.com"));
         CHECK(rules_is_blocked(&wr, "ad.weixin.qq.com"));
+        CHECK(rules_is_blocked(&wr, "wxa.wxs.qq.com"));
+        CHECK(rules_is_blocked(&wr, "pgdt.ugdtimg.com"));
+        CHECK(rules_is_blocked(&wr, "wxsnsad.tc.qq.com"));
         CHECK(!rules_is_blocked(&wr, "mp.weixin.qq.com"));
         CHECK(!rules_is_blocked(&wr, "res.wx.qq.com"));
         rules_free(&wr);

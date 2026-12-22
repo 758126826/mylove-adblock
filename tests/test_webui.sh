@@ -256,7 +256,7 @@ setTimeout(async () => {
   document.querySelector('[data-style-opt="material"]').click(); await sleep(150);
   out.push('styleMenuClosed=' + !document.querySelector('#styleMenu').classList.contains('open'));
   out.push('styleLabelMaterial=' + (document.querySelector('#styleLabel').textContent === 'Material'));
-  for (const st of ['jade','material','miuix','aurora','glass']){
+  for (const st of ['jade','material','miuix','aurora','glass','terminal','newspaper','hud','amp','bento']){
     document.querySelector('[data-style-opt="' + st + '"]').click(); await sleep(150);
     out.push('style_' + st + '=' + (document.documentElement.dataset.style === st &&
       localStorage.getItem('ml-style') === st &&
@@ -444,7 +444,7 @@ setTimeout(async () => {
   // P1-9 按下对比度逐风格/深浅 + 无 !important
   delete uiColors.accent; applyColors(false);
   let pressOk = true;
-  for (const sty of ['jade','material','miuix','aurora','glass']){
+  for (const sty of ['jade','material','miuix','aurora','glass','terminal','newspaper','hud','amp','bento']){
     applyStyle(sty, false);
     for (const th of ['light','dark']){
       document.documentElement.dataset.theme = th;
@@ -466,12 +466,23 @@ setTimeout(async () => {
   out.push('pressNoImportant=' + !pressImportant);
   applyStyle('glass', false);
   delete document.documentElement.dataset.theme;
-  // 按键颜色覆盖 choice/nav
+  // v3.2 按键颜色只管 nav/普通按钮，不再覆盖 choice 卡片（氛围渐变体系）
   document.querySelector('[data-page="home"]').click(); await sleep(200);
-  const choiceBg = getComputedStyle(document.querySelector('#scopeApps')).backgroundColor;
+  const choiceEl = document.querySelector('#scopeApps');
+  const choiceCs = getComputedStyle(choiceEl);
   const navBg = getComputedStyle(document.querySelector('[data-page="apps"]')).backgroundColor;
-  out.push('btnColorChoiceNav=' + (choiceBg === 'rgb(37, 99, 235)' &&
-    navBg === 'rgb(37, 99, 235)'));
+  out.push('btnColorNavOnly=' + (navBg === 'rgb(37, 99, 235)' &&
+    choiceCs.backgroundColor !== 'rgb(37, 99, 235)' &&
+    choiceCs.backgroundImage === 'none'));
+  applyStyle('aurora', false); await sleep(100);
+  const activeChoice = document.querySelector('.choice.active');
+  out.push('choiceAmbientBadge=' + (activeChoice &&
+    getComputedStyle(activeChoice, ':after').content.includes('已启用') &&
+    getComputedStyle(activeChoice).backgroundImage.includes('gradient')));
+  applyStyle('glass', false); await sleep(100);
+  const glassChoice = document.querySelector('.choice.active');
+  out.push('choiceOldStyleRestored=' + (glassChoice &&
+    getComputedStyle(glassChoice, ':after').content === 'none'));
   document.title = 'RESULT ' + out.join(' ');
 }, 100);
 </script></body>'''
@@ -484,7 +495,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorChoiceNav=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'style_terminal=true' 'style_newspaper=true' 'style_hud=true' 'style_amp=true' 'style_bento=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorNavOnly=true' 'choiceAmbientBadge=true' 'choiceOldStyleRestored=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"
