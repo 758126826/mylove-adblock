@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v2.1"
+ui_print "       My Love 去广告 v2.2"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -64,8 +64,13 @@ else
     echo 'autostart=1' >> "$tmp"
     mv -f "$tmp" "$DATA/config.conf"
 fi
-# 双档规则：轻量=内置新种子（升级以新包为准），全量=保留旧数据不丢
-cp -f "$MODPATH/seed_rules.txt" "$DATA/rules_light.txt"
+# 双档规则：轻量云版已同步过则保留云版（v2.2），未同步用内置新种子；
+# 全量=保留旧数据不丢
+if [ -f "$DATA/manifest-light.state" ] && [ -f "$DATA/rules_light.txt" ]; then
+    ui_print "- 保留已同步的轻量云规则"
+else
+    cp -f "$MODPATH/seed_rules.txt" "$DATA/rules_light.txt"
+fi
 if [ ! -f "$DATA/rules_full.txt" ]; then
     if [ -f "$DATA/rules.txt" ]; then cp -f "$DATA/rules.txt" "$DATA/rules_full.txt"
     else cp -f "$MODPATH/seed_rules.txt" "$DATA/rules_full.txt"; fi
@@ -93,9 +98,15 @@ else
     if [ "$cur_sha" = "$OLD_SOURCES_SHA" ]; then
         cp -f "$MODPATH/sources.conf" "$DATA/sources.conf"
         ui_print "- 规则源已更新为 v1.3 默认（清单签名校验）"
-    elif ! grep -qE '\|manifest[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
-        grep -E '\|manifest$' "$MODPATH/sources.conf" >> "$DATA/sources.conf" 2>/dev/null
-        ui_print "- 已为自定义规则源补上签名清单源"
+    else
+        if ! grep -qE '\|manifest[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
+            grep -E '\|manifest$' "$MODPATH/sources.conf" >> "$DATA/sources.conf" 2>/dev/null
+            ui_print "- 已为自定义规则源补上签名清单源"
+        fi
+        if ! grep -q '|manifest-light' "$DATA/sources.conf" 2>/dev/null; then
+            grep -E '\|manifest-light$' "$MODPATH/sources.conf" >> "$DATA/sources.conf" 2>/dev/null
+            ui_print "- 已补上轻量云规则源（双云规则）"
+        fi
     fi
 fi
 # 清旧就绪标志/锁残留：仅引擎未运行时清。升级未重启时旧引擎还在跑，

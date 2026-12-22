@@ -17,11 +17,15 @@ if [ -z "$ROOT" ]; then
 fi
 echo "静态站根目录: $ROOT"
 mkdir -p "$ROOT/mylove-hosts"
-cp -f mylove-hosts/rules.txt mylove-hosts/rules.txt.gz mylove-hosts/manifest.json mylove-hosts/manifest.json.sig mylove-hosts/NOTICE "$ROOT/mylove-hosts/"
+cp -f mylove-hosts/rules.txt mylove-hosts/rules.txt.gz mylove-hosts/manifest.json mylove-hosts/manifest.json.sig mylove-hosts/rules-light.txt mylove-hosts/rules-light.txt.gz mylove-hosts/manifest-light.json mylove-hosts/manifest-light.json.sig mylove-hosts/update.json mylove-hosts/changelog.txt mylove-hosts/NOTICE "$ROOT/mylove-hosts/"
+cp -f mylove-hosts/mylove-adblock-*.zip "$ROOT/mylove-hosts/" 2>/dev/null || true
 chmod 644 "$ROOT/mylove-hosts/"*
 echo "已部署，本地验证："
 curl -s -o /dev/null -w 'manifest.json %{http_code}\n' http://127.0.0.1/mylove-hosts/manifest.json
 curl -s -o /dev/null -w 'rules.txt.gz %{http_code}\n' http://127.0.0.1/mylove-hosts/rules.txt.gz
 curl -s -o /dev/null -w 'manifest.json.sig %{http_code}\n' http://127.0.0.1/mylove-hosts/manifest.json.sig
 curl -s http://127.0.0.1/mylove-hosts/manifest.json
+curl -s -o /dev/null -w 'manifest-light.json %{http_code}\n' http://127.0.0.1/mylove-hosts/manifest-light.json
+curl -s http://127.0.0.1/mylove-hosts/manifest-light.json
+curl -s http://127.0.0.1/mylove-hosts/update.json
 echo "公网地址: http://121.43.61.114/mylove-hosts/manifest.json"

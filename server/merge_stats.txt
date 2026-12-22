@@ -1,21 +1,17 @@
-version=2026.12.22.3
-final_black=435373
-final_white=231
-added_vs_old=202432
-removed_vs_old=4356
-suffix_redundant=53325
-white_removed=67
-badfilter_removed=3
-protection_removed=baidustatic.com,kwai.com
-core_checked=181
+version=2026.12.22.4
+full_black=435373
+full_added_vs_2026.12.22.3=0
+full_removed_vs_2026.12.22.3=0
+light_black=19611
+light_white=236
+light_union=20332
+light_seed=13209
+light_awavenue=981
+light_cn_tld=4756
+light_company=1673
+light_adult_cn=1341
+light_added_vs_seed=6918
+light_removed_vs_seed=516 (suffix-parent covered, still blocked)
+light_gz_bytes=126129
+core_checked=74
 core_blocked=0
-source_seed_black=17129 new=17129
-source_antiad_black=102969 new=100098
-source_adguard_black=207777 new=127289
-source_oisd_big_black=217155 new=142582
-source_adrules_black=229640 new=17532
-source_awavenue_black=977 new=93
-source_hostsvn_black=18629 new=7927
-source_stevenblack_porn_only_black=76552 new=76022
-source_curated_cn_black=48 new=9
-source_predicted_cn_black=111 new=89

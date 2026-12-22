@@ -332,7 +332,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 
     <div class="actions">
       <button id="btnToggle" data-act aria-label="启动或停止去广告引擎">启动</button>
-      <button id="btnSync" data-act aria-label="同步全量规则">同步规则</button>
+      <button id="btnSync" data-act aria-label="同步当前档位规则">同步规则</button>
       <button id="btnCustomEntry" aria-label="打开手动添加规则页">自定义规则</button>
     </div>
 
@@ -340,7 +340,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <button class="link" id="goCustom" aria-label="打开自定义规则设置">自定义规则</button></div>
     <div class="choices">
       <button class="choice" id="profileLight" data-act aria-label="切换到轻量规则">
-        <b>轻量规则</b><span>去广告 hosts 种子，离线内置，更轻量</span>
+        <b>轻量规则</b><span>国内软件/弹窗广告，种子兜底，可云同步</span>
         <span class="count" id="lightCount">13,209 条</span></button>
       <button class="choice" id="profileFull" data-act aria-label="切换到全量规则">
         <b>全量规则</b><span>多源合并去重，覆盖更完整，推荐</span>
@@ -509,12 +509,12 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
-      <p>格式：名称|地址|类型。同步只更新全量规则，轻量规则离线内置、零流量。
+      <p>格式：名称|地址|类型。同步只更新当前档位：轻量档同步轻量云规则（国内口径），全量档同步全量云规则，互不影响、不自动切换。
         自有服务器清单带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用；
         上游公共源为 HTTPS 回退。</p>
       <div class="setrow"><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5a7 7 0 0 1 12-4.6"/><path d="M19 11.5a7 7 0 0 1-12 4.6"/><path d="M17.5 3v5h-5"/><path d="M6.5 21v-5h5"/></svg></span>
         <div class="grow"><div class="t">自动更新网络</div>
-        <div class="d">自动更新在所选网络下进行；手动点同步不受限。全量包约 1.8MB，先拉几百字节清单比对，无变化不下载。</div></div>
+        <div class="d">自动更新在所选网络下按当前档位进行；手动点同步不受限。先拉几百字节清单比对，无变化不下载（轻量包约 0.2MB，全量包约 3.1MB）。</div></div>
         <div class="pickwrap">
           <button type="button" class="pickbtn" id="btnNetMode" data-act
             aria-haspopup="true" aria-expanded="false"
@@ -533,7 +533,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
       <div class="btns">
         <button class="primary" id="btnSaveSources" data-act aria-label="保存更新源">保存更新源</button>
-        <button id="btnSync2" data-act aria-label="立即同步全量规则">立即同步</button>
+        <button id="btnSync2" data-act aria-label="立即同步当前档位规则">立即同步</button>
         <button id="btnReload" data-act aria-label="重载引擎">重载引擎</button>
       </div>
     </div>
@@ -1193,30 +1193,32 @@ async function act(args, okMsg, opts){
     scheduleRefresh();  /* 后台对账合并防抖，不阻塞点击 */
   }
 }
-async function doSync(){
+async function doSync(targetProfile){
   if (pending.has("sync")) return;
   if (!hasBridge()){ toast("预览模式，未连接引擎"); return; }
   pending.add("sync"); busy = true;
   setBusy(true, "同步中…");
-  toast("正在同步规则…");
-  log("开始同步全量规则（网络差时可能需要一会儿）");
+  const prof = targetProfile || state.profile || "light";
+  const profName = prof === "full" ? "全量" : "轻量";
+  toast("正在同步" + profName + "规则…");
+  log("开始同步" + profName + "规则（网络差时可能需要一会儿）");
   try {
-    let r = await ctl("sync");
+    let r = await ctl(targetProfile ? "sync " + targetProfile : "sync");
     if (!r.ok && /另一操作进行中/.test(r.error || "")){
       log("有操作进行中，自动重试…");
       await new Promise(res => setTimeout(res, 1500));
-      r = await ctl("sync");
+      r = await ctl(targetProfile ? "sync " + targetProfile : "sync");
     }
     let msg;
     if (!r.ok) msg = "同步失败：" + (r.error || "未知错误");
     else if (r.changed === false)
-      msg = "已是最新规则" + (r.version ? "（版本 " + r.version + "）" : "")
+      msg = profName + "已是最新规则" + (r.version ? "（版本 " + r.version + "）" : "")
         + (r.new_black ? "，共 " + fmt(r.new_black) + " 条，无变化未下载" : "，无变化未下载");
     else if (r.new_black !== undefined)
-      msg = "同步完成：新增 " + fmt(r.added || 0) + " 条，清理失效 " + fmt(r.removed || 0)
+      msg = profName + "同步完成：新增 " + fmt(r.added || 0) + " 条，清理失效 " + fmt(r.removed || 0)
         + " 条，总数 " + fmt(r.old_black || 0) + " → " + fmt(r.new_black) + " 条"
         + (r.version ? "，版本 " + (r.old_version && r.old_version !== r.version ? r.old_version + " → " : "") + r.version : "");
-    else msg = "全量规则已同步";
+    else msg = profName + "规则已同步";
     toast(msg); log(msg);
     return r;
   } catch(e){
@@ -1432,7 +1434,7 @@ $("#profileFull").onclick = async () => {
   if (!synced){
     toast("全量规则还没同步，先同步再切换");
     log("全量未同步，自动触发同步…");
-    await doSync();
+    await doSync("full");
     await refresh(true);
     if (!(Number(state.full_black || 0) > Number(state.light_black || 0))){
       toast("同步后全量仍为空，已保持轻量，请检查网络后重试");

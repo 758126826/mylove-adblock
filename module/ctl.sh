@@ -410,8 +410,14 @@ ensure_defaults_inner() {
         printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
     fi
     if [ -f "$MODDIR/seed_rules.txt" ]; then
-        cmp -s "$MODDIR/seed_rules.txt" "$DATA/rules_light.txt" 2>/dev/null || \
+        # v2.2：轻量云规则已同步过（有 manifest-light.state）就保留云版，
+        # 不再用内置种子覆盖；未同步过才用种子兜底。
+        if [ ! -f "$DATA/manifest-light.state" ]; then
+            cmp -s "$MODDIR/seed_rules.txt" "$DATA/rules_light.txt" 2>/dev/null || \
+                cp -f "$MODDIR/seed_rules.txt" "$DATA/rules_light.txt" 2>/dev/null
+        elif [ ! -f "$DATA/rules_light.txt" ]; then
             cp -f "$MODDIR/seed_rules.txt" "$DATA/rules_light.txt" 2>/dev/null
+        fi
     fi
     if [ ! -f "$DATA/rules_full.txt" ]; then
         if [ -f "$DATA/rules.txt" ]; then cp -f "$DATA/rules.txt" "$DATA/rules_full.txt" 2>/dev/null
@@ -444,6 +450,10 @@ ensure_defaults_inner() {
     [ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
     [ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt"
     [ -f "$DATA/sources.conf" ] || cp -f "$MODDIR/sources.conf" "$DATA/sources.conf" 2>/dev/null
+    # v2.2 迁移：旧 sources.conf 缺轻量云源则补一行（不覆盖用户改动）
+    if [ -f "$DATA/sources.conf" ] && ! grep -q '|manifest-light' "$DATA/sources.conf" 2>/dev/null; then
+        echo 'ecs-light|http://121.43.61.114/mylove-hosts/manifest-light.json|manifest-light' >> "$DATA/sources.conf" 2>/dev/null
+    fi
 }
 ensure_defaults() {
     # v1.3：初始化一律不加锁。只读命令不能被锁阻塞（真机上 status
@@ -471,8 +481,9 @@ state_get() { # 非负整数，损坏回退默认值
     v=$(state_raw "$1")
     case "$v" in ''|*[!0-9]*) echo "$2" ;; *) echo "$v" ;; esac
 }
-stats_get() {
-    v=$(grep -E "^$1=" "$DATA/rules_stats.txt" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r')
+stats_file_for() { if [ "$1" = "light" ]; then echo "$DATA/rules_stats_light.txt"; else echo "$DATA/rules_stats.txt"; fi; }
+stats_get() { # key [profile]
+    v=$(grep -E "^$1=" "$(stats_file_for "${2:-full}")" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r')
     case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
 }
 is_wifi() {
@@ -631,18 +642,23 @@ black_list() { # rules file -> sorted black domains (v2.1 同步增删实测)
     [ -f "$1" ] || return 0
     sed -e 's/\r$//' -e '/^[[:space:]]*\([#!]\|@@\|$\)/d' -e 's#^||##' -e 's#[\^$].*$##' "$1" 2>/dev/null | sort -u
 }
-manifest_state_get() { grep -E "^$1=" "$DATA/manifest.state" 2>/dev/null | tail -n 1 | cut -d= -f2-; }
-cmd_sync() { # $1=manual|auto
+manifest_state_get() { # key [profile]
+    if [ "${2:-full}" = "light" ]; then sf="$DATA/manifest-light.state"; else sf="$DATA/manifest.state"; fi
+    grep -E "^$1=" "$sf" 2>/dev/null | tail -n 1 | cut -d= -f2-; }
+cmd_sync() { # $1=manual|auto $2=可选档位覆盖（默认当前档位，只同步该档）
     ensure_defaults
     mode="${1:-manual}"
+    sync_profile="${2:-$(profile_get)}"
+    case "$sync_profile" in light|full) ;; *) sync_profile=$(profile_get) ;; esac
+    if [ "$sync_profile" = "light" ]; then target="$DATA/rules_light.txt"; else target="$DATA/rules_full.txt"; fi
     sync_tmp="$DATA/.sync-diff.$$"; mkdir -p "$sync_tmp" 2>/dev/null
-    black_list "$DATA/rules_full.txt" > "$sync_tmp/old.txt"
-    old_black=$(wc -l < "$sync_tmp/old.txt" | tr -d ' '); old_version=$(manifest_state_get version)
+    black_list "$target" > "$sync_tmp/old.txt"
+    old_black=$(wc -l < "$sync_tmp/old.txt" | tr -d ' '); old_version=$(manifest_state_get version "$sync_profile")
     if [ "$mode" = "manual" ]; then
         # 标记手动请求：后台自动同步见此让行，手动优先
         printf '%s %s\n' "$$" "$(date +%s)" > "$DATA/.manual_sync" 2>/dev/null
     fi
-    out=$(ML_SYNC_MANUAL=$([ "$mode" = "manual" ] && echo 1 || echo 0) sh "$MODDIR/update_rules.sh" 8>&- 9>&- 2>&1)
+    out=$(ML_PROFILE="$sync_profile" ML_SYNC_MANUAL=$([ "$mode" = "manual" ] && echo 1 || echo 0) sh "$MODDIR/update_rules.sh" 8>&- 9>&- 2>&1)
     rc=$?
     [ "$mode" = "manual" ] && rm -f "$DATA/.manual_sync"
     if [ $rc -eq 3 ]; then
@@ -655,7 +671,7 @@ cmd_sync() { # $1=manual|auto
     fi
     changed=true
     case "$out" in *NOCHANGE*) changed=false ;; esac
-    if [ "$changed" = "true" ] && [ "$(profile_get)" = "full" ]; then
+    if [ "$changed" = "true" ] && [ "$sync_profile" = "$(profile_get)" ]; then
         # 下载合并全程未占主锁，只在激活+重载时短暂加锁
         if ! lock_acquire_main "同步规则" 30; then lock_busy 30; fi
         activate_profile
@@ -665,7 +681,7 @@ cmd_sync() { # $1=manual|auto
         fi
         lock_release_main
     fi
-    black_list "$DATA/rules_full.txt" > "$sync_tmp/new.txt"
+    black_list "$target" > "$sync_tmp/new.txt"
     new_black=$(wc -l < "$sync_tmp/new.txt" | tr -d ' ')
     if [ "$changed" = "true" ]; then
         added=$(comm -13 "$sync_tmp/old.txt" "$sync_tmp/new.txt" 2>/dev/null | wc -l | tr -d ' ')
@@ -674,9 +690,9 @@ cmd_sync() { # $1=manual|auto
     rm -rf "$sync_tmp"
     case "$added" in ''|*[!0-9]*) added=0 ;; esac
     case "$removed" in ''|*[!0-9]*) removed=0 ;; esac
-    new_version=$(manifest_state_get version)
-    printf '{"ok":true,"changed":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s"}\n' \
-        "$changed" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version"
+    new_version=$(manifest_state_get version "$sync_profile")
+    printf '{"ok":true,"profile":"%s","changed":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s"}\n' \
+        "$sync_profile" "$changed" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version"
 }
 cmd_status() {
     ensure_defaults
@@ -754,16 +770,16 @@ cmd_status() {
         "$(json_escape "$load_error_msg")" "$(json_escape "$top")" \
         "$(cfg_enum scope global global apps)" "$(cfg_bool block_quic 1)" \
         "$(cfg_bool block_dot 0)" "$(cfg_bool tcp_strict 0)" "$(cfg_bool log 0)" \
-        "$(cfg_enum response zero zero nxdomain)" "$(stats_get updated)" "$profile" \
+        "$(cfg_enum response zero zero nxdomain)" "$(stats_get updated "$profile")" "$profile" \
         "$light_black" "$full_black" "$allow_count" "$block_count" \
         "$(update_network_get)" \
-        "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)" \
+        "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes "$profile")" \
         "$(cfg_bool autostart 1)" \
         "$(cfg_enum ui_style glass jade material miuix aurora glass)" \
         "$(cfg_get ui_colors "" | grep -E '^((on|off|accent|ambient)=(#[0-9a-fA-F]{6}|default),?)+$' || true)" \
         "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" \
         "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" \
-        "$(json_escape "$(manifest_state_get version)")"
+        "$(json_escape "$(manifest_state_get version "$profile")")"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -1068,13 +1084,13 @@ case "$1" in
     start) cmd_start ;;
     stop) cmd_stop ;;
     reload) cmd_reload ;;
-    sync) cmd_sync manual ;;
+    sync) cmd_sync manual "$2" ;;
     sync-auto)
         ensure_defaults
         if ! update_network_allowed; then
             printf '{"ok":true,"skipped":"network","update_network":"%s"}\n' "$(update_network_get)"; exit 0
         fi
-        updated=$(stats_get updated)
+        updated=$(stats_get updated "$(profile_get)")
         now="${ML_NOW:-$(date +%s)}"
         case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
         if [ "$updated" -gt 0 ] && [ $((now - updated)) -lt 86400 ]; then

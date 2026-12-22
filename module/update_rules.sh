@@ -6,7 +6,9 @@
 # 限量（P0-5）：manifest≤64KB、签名≤4KB、gz≤8MB、解压≤32MB、上游单源≤16MB。
 # 合理性（P1-7）：合并黑名单低于旧全量 50%、或与 manifest 计数偏差过大，
 # 拒绝替换；gzip 解压失败判源失败。任何失败保留旧规则，绝不清空。
-# 轻量档 rules_light.txt 是内置种子，同步永不触碰。
+# v2.2 双云规则：ML_PROFILE=light 只更新轻量云规则（manifest-light 源，
+# 无 raw 回退防膨胀）；ML_PROFILE=full（默认）更新全量云规则。
+# 同步只动当前档位文件，另一档位永不触碰；离线种子始终兜底合并。
 case "$0" in */*) MODDIR="${0%/*}" ;; *) MODDIR="." ;; esac
 MODDIR="${ML_MODDIR:-$MODDIR}"
 DATA="${ML_DATA:-/data/adb/young_hosts}"
@@ -14,6 +16,15 @@ ENGINE="$MODDIR/young_hosts"
 PATH="/system/bin:/system/xbin:/vendor/bin:/sbin:/data/adb/ksu/bin:/data/adb/magisk:$PATH"
 export PATH
 mkdir -p "$DATA" 2>/dev/null
+PROFILE="${ML_PROFILE:-full}"
+case "$PROFILE" in light|full) ;; *) PROFILE=full ;; esac
+if [ "$PROFILE" = "light" ]; then
+    TARGET="$DATA/rules_light.txt"; STATE="$DATA/manifest-light.state"
+    STATS="$DATA/rules_stats_light.txt"; MANIFEST_TYPE="manifest-light"
+else
+    TARGET="$DATA/rules_full.txt"; STATE="$DATA/manifest.state"
+    STATS="$DATA/rules_stats.txt"; MANIFEST_TYPE="manifest"
+fi
 
 # ---------- 并发锁（v1.3 修复真机根因） ----------
 # 真机根因：Android toybox / BusyBox 的 flock 只支持 `flock [-sxun] fd`，
@@ -261,7 +272,7 @@ try_manifest() {
     MANIFEST_VERSION=$(manifest_field version "$manifest")
     MANIFEST_ADDED=$(manifest_num added "$manifest")
     MANIFEST_REMOVED=$(manifest_num removed "$manifest")
-    stored_upd=$(grep -E '^updated=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
+    stored_upd=$(grep -E '^updated=' "$STATE" 2>/dev/null | cut -d= -f2)
     case "$stored_upd" in ''|*[!0-9]*) stored_upd=0 ;; esac
     if [ "$stored_upd" -gt 0 ] && [ "$MANIFEST_UPDATED" -lt "$stored_upd" ]; then
         echo "update: 清单版本旧于已安装（重放降级），拒绝该源" >&2; return 1
@@ -273,11 +284,11 @@ try_manifest() {
     case "$sha" in *[!0-9a-f]*|'') return 1 ;; esac
     [ "${#sha}" = "64" ] || return 1
     seed_sha=$(sha256sum "$MODDIR/seed_rules.txt" 2>/dev/null | awk '{print $1}')
-    stored_sha=$(grep -E '^sha=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
-    stored_seed=$(grep -E '^seed_sha=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
-    stored_merged=$(grep -E '^merged_sha=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
-    local_merged=$(sha256sum "$DATA/rules_full.txt" 2>/dev/null | awk '{print $1}')
-    if [ "$sha" = "$stored_sha" ] && [ "$seed_sha" = "$stored_seed" ] && [ -s "$DATA/rules_full.txt" ] && [ -n "$stored_merged" ] && [ "$stored_merged" = "$local_merged" ]; then
+    stored_sha=$(grep -E '^sha=' "$STATE" 2>/dev/null | cut -d= -f2)
+    stored_seed=$(grep -E '^seed_sha=' "$STATE" 2>/dev/null | cut -d= -f2)
+    stored_merged=$(grep -E '^merged_sha=' "$STATE" 2>/dev/null | cut -d= -f2)
+    local_merged=$(sha256sum "$TARGET" 2>/dev/null | awk '{print $1}')
+    if [ "$sha" = "$stored_sha" ] && [ "$seed_sha" = "$stored_seed" ] && [ -s "$TARGET" ] && [ -n "$stored_merged" ] && [ "$stored_merged" = "$local_merged" ]; then
         echo "update: 清单哈希无变化，跳过下载规则包"
         return 2
     fi
@@ -313,7 +324,7 @@ while IFS='|' read -r name url type || [ -n "$name" ]; do
     name=$(printf '%s' "$name" | tr -d '\r'); url=$(printf '%s' "$url" | tr -d '\r')
     type=$(printf '%s' "$type" | tr -d '\r')
     case "$name" in ''|'#'*) continue ;; esac
-    [ "$type" = "manifest" ] || continue
+    [ "$type" = "$MANIFEST_TYPE" ] || continue
     try_manifest "$url"
     rc=$?
     if [ $rc -eq 2 ]; then
@@ -328,8 +339,9 @@ while IFS='|' read -r name url type || [ -n "$name" ]; do
         echo "update: 自有服务器源不可用，回退上游 ($name)" >&2
     fi
 done < "$DATA/sources.conf"
-# 2) 服务器没拿到才用上游公共源（单源 ≤16MB）
-if [ -z "$inputs" ]; then
+# 2) 全量档服务器没拿到才用上游公共源（单源 ≤16MB）；
+#    轻量档绝不用 raw 全量上游回退（会把轻量撑成全量），失败保留旧轻量。
+if [ -z "$inputs" ] && [ "$PROFILE" = "full" ]; then
     i=0; raw_total=0; raw_failed=0
     while IFS='|' read -r name url type || [ -n "$name" ]; do
         name=$(printf '%s' "$name" | tr -d '\r'); url=$(printf '%s' "$url" | tr -d '\r')
@@ -363,7 +375,7 @@ if ! "$ENGINE" --merge-rules --out "$TMPDIR_U/merged.txt" \
 fi
 merged_black=$(grep -E '^final_black=' "$TMPDIR_U/stats.txt" 2>/dev/null | cut -d= -f2)
 case "$merged_black" in ''|*[!0-9]*) merged_black=$(count_black "$TMPDIR_U/merged.txt") ;; esac
-old_black=$(count_black "$DATA/rules_full.txt")
+old_black=$(count_black "$TARGET")
 if [ "$merged_black" -le 0 ]; then
     echo "update: 合并结果为空，保留旧规则" >&2
     exit 1
@@ -390,18 +402,18 @@ yield_if_manual
 if ! lock_acquire_main "同步规则" 30; then
     echo "update: 规则替换等待主锁超时，保留旧规则" >&2; exit 1
 fi
-mv -f "$TMPDIR_U/merged.txt" "$DATA/rules_full.txt" || exit 1
-"$ENGINE" --fsync "$DATA/rules_full.txt" "$DATA" 2>/dev/null
+mv -f "$TMPDIR_U/merged.txt" "$TARGET" || exit 1
+"$ENGINE" --fsync "$TARGET" "$DATA" 2>/dev/null
 [ -f "$TMPDIR_U/stats.txt" ] || printf 'final_black=%s\nupdated=%s\n' "$merged_black" "$(date +%s)" > "$TMPDIR_U/stats.txt"
 grep -qE '^updated=' "$TMPDIR_U/stats.txt" 2>/dev/null || echo "updated=$(date +%s)" >> "$TMPDIR_U/stats.txt"
 echo "package_bytes=$PACKAGE_BYTES" >> "$TMPDIR_U/stats.txt"
-mv -f "$TMPDIR_U/stats.txt" "$DATA/rules_stats.txt" 2>/dev/null
+mv -f "$TMPDIR_U/stats.txt" "$STATS" 2>/dev/null
 if [ -n "$MANIFEST_SHA" ]; then
-    merged_sha=$(sha256sum "$DATA/rules_full.txt" 2>/dev/null | awk '{print $1}')
+    merged_sha=$(sha256sum "$TARGET" 2>/dev/null | awk '{print $1}')
     printf 'sha=%s\nseed_sha=%s\npackage_bytes=%s\nupdated=%s\nversion=%s\nmerged_sha=%s\nmerged_black=%s\nadded=%s\nremoved=%s\n' \
-        "$MANIFEST_SHA" "$SEED_SHA" "$PACKAGE_BYTES" "$MANIFEST_UPDATED" "$MANIFEST_VERSION" "$merged_sha" "$merged_black" "$MANIFEST_ADDED" "$MANIFEST_REMOVED" > "$DATA/manifest.state.tmp.$$"
-    mv -f "$DATA/manifest.state.tmp.$$" "$DATA/manifest.state"
-    "$ENGINE" --fsync "$DATA/manifest.state" "$DATA" "$DATA/rules_stats.txt" 2>/dev/null
+        "$MANIFEST_SHA" "$SEED_SHA" "$PACKAGE_BYTES" "$MANIFEST_UPDATED" "$MANIFEST_VERSION" "$merged_sha" "$merged_black" "$MANIFEST_ADDED" "$MANIFEST_REMOVED" > "$STATE.tmp.$$"
+    mv -f "$STATE.tmp.$$" "$STATE"
+    "$ENGINE" --fsync "$STATE" "$DATA" "$STATS" 2>/dev/null
 fi
-echo "update: 规则已更新（黑名单 $merged_black）"
+echo "update: $PROFILE 规则已更新（黑名单 $merged_black）"
 exit 0

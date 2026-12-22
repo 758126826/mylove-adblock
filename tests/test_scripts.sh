@@ -128,7 +128,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v2.1' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v2.2' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -229,7 +229,7 @@ badpkg=$(printf 'bad pkg; rm -rf /\n' | base64 | tr -d '\n')
 if timeout 10 sh "$MOD/ctl.sh" set-apps allow "$badpkg" | grep -q '"ok":true'; then fail "bad pkg accepted"; fi
 ok "自定义/源表限大小 + 格式校验"
 
-# ---- 双档切换 + 同步只动全量（原有行为保持） ----
+# ---- 双档切换 + v2.2 双云规则：同步只动当前档位 ----
 "$MOD/young_hosts" --check-domain raw-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
 [ $? -eq 3 ] || fail "light should allow full-only"
 timeout 10 sh "$MOD/ctl.sh" set-profile full | grep -q '"ok":true' || fail "set-profile full"
@@ -238,14 +238,36 @@ timeout 10 sh "$MOD/ctl.sh" set-profile full | grep -q '"ok":true' || fail "set-
 "$MOD/young_hosts" --check-domain ok.example.com --data-dir "$DATA" >/dev/null 2>&1
 [ $? -eq 3 ] || fail "custom whitelist allow"
 timeout 10 sh "$MOD/ctl.sh" set-profile light >/dev/null || fail "set-profile light"
-cp "$DATA/rules.txt" "$T/active.before"
-printf '||sync-new.example.com^\n' > "$T/raw2.txt"
+# 轻量档同步：只拉 manifest-light，只动轻量文件，全量不动
+mkdir -p "$T/srvl"
+printf '||light-new.example.com^\n' > "$T/srvl/rules-light.txt"
+gzip -9 -kf "$T/srvl/rules-light.txt"
+LSHA=$(sha256sum "$T/srvl/rules-light.txt.gz" | awk '{print $1}')
+printf '{"version":"lt1","updated":1797912000,"rules_file":"rules-light.txt.gz","sha256":"%s","black":13210,"white":0,"added":1,"removed":0}\n' "$LSHA" > "$T/srvl/manifest-light.json"
+printf 'VALIDSIG\n' > "$T/srvl/manifest-light.json.sig"
+printf 'ecs-light|file://%s/srvl/manifest-light.json|manifest-light\nraw|file://%s/raw2.txt|raw\n' "$T" "$T" > "$DATA/sources.conf"
+printf '||raw2-only.example.com^\n' > "$T/raw2.txt"
+cp "$DATA/rules_full.txt" "$T/full.before2"
+out=$(timeout 30 sh "$MOD/ctl.sh" sync) || fail "sync in light"
+pycheck "$out" "d['ok']==True and d['profile']=='light' and d['changed']==True and d['version']=='lt1'"
+grep -qx 'light-new.example.com' "$DATA/rules_light.txt" || fail "light cloud rule missing"
+grep -qx 'light-new.example.com' "$DATA/rules.txt" || fail "light active not updated"
+grep -qx 'raw2-only.example.com' "$DATA/rules_light.txt" && fail "light used raw fallback"
+cmp -s "$DATA/rules_full.txt" "$T/full.before2" || fail "light sync touched full"
+# 轻量无变化再同步：NOCHANGE
+out=$(timeout 30 sh "$MOD/ctl.sh" sync) || fail "light resync"
+pycheck "$out" "d['changed']==False and d['profile']=='light'"
+# 全量档同步：只动全量，轻量不动
+timeout 10 sh "$MOD/ctl.sh" set-profile full >/dev/null || fail "set-profile full2"
+cp "$DATA/rules_light.txt" "$T/light.before2"
 printf 'raw|file://%s/raw2.txt|raw\n' "$T" > "$DATA/sources.conf"
-timeout 30 sh "$MOD/ctl.sh" sync | grep -q '"ok":true' || fail "sync in light"
-grep -qx 'sync-new.example.com' "$DATA/rules_full.txt" || fail "sync full"
-cmp -s "$DATA/rules.txt" "$T/active.before" || fail "sync changed light active"
+out=$(timeout 30 sh "$MOD/ctl.sh" sync) || fail "sync in full"
+pycheck "$out" "d['ok']==True and d['profile']=='full'"
+grep -qx 'raw2-only.example.com' "$DATA/rules_full.txt" || fail "full sync missing"
+cmp -s "$DATA/rules_light.txt" "$T/light.before2" || fail "full sync touched light"
+timeout 10 sh "$MOD/ctl.sh" set-profile light >/dev/null || fail "back to light"
 if timeout 10 sh "$MOD/ctl.sh" set-profile bogus | grep -q '"ok":true'; then fail "bad profile"; fi
-ok "双档切换与同步隔离保持"
+ok "v2.2 双云规则：同步只动当前档位、轻量无 raw 回退、增删版本说明"
 
 # ---- 自动更新网络三选一（v1.4）----
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
@@ -287,8 +309,11 @@ echo 'wifi_only=1' >> "$DATA/config.conf"
 timeout 10 sh "$MOD/ctl.sh" status >/dev/null || fail "status migrate wifi"
 grep -qx 'update_network=wifi' "$DATA/config.conf" || fail "migrate wifi_only=1 -> wifi"
 # 手动同步不受网络模式限制
-printf '||manual.example.com^\n' > "$T/raw3.txt"
-printf 'raw|file://%s/raw3.txt|raw\n' "$T" > "$DATA/sources.conf"
+printf '||manual.example.com^\n' > "$T/srvl/rules-light.txt"
+gzip -9 -kf "$T/srvl/rules-light.txt"
+LSHA=$(sha256sum "$T/srvl/rules-light.txt.gz" | awk '{print $1}')
+printf '{"version":"lt2","updated":1797913000,"rules_file":"rules-light.txt.gz","sha256":"%s","black":13210,"white":0}\n' "$LSHA" > "$T/srvl/manifest-light.json"
+printf 'ecs-light|file://%s/srvl/manifest-light.json|manifest-light\n' "$T" > "$DATA/sources.conf"
 out=$(ML_WIFI=0 ML_MOBILE=0 timeout 30 sh "$MOD/ctl.sh" sync)
 echo "$out" | grep -q '"changed":true' || fail "manual sync: $out"
 ok "自动更新网络三选一、旧配置迁移、手动不受限"
@@ -513,7 +538,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v2.1' || fail "customize banner: $out"
+echo "$out" | grep -q 'v2.2' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -538,8 +563,9 @@ printf 'mine|https://example.com/manifest.json|manifest\n' > "$T/data5/sources.c
 cp "$T/data5/sources.conf" "$T/data5.before"
 PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data5" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' >/dev/null 2>&1
-cmp -s "$T/data5/sources.conf" "$T/data5.before" || fail "user manifest sources changed"
-ok "customize 用户源表保留并确保签名清单源"
+grep -qx 'mine|https://example.com/manifest.json|manifest' "$T/data5/sources.conf" || fail "user manifest source kept"
+grep -q '|manifest-light$' "$T/data5/sources.conf" || fail "light source appended for dual rules"
+ok "customize 用户源表保留并确保双签名清单源"
 
 # ---- uninstall 停引擎清链确认 ----
 timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "start before uninstall"
@@ -640,10 +666,10 @@ base=\$(basename "\$url")
 cp "$T/srv/\$base" "\$out" 2>/dev/null || exit 22
 SLOWEOF
 chmod +x "$T/slowbin/curl"
-printf 'VALIDSIG\n' > "$T/srv/manifest.json.sig"
-printf '{"version":"slow","updated":2000000001,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
-printf 'ecs|https://slow.example/manifest.json|manifest\n' > "$DATA/sources.conf"
-rm -f "$DATA/manifest.state"
+printf 'VALIDSIG\n' > "$T/srv/manifest-light.json.sig"
+printf '{"version":"slow","updated":2000000001,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest-light.json"
+printf 'ecs-light|https://slow.example/manifest-light.json|manifest-light\n' > "$DATA/sources.conf"
+rm -f "$DATA/manifest-light.state"
 timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
 PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync > "$T/sync1.out" 2>&1 &
 syncpid=$!
@@ -662,9 +688,9 @@ grep -q '"ok":true' "$T/sync1.out" && grep -q '"ok":true' "$T/sync2.out" || fail
 ok "同步中点启动立即成功，同步中再点同步等待后成功，状态不阻塞"
 
 # 自动同步让行手动同步
-printf '{"version":"slow2","updated":2000000002,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
-rm -f "$DATA/manifest.state"
-printf 'updated=1\n' > "$DATA/rules_stats.txt"
+printf '{"version":"slow2","updated":2000000002,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest-light.json"
+rm -f "$DATA/manifest-light.state"
+printf 'updated=1\n' > "$DATA/rules_stats_light.txt"
 ML_WIFI=1 PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync-auto > "$T/autosync.out" 2>&1 &
 autopid=$!
 sleep 1
@@ -702,8 +728,9 @@ timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
 
 
 # 配置切换在后台同步+状态轮询时必须成功落盘（真机全量/按应用点不动回归）
-printf '{"version":"slow3","updated":2000000003,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
-rm -f "$DATA/manifest.state"
+printf '{"version":"slow3","updated":2000000003,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest-light.json"
+rm -f "$DATA/manifest-light.state"
+printf 'updated=1\n' > "$DATA/rules_stats_light.txt"
 PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync-auto >/dev/null 2>&1 &
 cfgpid=$!
 sleep 1
@@ -741,18 +768,36 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v2.1' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=14' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v2.2' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=15' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v2.1/versionCode 14、签名注释、无原作者标识"
+ok "v2.2/versionCode 15、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
-ok "v2.1 同步增删/版本说明（ctl 实测 diff + WebUI 展示）"
+ok "v2.2 同步增删/版本说明（ctl 实测 diff + WebUI 展示）"
+grep -qx 'updateJson=http://121.43.61.114/mylove-hosts/update.json' "$ROOT/module/module.prop" || fail "updateJson field"
+python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d['version']=='v2.2' and d['versionCode']==15, d
+assert d['zipUrl'].endswith('/mylove-hosts/mylove-adblock-v2.2.zip'), d
+assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
+PYEOF
+python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
+import json,sys
+prop=dict(l.split('=',1) for l in open(sys.argv[1]) if '=' in l)
+installed=int(prop['versionCode']); remote=json.load(open(sys.argv[2]))['versionCode']
+# 管理器口径：remote > installed 才提示更新；同版/旧版不提示
+assert remote==installed and not (remote>installed), (remote,installed)
+assert (16>installed) and not (installed>installed) and not (14>installed)
+PYEOF
+ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
+ok "v2.2 模块内更新 updateJson 字段与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -835,7 +880,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v2.1' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v2.2' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----

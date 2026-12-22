@@ -1,7 +1,7 @@
 {
   "name": "My Love 去广告规则",
-  "version": "2026.12.22.3",
-  "updated": 1797925370,
+  "version": "2026.12.22.4",
+  "updated": 1797925902,
   "rules_file": "rules.txt.gz",
   "sha256": "dbd556e11e34ae6a12d9649901bf4eaf28f6422da63f42e5ea664b032045bcc3",
   "black": 435373,
@@ -17,7 +17,7 @@
     "StevenBlack porn 扩展差集",
     "国内广告SDK精选与预测扩展"
   ],
-  "added": 202432,
-  "removed": 4356,
-  "prev_version": "2026.12.22.2"
+  "added": 0,
+  "removed": 0,
+  "prev_version": "2026.12.22.3"
 }
