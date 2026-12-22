@@ -510,7 +510,7 @@ int main(void) {
     {
         mkdir("/tmp/yh_reload_test", 0755);
         write_text("/tmp/yh_reload_test/config.conf",
-                   "scope=global\nprofile=light\nqueue=2222\n");
+                   "scope=global\nprofile=light\nqueue=2222\nwechat_ad=0\n");
         write_text("/tmp/yh_reload_test/rules_light.txt",
                    "ads.example.com\ntracker.example.net\n");
         write_text("/tmp/yh_reload_test/custom_rules.txt", "# none\n");
@@ -534,6 +534,18 @@ int main(void) {
         CHECK(daemon_load_all(&rd) == -1);
         CHECK(rules_is_blocked(&rd.rules, "tracker.example.net"));
         rules_free(&rd.rules);
+    }
+    /* ---- v1.6: 微信广告加强域名 + 文章域名不误杀 ---- */
+    {
+        Rules wr; rules_init(&wr);
+        rules_add_wechat_ad(&wr);
+        CHECK(rules_is_blocked(&wr, "gdt.qq.com"));
+        CHECK(rules_is_blocked(&wr, "pgdt.gtimg.cn"));
+        CHECK(rules_is_blocked(&wr, "adsmind.gdtimg.com"));
+        CHECK(rules_is_blocked(&wr, "ad.weixin.qq.com"));
+        CHECK(!rules_is_blocked(&wr, "mp.weixin.qq.com"));
+        CHECK(!rules_is_blocked(&wr, "res.wx.qq.com"));
+        rules_free(&wr);
     }
     printf("ALL %d CHECKS PASSED\n", passed);
     return 0;

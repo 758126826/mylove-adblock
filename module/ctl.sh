@@ -202,6 +202,110 @@ daemon_pid() {
     # 无 /proc 可读时退回 kill -0（Android 正常有 /proc）
     echo "$pid"
 }
+# ---------- 引擎看护（v1.6） ----------
+# 真机 v1.5：自启成功 ready 后引擎短时间死亡（原因未明、无日志），
+# 首页已暂停。看护：期望状态 on 时引擎意外死亡自动拉起（退避防
+# 风暴）；手动停止写 desired=off 并停看护，不复活；模块禁用/待
+# 卸载不复活。看护与引擎都 setsid 独立会话，worker/WebUI 退出
+# 连带清理不到。
+desired_get() { cat "$DATA/.engine_desired" 2>/dev/null | tr -d ' \r\n'; }
+desired_set() { printf '%s\n' "$1" > "$DATA/.engine_desired" 2>/dev/null; }
+watchdog_pid() {
+    wpid=$(cat "$DATA/watchdog.pid" 2>/dev/null | tr -d ' \r\n')
+    case "$wpid" in ''|*[!0-9]*|0|1) echo ""; return ;; esac
+    kill -0 "$wpid" 2>/dev/null || { echo ""; return; }
+    if [ -r "/proc/$wpid/cmdline" ]; then
+        cmd=$(tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null)
+        case "$cmd" in *ctl.sh*watchdog*) echo "$wpid"; return ;; esac
+        echo ""; return
+    fi
+    echo "$wpid"
+}
+launch_watchdog() {
+    [ "${ML_NO_WATCHDOG:-}" = "1" ] && return 0
+    [ -n "$(watchdog_pid)" ] && return 0
+    if command -v setsid >/dev/null 2>&1; then
+        ML_MODDIR="$MODDIR" ML_DATA="$DATA" \
+            setsid sh "$MODDIR/ctl.sh" watchdog >> "$DATA/engine.log" 2>&1 </dev/null 8>&- 9>&- &
+    else
+        ( trap '' HUP
+          ML_MODDIR="$MODDIR" ML_DATA="$DATA" \
+              sh "$MODDIR/ctl.sh" watchdog >> "$DATA/engine.log" 2>&1 </dev/null 8>&- 9>&- & )
+    fi
+}
+elog() {
+    printf '[%s] %s\n' "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" "$1" \
+        >> "$DATA/engine.log" 2>/dev/null
+}
+cmd_watchdog() {
+    ensure_defaults
+    lockdir="$DATA/.watchdog.lock.d"
+    if ! mkdir "$lockdir" 2>/dev/null; then
+        read -r w_pid w_rest < "$lockdir/owner" 2>/dev/null
+        case "$w_pid" in
+            ''|*[!0-9]*) rm -rf "$lockdir" ;;
+            *) kill -0 "$w_pid" 2>/dev/null && return 0
+               rm -rf "$lockdir" ;;
+        esac
+        mkdir "$lockdir" 2>/dev/null || return 0
+    fi
+    printf '%s %s\n' "$$" "$(date +%s)" > "$lockdir/owner" 2>/dev/null
+    printf '%s\n' "$$" > "$DATA/watchdog.pid" 2>/dev/null
+    trap 'rm -rf "$lockdir"; rm -f "$DATA/watchdog.pid"' EXIT
+    trap 'exit 0' TERM INT
+    trap '' HUP
+    interval="${ML_WATCHDOG_INTERVAL:-15}"
+    case "$interval" in ''|*[!0-9]*) interval=15 ;; esac
+    [ "$interval" -lt 1 ] && interval=1
+    fails=0; last_pid=""
+    elog "watchdog started (pid $$, interval ${interval}s)"
+    while :; do
+        [ "$(desired_get)" = "on" ] || break
+        if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
+            elog "watchdog: module disabled/removed, exit"; break
+        fi
+        pid=$(daemon_pid)
+        if [ -n "$pid" ]; then
+            last_pid="$pid"; fails=0
+            sleep "$interval"; continue
+        fi
+        # 引擎死了：补退出记录（引擎自己没写时标 unknown，区分
+        # SIGKILL/OOM/崩溃无日志与正常信号停）
+        if [ -n "$last_pid" ]; then
+            exit_pid=$(grep -E '^pid=' "$DATA/engine.exit" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
+            if [ "$exit_pid" != "$last_pid" ]; then
+                printf 'time=%s\npid=%s\nstarted=%s\nreason=unknown-killed-or-crash\nsignal=0 -\n' \
+                    "$(date +%s)" "$last_pid" "$(state_raw started)" > "$DATA/engine.exit" 2>/dev/null
+            fi
+            elog "watchdog: engine pid $last_pid gone, restarting (desired=on)"
+            last_pid=""
+        fi
+        wpid_now=$(watchdog_pid)
+    restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
+        case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
+        restarts=$((restarts + 1))
+        printf '%s\n' "$restarts" > "$DATA/.engine_restarts" 2>/dev/null
+        rc=1
+        if lock_acquire_main "看护拉起" 10; then
+            cmd_start >/dev/null 2>&1; rc=$?
+            lock_release_main
+        fi
+        if [ $rc -eq 0 ] && [ -n "$(daemon_pid)" ]; then
+            elog "watchdog: engine restarted ok (total restarts=$restarts)"
+            fails=0; sleep "$interval"
+        else
+            fails=$((fails + 1))
+            case "$fails" in
+                1) backoff=15 ;; 2) backoff=30 ;; 3) backoff=60 ;;
+                *) backoff=120 ;;
+            esac
+            [ "${ML_WATCHDOG_INTERVAL:-}" != "" ] && backoff="$interval"
+            elog "watchdog: restart failed (fails=$fails), retry in ${backoff}s"
+            sleep "$backoff"
+        fi
+    done
+    elog "watchdog exit (desired=$(desired_get))"
+}
 # 包名 -> UID 列表（空格分隔），严格校验包名格式
 resolve_uids() {
     file="$1"
@@ -501,6 +605,11 @@ meta_state() { # ready|generating|stale|none
     echo none
 }
 meta_trigger() {
+    # v1.6：默认停用 app_process 自动生成。真机实证官方 API 主路已通
+    # （459 包、设置名称正确），辅助程序断言崩溃 rc=134，自动跑只
+    # 耗电+刷崩溃日志。代码保留兜底：ML_META_AUTOGEN=1 或手动
+    # gen-apps-meta 才跑。
+    [ "${ML_META_AUTOGEN:-}" = "1" ] || return 0
     [ "${ML_NO_AUTOGEN:-}" = "1" ] && return 0
     # 失败退避：10 分钟内不重复 spawn app_process 费电卡界面
     if [ -f "$DATA/.meta_failed" ]; then
@@ -622,6 +731,13 @@ cmd_sync() { # $1=manual|auto
 }
 cmd_status() {
     ensure_defaults
+    # v1.6 自愈：期望开启但引擎/看护都不在（疑似 service 进程组被
+    # 管理器整组回收）时，打开 WebUI 触发 status 即拉起看护，
+    # 看护随即重启引擎。非阻塞，不拖慢状态读取。
+    if [ "$(desired_get)" = "on" ] && [ ! -f "$MODDIR/disable" ] && \
+       [ ! -f "$MODDIR/remove" ] && [ -z "$(watchdog_pid)" ]; then
+        launch_watchdog
+    fi
     pid=$(daemon_pid)
     running=false; [ -n "$pid" ] && running=true
     # P1-12：先 SIGUSR1 触发引擎写最新状态，再读。
@@ -687,7 +803,7 @@ cmd_status() {
         esac
         top=$(state_raw top)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","wechat_ad":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
@@ -699,7 +815,9 @@ cmd_status() {
         "$light_black" "$full_black" "$allow_count" "$block_count" \
         "$(update_network_get)" \
         "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)" \
-        "$(cfg_bool autostart 1)"
+        "$(cfg_bool autostart 1)" \
+        "$(cfg_enum ui_style glass jade material miuix aurora glass)" \
+        "$(cfg_bool wechat_ad 1)"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -733,6 +851,7 @@ wait_ready() { # timeout_s -> 0 ready
 }
 cmd_start() {
     ensure_defaults
+    desired_set on
     chmod 755 "$ENGINE" 2>/dev/null
     pid=$(daemon_pid)
     started_here=0
@@ -766,17 +885,23 @@ cmd_start() {
             kill "$pid" 2>/dev/null
         fi
         echo '{"ok":false,"ready":false,"error":"引擎启动未就绪，已清理拦截规则"}'
+        launch_watchdog
         return 1
     fi
     if ipt_apply; then
         printf '{"ok":true,"ready":true,"ipv4_active":%s,"ipv6_active":%s}\n' \
             "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")"
+        launch_watchdog
     else
         echo '{"ok":false,"ready":true,"ipv4_active":false,"ipv6_active":false,"error":"iptables 规则下发失败，引擎已运行但未拦截"}'
+        launch_watchdog
         return 1
     fi
 }
 cmd_stop() {
+    desired_set off
+    wpid=$(watchdog_pid)
+    [ -n "$wpid" ] && kill "$wpid" 2>/dev/null
     ipt_remove
     pid=$(daemon_pid)
     if [ -n "$pid" ]; then
@@ -822,7 +947,7 @@ cmd_reload() {
         cmd_stop >/dev/null || { echo '{"ok":false,"error":"队列变更重启失败"}'; return 1; }
         cmd_start; return $?
     fi
-    kill -HUP "$pid" 2>/dev/null || { echo '{"ok":false,"error":"重载信号发送失败"}'; return 1; }
+    kill -USR2 "$pid" 2>/dev/null || { echo '{"ok":false,"error":"重载信号发送失败"}'; return 1; }
     if ipt_apply; then
         printf '{"ok":true,"running":true,"ipv4_active":%s,"ipv6_active":%s}\n' \
             "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")"
@@ -898,6 +1023,42 @@ cmd_get_log() {
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
 }
 
+cmd_selfcheck() {
+    # 一键自检：引擎存活/链在位/计数增量/已知广告域名判定，
+    # Young 点一次就知道规则在不在工作。
+    ensure_defaults
+    pid=$(daemon_pid)
+    running=false; [ -n "$pid" ] && running=true
+    ready=false
+    if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
+        rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
+        case "$rpid" in ''|*[!0-9]*) ready=true ;; *) [ "$rpid" = "$pid" ] && ready=true ;; esac
+    fi
+    ipv4=false; stack_active "$IPT" && ipv4=true
+    ipv6=false; stack_active "$IP6T" && ipv6=true
+    wpid_sc=$(watchdog_pid)
+    q1=$(state_get queries 0); b1=$(state_get blocked 0)
+    if [ -n "$pid" ]; then
+        kill -USR1 "$pid" 2>/dev/null
+        wait_s="${ML_SELFCHECK_WAIT:-2}"
+        case "$wait_s" in ''|*[!0-9]*) wait_s=2 ;; esac
+        sleep "$wait_s"
+        kill -USR1 "$pid" 2>/dev/null
+        sleep 1
+    fi
+    q2=$(state_get queries 0); b2=$(state_get blocked 0)
+    checks=""
+    for dom in gdt.qq.com pgdt.gtimg.cn pglstatp-toutiao.com mp.weixin.qq.com example.com; do
+        out=$("$ENGINE" --check-domain "$dom" --data-dir "$DATA" 2>/dev/null)
+        first=$(printf '%s' "$out" | head -n 1)
+        case "$first" in block|allow) res="$first" ;; *) res="error" ;; esac
+        checks="$checks$dom=$res;"
+    done
+    printf '{"ok":true,"running":%s,"pid":%s,"ready":%s,"ipv4_active":%s,"ipv6_active":%s,"desired":"%s","watchdog_pid":%s,"queries":%s,"blocked":%s,"queries_delta":%s,"blocked_delta":%s,"checks":"%s","profile":"%s","wechat_ad":%s}\n' \
+        "$running" "${pid:-0}" "$ready" "$ipv4" "$ipv6" "$(desired_get)" \
+        "${wpid_sc:-0}" "$q2" "$b2" "$((q2 - q1))" "$((b2 - b1))" \
+        "$checks" "$(profile_get)" "$(cfg_bool wechat_ad 1)"
+}
 cmd_diag() {
     # v1.5 诊断区数据源：自启/引擎/meta 日志尾部 + 关键状态，
     # Young 截图即可定位自启与图标问题，不用再盲试。
@@ -932,7 +1093,10 @@ cmd_diag() {
     version=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')
     version=$(trim "$version")
     echo "$version" | grep -Eq '^v[0-9]+(\.[0-9]+)*$' || version="unknown"
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s"}\n' \
+    wpid_now=$(watchdog_pid)
+    restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
+    case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -943,7 +1107,10 @@ cmd_diag() {
         "$(meta_state)" "$meta_lines" "$icons_count" "$(json_escape "$tools")" \
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
-        "$(tail_b64 "$DATA/meta.log")"
+        "$(tail_b64 "$DATA/meta.log")" \
+        "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
+        "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
+        "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)"
 }
 
 # 配置已落盘但立即重载失败：如实报 warning，不假装没改成
@@ -959,7 +1126,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -970,6 +1137,8 @@ trap 'lock_release_main' EXIT
 case "$1" in
     status) cmd_status ;;
     diag) cmd_diag ;;
+    selfcheck) cmd_selfcheck ;;
+    watchdog) cmd_watchdog ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
     reload) cmd_reload ;;
@@ -1033,7 +1202,7 @@ case "$1" in
     get-log) cmd_get_log ;;
     clear-log)
         rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"
-        pid=$(daemon_pid); [ -n "$pid" ] && kill -HUP "$pid" 2>/dev/null
+        pid=$(daemon_pid); [ -n "$pid" ] && kill -USR2 "$pid" 2>/dev/null
         echo '{"ok":true}' ;;
     get-app-lists)
         # 只返回放行/拦截名单（快）：应用名/图标由 WebUI 原生 API 取
@@ -1056,7 +1225,10 @@ case "$1" in
         # icon="meta" 表示图标 PNG 已缓存，WebUI 可见时再取 base64 懒加载。
         # 缓存失效（装卸应用）时后台重新生成，本次先返回已有数据不阻塞。
         mstate=$(meta_state)
-        case "$mstate" in stale|none) meta_trigger; mstate=generating ;; esac
+        case "$mstate" in
+            stale|none)
+                if [ "${ML_META_AUTOGEN:-}" = "1" ]; then meta_trigger; mstate=generating; fi ;;
+        esac
         cache="$DATA/apps_cache.json"
         cache_key="$DATA/apps_cache.key"
         key=$(stat -c '%Y-%s' "$PACKAGES_LIST" "$DATA/allow_apps.txt" \
@@ -1126,6 +1298,16 @@ case "$1" in
         else
             echo '{"ok":false,"icon":""}'
         fi
+        ;;
+    set-ui-style)
+        case "$2" in
+            jade|material|miuix|aurora|glass)
+                ensure_defaults; cfg_set ui_style "$2"; echo '{"ok":true}' ;;
+            *) echo '{"ok":false}'; exit 1 ;;
+        esac
+        ;;
+    set-wechat-ad)
+        case "$2" in 0|1) ensure_defaults; cfg_set wechat_ad "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-autostart)
         case "$2" in

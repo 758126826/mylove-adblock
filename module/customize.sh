@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v1.5"
+ui_print "       My Love 去广告 v1.6"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)

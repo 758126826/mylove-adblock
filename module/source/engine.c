@@ -45,7 +45,7 @@
 
 #include "vendor/ed25519_verify.c"
 
-#define ML_VERSION "1.5"
+#define ML_VERSION "1.6"
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
 #define RULES_FILE_MAX (32u * 1024u * 1024u) /* hard cap per rules file */
@@ -544,6 +544,7 @@ typedef struct {
     int profile_full;      /* 0=light seed rules, 1=full merged rules */
     int block_dot;         /* script-layer iptables switch; engine
                               only stores/echoes it in runtime.state */
+    int wechat_ad;         /* 1 (default): extra WeChat/GDT ad domains */
     int tcp_strict;        /* 1: incomplete TCP DNS segment -> DROP;
                               0 (default): let it through (no stream
                               reassembly; strict can break legit
@@ -552,7 +553,7 @@ typedef struct {
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
     c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
-    c->block_dot = 0; c->tcp_strict = 0;
+    c->block_dot = 0; c->tcp_strict = 0; c->wechat_ad = 1;
 }
 int config_load(Config *c, const char *path) {
     config_defaults(c);
@@ -574,6 +575,7 @@ int config_load(Config *c, const char *path) {
         else if (strcmp(k, "profile") == 0) c->profile_full = (strcmp(v, "full") == 0);
         else if (strcmp(k, "block_dot") == 0) c->block_dot = atoi(v) != 0;
         else if (strcmp(k, "tcp_strict") == 0) c->tcp_strict = atoi(v) != 0;
+        else if (strcmp(k, "wechat_ad") == 0) c->wechat_ad = atoi(v) != 0;
         /* unknown keys are tolerated (script layer owns e.g. wifi_only) */
     }
     fclose(f);
@@ -1030,10 +1032,50 @@ typedef struct {
 } Daemon;
 
 static volatile sig_atomic_t g_reload = 0, g_stop = 0, g_stats = 0;
+static volatile sig_atomic_t g_stop_sig = 0;
+static char g_data_dir[512] = "";
+static time_t g_started_at = 0;
+static char g_exit_reason[256] = "";
+/* v1.6 真机：自启成功后引擎短时间死亡且无任何日志。退出原因必须
+ * 落盘 engine.exit + stderr，诊断区可见：正常停/信号/崩溃/epoll 错误
+ * 分得清，不再靠猜。SIGHUP 改为忽略（重载改 SIGUSR2）：会话/worker
+ * 退出连带 HUP 杀不掉引擎。 */
+static const char *sig_name(int sig) {
+    switch (sig) {
+        case SIGHUP: return "SIGHUP"; case SIGINT: return "SIGINT";
+        case SIGTERM: return "SIGTERM"; case SIGSEGV: return "SIGSEGV";
+        case SIGABRT: return "SIGABRT"; case SIGBUS: return "SIGBUS";
+        case SIGFPE: return "SIGFPE"; case SIGKILL: return "SIGKILL";
+        default: return "SIG?";
+    }
+}
+static void write_engine_exit(const char *reason, int sig) {
+    if (!g_data_dir[0]) return;
+    char path[640], buf[640];
+    snprintf(path, sizeof(path), "%s/engine.exit", g_data_dir);
+    int n = snprintf(buf, sizeof(buf),
+        "time=%lld\npid=%ld\nstarted=%lld\nreason=%s\nsignal=%d %s\n",
+        (long long)time(NULL), (long)getpid(), (long long)g_started_at,
+        reason, sig, sig ? sig_name(sig) : "-");
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { if (write(fd, buf, (size_t)n) < 0) {} close(fd); }
+    char line[768];
+    int m = snprintf(line, sizeof(line),
+        "[engine] exit pid=%ld reason=%s signal=%d %s uptime=%llds\n",
+        (long)getpid(), reason, sig, sig ? sig_name(sig) : "-",
+        (long long)(time(NULL) - g_started_at));
+    if (write(STDERR_FILENO, line, (size_t)m) < 0) {}
+}
+static void on_crash_signal(int sig) {
+    write_engine_exit("crash", sig);
+    signal(sig, SIG_DFL);
+    raise(sig);
+    _exit(128 + sig);
+}
 static void on_signal(int sig) {
-    if (sig == SIGHUP) g_reload = 1;
+    if (sig == SIGUSR2) g_reload = 1;
     else if (sig == SIGUSR1) g_stats = 1;
-    else g_stop = 1;
+    else { g_stop_sig = sig; g_stop = 1; }
 }
 static void path_join(char *out, size_t sz, const char *dir, const char *name) {
     snprintf(out, sz, "%s/%s", dir, name);
@@ -1126,6 +1168,19 @@ static int load_profile_rules(Rules *r, const char *data_dir, int profile_full) 
     rules_free(&fb);
     return -1;
 }
+/* 微信广告加强（v1.6，默认开）：腾讯广点通/GDT 广告专用域名。
+ * 公众号文章域名 mp.weixin.qq.com 不在内、绝不误杀；与文章同
+ * 域名下发的图文广告 DNS 层无法区分，如实标注盲区。 */
+static const char *WECHAT_AD_DOMAINS[] = {
+    "gdt.qq.com", "pgdt.gtimg.cn", "gdtimg.com", "ad.weixin.qq.com",
+};
+static void rules_add_wechat_ad(Rules *r) {
+    for (size_t i = 0; i < sizeof(WECHAT_AD_DOMAINS)/sizeof(*WECHAT_AD_DOMAINS); i++) {
+        char line[300];
+        snprintf(line, sizeof(line), "%s\n", WECHAT_AD_DOMAINS[i]);
+        rules_add_line(r, line, NULL);
+    }
+}
 /* (Re)load config + rules + uid lists + log.
  * Reload safety (P1-6): if the new rule set fails to load or is
  * empty and a good set is already active, the old set is kept and
@@ -1142,6 +1197,7 @@ static int daemon_load_all(Daemon *d) {
     int profile_ok = profile_rc >= 0;
     path_join(path, sizeof(path), d->data_dir, "custom_rules.txt");
     rules_load_file(&fresh, path, NULL); /* optional */
+    if (d->cfg.wechat_ad) rules_add_wechat_ad(&fresh);
     int fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
     if (fresh_ok) {
         rules_free(&d->rules);
@@ -1538,8 +1594,10 @@ static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
 static int run_daemon(const char *data_dir, int daemonize) {
     Daemon d; memset(&d, 0, sizeof(d));
     snprintf(d.data_dir, sizeof(d.data_dir), "%s", data_dir);
+    snprintf(g_data_dir, sizeof(g_data_dir), "%s", data_dir);
     d.nl_sock = d.raw4 = d.raw6 = -1;
     d.started = time(NULL);
+    g_started_at = d.started;
     rules_init(&d.rules);
     mkdir(data_dir, 0755);
     /* pidfile lock: single instance */
@@ -1555,9 +1613,16 @@ static int run_daemon(const char *data_dir, int daemonize) {
         pid_t pid = fork();
         if (pid < 0) { perror("fork"); return 1; }
         if (pid > 0) return 0;
-        setsid();
+        setsid(); /* 独立会话：脱离 service worker / WebUI 进程组 */
         pid = fork();
         if (pid > 0) _exit(0);
+        umask(022);
+        if (data_dir[0] == '/') { if (chdir("/") < 0) {} }
+        prctl(PR_SET_PDEATHSIG, 0, 0, 0, 0); /* 父进程死不连带 */
+        { /* 降低被 LMK/OOM 优先回收的概率（尽力而为，失败无妨） */
+            int ofd = open("/proc/self/oom_score_adj", O_WRONLY);
+            if (ofd >= 0) { if (write(ofd, "-900\n", 5) < 0) {} close(ofd); }
+        }
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) {
             dup2(devnull, STDIN_FILENO);
@@ -1578,16 +1643,25 @@ static int run_daemon(const char *data_dir, int daemonize) {
     prctl(PR_SET_NAME, "dns_guard", 0, 0, 0);
     struct sigaction sa; memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal; /* no SA_RESTART: recvmsg wakes on signal */
-    sigaction(SIGHUP, &sa, NULL);
+    signal(SIGHUP, SIG_IGN); /* v1.6：HUP 不再杀/重载引擎，重载走 USR2 */
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGUSR1, &sa, NULL);
+    sigaction(SIGUSR2, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+    struct sigaction ca; memset(&ca, 0, sizeof(ca));
+    ca.sa_handler = on_crash_signal;
+    sigaction(SIGSEGV, &ca, NULL);
+    sigaction(SIGABRT, &ca, NULL);
+    sigaction(SIGBUS, &ca, NULL);
+    sigaction(SIGFPE, &ca, NULL);
 
     daemon_restore_stats(&d); /* counters persist across restarts */
     daemon_load_all(&d);
     if (nfq_setup(&d) < 0) {
         fprintf(stderr, "young_hosts: NFQUEUE setup failed: %s\n", strerror(errno));
+        snprintf(g_exit_reason, sizeof(g_exit_reason), "nfqueue-setup-failed errno=%d %s", errno, strerror(errno));
+        write_engine_exit(g_exit_reason, 0);
         unlink(readypath);
         unlink(pidpath);
         close(pidfd);
@@ -1606,7 +1680,11 @@ static int run_daemon(const char *data_dir, int daemonize) {
 #endif
     }
     int ep = epoll_create1(0);
-    if (ep < 0) { unlink(readypath); return 1; }
+    if (ep < 0) {
+        snprintf(g_exit_reason, sizeof(g_exit_reason), "epoll-create-failed errno=%d %s", errno, strerror(errno));
+        write_engine_exit(g_exit_reason, 0);
+        unlink(readypath); return 1;
+    }
     struct epoll_event ev; memset(&ev, 0, sizeof(ev));
     ev.events = EPOLLIN; ev.data.fd = d.nl_sock;
     epoll_ctl(ep, EPOLL_CTL_ADD, d.nl_sock, &ev);
@@ -1632,7 +1710,14 @@ static int run_daemon(const char *data_dir, int daemonize) {
         /* 5s 超时兜底复查信号标志（信号在重载/批处理期间到达时
          * 不会再唤醒 epoll）；平时仍事件驱动，耗电可忽略 */
         int n = epoll_wait(ep, events, 4, 5000);
-        if (n < 0) { if (errno == EINTR) continue; break; }
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            /* v1.6：旧版 epoll 出错静默 break 退出、无日志，真机
+             * 「起来又死」无据可查；现在记录 errno 再退出。 */
+            snprintf(g_exit_reason, sizeof(g_exit_reason),
+                     "epoll-wait-failed errno=%d %s", errno, strerror(errno));
+            break;
+        }
         for (int i = 0; i < n; i++) {
             int enobufs_streak = 0;
             for (;;) {
@@ -1660,6 +1745,8 @@ static int run_daemon(const char *data_dir, int daemonize) {
         }
     }
     daemon_write_state(&d);
+    if (g_exit_reason[0]) write_engine_exit(g_exit_reason, 0);
+    else write_engine_exit(g_stop_sig ? "signal-stop" : "loop-exit", (int)g_stop_sig);
     if (d.logf) fclose(d.logf);
     close(ep);
     if (d.nl_sock >= 0) close(d.nl_sock);
@@ -1836,6 +1923,7 @@ int main(int argc, char **argv) {
         }
         path_join(path, sizeof(path), data_dir, "custom_rules.txt");
         rules_load_file(&r, path, NULL);
+        if (cfg.wechat_ad) rules_add_wechat_ad(&r);
         char matched[MAX_DOMAIN + 1];
         int blocked = rules_match(&r, dom, matched, sizeof(matched));
         printf("%s\nmatched=%s\n", blocked ? "block" : "allow", matched);

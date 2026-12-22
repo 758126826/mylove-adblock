@@ -15,6 +15,7 @@ cp "$ROOT/build/young_hosts_x86" "$T/real_engine"; chmod 755 "$T/real_engine"
 export ML_REAL_ENGINE="$T/real_engine"
 export ML_MODDIR="$MOD" ML_DATA="$DATA"
 export ML_NO_AUTOGEN=1
+export ML_NO_WATCHDOG=1
 pass=0
 ok() { pass=$((pass+1)); echo "ok - $1"; }
 fail() { echo "FAIL - $1"; exit 1; }
@@ -50,7 +51,7 @@ case "$1" in
     }
     trap 'exit 0' TERM INT
     trap 'write_state 42' USR1
-    trap 'write_state 42' HUP
+    trap 'write_state 42' USR2
     write_state 10
     if [ "${FAKE_NO_READY:-}" != "1" ]; then
       sleep "${FAKE_READY_DELAY:-0}"
@@ -127,7 +128,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v1.5' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v1.6' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -509,7 +510,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v1.5' || fail "customize banner: $out"
+echo "$out" | grep -q 'v1.6' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -737,14 +738,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v1.5' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=7' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v1.6' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=8' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v1.5/versionCode 7、签名注释、无原作者标识"
+ok "v1.6/versionCode 8、签名注释、无原作者标识"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -774,7 +775,7 @@ pycheck "$out" "d['ok']==False"
 # 缓存失效：packages.list 变化后 meta_state 变 generating/stale 并触发后台生成
 printf 'com.new.app 10200 0 /data/app/y default\n' >> "$T/packages3.list"
 sleep 1
-out=$(PATH="$T/bin:/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages3.list" ML_APP_PROCESS="$T/bin/app_process" ML_NO_AUTOGEN= timeout 10 sh "$MOD/ctl.sh" get-apps)
+out=$(PATH="$T/bin:/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages3.list" ML_APP_PROCESS="$T/bin/app_process" ML_META_AUTOGEN=1 ML_NO_AUTOGEN= timeout 10 sh "$MOD/ctl.sh" get-apps)
 pycheck "$out" "d['meta_state'] in ('generating','ready')"
 ok "应用名称/图标缓存生成、合并、懒取、失效刷新"
 
@@ -811,7 +812,7 @@ timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v15 restart for customize 
 mkdir -p "$T/custmod3" "$T/bin4"
 cp "$ROOT/module/customize.sh" "$ROOT/module/sources.conf" "$T/custmod3/"
 printf 'newseed.example.com\n' > "$T/custmod3/seed_rules.txt"
-printf '#!/bin/sh\necho "young_hosts 1.5"\n' > "$T/custmod3/young_hosts"; chmod +x "$T/custmod3/young_hosts"
+printf '#!/bin/sh\necho "young_hosts 1.6"\n' > "$T/custmod3/young_hosts"; chmod +x "$T/custmod3/young_hosts"
 cp "$ROOT/module/appmeta.dex" "$T/custmod3/" 2>/dev/null || true
 mkdir -p "$T/custmod3/webroot"; : > "$T/custmod3/webroot/index.html"; : > "$T/custmod3/webroot/icon.png"
 printf '#!/bin/sh\necho aarch64\n' > "$T/bin4/uname"; chmod +x "$T/bin4/uname"
@@ -823,8 +824,61 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v1.5' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1"
+pycheck "$out" "d['ok']==True and d['version']=='v1.6' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
+
+# ---- v1.6 看护：意外死亡拉起、手动停不复活、meta 默认不自动生成 ----
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1 || true
+ML_NO_WATCHDOG= ML_WATCHDOG_INTERVAL=1 timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v16 start with watchdog"
+sleep 2
+out=$(timeout 10 sh "$MOD/ctl.sh" diag)
+pycheck "$out" "d['desired']=='on' and d['watchdog_pid']>0"
+epid=$(cat "$DATA/daemon.pid"); kill -9 "$epid" 2>/dev/null
+i=0; revived=0
+while [ $i -lt 20 ]; do
+  sleep 1; i=$((i+1))
+  out=$(timeout 10 sh "$MOD/ctl.sh" status)
+  case "$out" in *'"running":true'*) revived=1; break ;; esac
+done
+[ "$revived" = "1" ] || fail "watchdog did not revive engine"
+out=$(timeout 10 sh "$MOD/ctl.sh" diag)
+pycheck "$out" "d['engine_restarts']>=1"
+grep -q 'unknown-killed-or-crash' "$DATA/engine.exit" || fail "engine.exit unknown reason missing"
+ok "看护意外死亡自动拉起 + 退出原因落盘 + 拉起次数"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null || fail "v16 stop"
+sleep 3
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==False"
+out=$(timeout 10 sh "$MOD/ctl.sh" diag)
+pycheck "$out" "d['desired']=='off'"
+ok "手动停止后看护不复活"
+# meta 默认不自动生成：删缓存后 get-apps 不触发 app_process
+rm -rf "$DATA/apps_meta" "$DATA/.meta_failed"
+out=$(PATH="/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages3.list" timeout 10 sh "$MOD/ctl.sh" get-apps)
+pycheck "$out" "d['meta_state'] in ('none','stale')"
+sleep 2
+[ ! -f "$DATA/apps_meta/apps_meta.tsv" ] || fail "meta auto-generated despite disabled"
+ok "app_process meta 默认停用自动生成"
+out=$(timeout 10 sh "$MOD/ctl.sh" set-ui-style material); pycheck "$out" "d['ok']==True"
+out=$(timeout 10 sh "$MOD/ctl.sh" status); pycheck "$out" "d['ui_style']=='material'"
+out=$(timeout 10 sh "$MOD/ctl.sh" set-ui-style bogus) && fail "bad ui style accepted" || true
+timeout 10 sh "$MOD/ctl.sh" set-ui-style glass >/dev/null
+ok "界面风格 set-ui-style 持久化与校验"
+# v1.6 微信广告加强 + 一键自检（真引擎 check-domain）
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v16 start for selfcheck"
+out=$(ML_SELFCHECK_WAIT=0 timeout 20 sh "$MOD/ctl.sh" selfcheck)
+pycheck "$out" "d['ok']==True and d['running']==True and d['ready']==True and 'gdt.qq.com=block' in d['checks'] and 'pgdt.gtimg.cn=block' in d['checks'] and 'mp.weixin.qq.com=allow' in d['checks'] and 'example.com=allow' in d['checks']"
+ok "一键自检：存活/链/广点通拦截/公众号文章不误杀"
+out=$(timeout 10 sh "$MOD/ctl.sh" set-wechat-ad 0); pycheck "$out" "d['ok']==True"
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain pgdt.gtimg.cn)
+pycheck "$out" "d['result']=='allow'"
+timeout 10 sh "$MOD/ctl.sh" set-wechat-ad 1 >/dev/null
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain pgdt.gtimg.cn)
+pycheck "$out" "d['result']=='block'"
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain mp.weixin.qq.com)
+pycheck "$out" "d['result']=='allow'"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null
+ok "微信广告加强开关切换 + 文章域名不误杀"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"

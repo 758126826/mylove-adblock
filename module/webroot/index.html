@@ -8,7 +8,10 @@
 /* 深浅色：手动选择优先（localStorage 记住），未选时跟随系统 */
 try{ var _t = localStorage.getItem("ml-theme");
   if (_t === "light" || _t === "dark") document.documentElement.dataset.theme = _t;
-}catch(e){}
+  var _s = localStorage.getItem("ml-style");
+  document.documentElement.dataset.style =
+    ["jade","material","miuix","aurora","glass"].indexOf(_s) >= 0 ? _s : "glass";
+}catch(e){ document.documentElement.dataset.style = "glass"; }
 </script>
 <style>
 :root{
@@ -83,7 +86,7 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 #btnToggle{background:var(--green-soft);color:var(--green)}
 #btnToggle.running{background:var(--red-soft);color:var(--red)}
 #btnCustomEntry{background:var(--pink-soft);color:var(--pink)}
-#btnSync{background:linear-gradient(135deg,var(--pink),var(--pink2));color:#fff;
+#btnSync{background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
   box-shadow:0 8px 20px rgba(231,84,128,.32)}
 /* 分区标题 */
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;margin:18px 2px 10px}
@@ -141,7 +144,7 @@ textarea,input[type=search],input[type=text]{width:100%;border:1px solid var(--l
 textarea{min-height:150px;resize:vertical;margin-top:10px}
 .btns{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
 .btns button{padding:11px 20px;border-radius:14px;background:var(--pink-soft)}
-.btns button.primary{background:linear-gradient(135deg,var(--pink),var(--pink2));color:#fff;
+.btns button.primary{background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
 .app{display:flex;align-items:center;gap:12px;
   padding:10px 2px;border-bottom:1px solid var(--line)}
@@ -182,12 +185,41 @@ nav{position:fixed;left:50%;transform:translateX(-50%);
   box-shadow:var(--shadow);backdrop-filter:blur(16px);z-index:50;pointer-events:auto}
 nav button{border-radius:99px;padding:12px 16px;min-height:48px;background:transparent;
   white-space:nowrap;font-size:13.5px;touch-action:manipulation}
-nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));color:#fff;
+nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
   box-shadow:0 6px 16px rgba(231,84,128,.3)}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(20px);
   background:var(--text);color:var(--bg);padding:10px 18px;border-radius:99px;opacity:0;
   pointer-events:none;transition:.25s;font-size:13px;max-width:90vw;text-align:center;z-index:10}
 #toast.show{opacity:1;transform:translateX(-50%)}
+/* ===== 界面风格（v1.6 五套）①jade 白玉嫩粉 ②material ③miuix ④aurora 极光 ⑤glass 透明反光玻璃（默认） ===== */
+:root{--radius:20px;--on-accent:#fff}
+.hero,.card{border-radius:var(--radius)}
+:root[data-style="material"]{--bg:#f6f2fa;--orb:#e9defc;--card:#ffffff;--card2:#f1ebfa;--soft:#efe9f8;--text:#1d1b20;--muted:#5f5a68;--line:rgba(103,80,164,.16);--pink:#6750a4;--pink2:#9a82db;--pink-soft:rgba(103,80,164,.12);--shadow:0 1px 3px rgba(29,27,32,.10),0 4px 14px rgba(29,27,32,.06);--radius:24px}
+:root[data-style="material"][data-theme="dark"]{--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#b8b0c8;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]){--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#b8b0c8;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}}
+:root[data-style="miuix"]{--bg:#f2f2f7;--orb:#ffe3ec;--card:#ffffff;--card2:#f7f7fa;--soft:#f4f4f8;--text:#1c1c1e;--muted:#6e6e78;--line:rgba(0,0,0,.06);--pink:#ff5c8a;--pink2:#ff9eb8;--pink-soft:rgba(255,92,138,.12);--shadow:0 10px 30px rgba(0,0,0,.07);--radius:28px}
+:root[data-style="miuix"][data-theme="dark"]{--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#a7a7b0;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}
+@media (prefers-color-scheme:dark){:root[data-style="miuix"]:not([data-theme="light"]){--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#a7a7b0;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}}
+:root[data-style="miuix"] .choice,:root[data-style="miuix"] .metric{border-radius:22px}
+:root[data-style="miuix"] .actions button{border-radius:20px}
+:root[data-style="aurora"]{--bg:#f3eafd;--orb:#ffc7dd;--card:rgba(255,255,255,.72);--card2:rgba(255,255,255,.85);--soft:rgba(255,255,255,.55);--text:#33244d;--muted:#6d5b8f;--line:rgba(147,100,220,.25);--pink:#c2439e;--pink2:#7b5cff;--pink-soft:rgba(194,67,158,.14);--shadow:0 12px 32px rgba(123,92,255,.22);--radius:24px}
+:root[data-style="aurora"][data-theme="dark"]{--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,30,66,.78);--card2:rgba(48,38,80,.9);--soft:rgba(56,44,94,.7);--text:#f2ecff;--muted:#c4b5e8;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}
+@media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]){--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,30,66,.78);--card2:rgba(48,38,80,.9);--soft:rgba(56,44,94,.7);--text:#f2ecff;--muted:#c4b5e8;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}}
+:root[data-style="aurora"] body{background:linear-gradient(150deg,#ffd6e8 0%,#d9c8ff 38%,#b8ecff 72%,#ffe9f4 100%) fixed}
+:root[data-style="aurora"][data-theme="dark"] body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%) fixed}
+@media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]) body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%) fixed}}
+:root[data-style="glass"]{--bg:#fdeef2;--orb:#ffc9d9;--card:rgba(255,255,255,.42);--card2:rgba(255,255,255,.6);--soft:rgba(255,255,255,.38);--text:#43232e;--muted:#7d5561;--line:rgba(255,255,255,.75);--pink:#e75480;--pink2:#f7a8b8;--pink-soft:rgba(247,168,184,.32);--shadow:0 14px 34px rgba(231,84,128,.20),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(231,84,128,.12);--radius:24px}
+:root[data-style="glass"][data-theme="dark"]{--on-accent:#4a1224;--bg:#1d1116;--orb:#5e2438;--card:rgba(255,214,226,.10);--card2:rgba(255,214,226,.16);--soft:rgba(255,214,226,.09);--text:#fdf0f4;--muted:#e3bcc7;--line:rgba(255,214,226,.38);--pink:#ff8fab;--pink2:#ffc2d1;--pink-soft:rgba(255,143,171,.20);--shadow:0 14px 34px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(0,0,0,.25)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#4a1224;--bg:#1d1116;--orb:#5e2438;--card:rgba(255,214,226,.10);--card2:rgba(255,214,226,.16);--soft:rgba(255,214,226,.09);--text:#fdf0f4;--muted:#e3bcc7;--line:rgba(255,214,226,.38);--pink:#ff8fab;--pink2:#ffc2d1;--pink-soft:rgba(255,143,171,.20);--shadow:0 14px 34px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(0,0,0,.25)}}
+:root[data-style="glass"] body{background:radial-gradient(560px 380px at -10% -8%,#ffc2d4,transparent 65%),radial-gradient(520px 360px at 112% 0%,#ffd9c2,transparent 60%),linear-gradient(160deg,#fff5f7,#ffe3ec 55%,#ffd6e4) fixed}
+:root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(560px 380px at -10% -8%,#7a2c47,transparent 65%),radial-gradient(520px 360px at 112% 0%,#5e3a1e,transparent 60%),linear-gradient(160deg,#241318,#1d1116 55%,#2b1520) fixed}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(560px 380px at -10% -8%,#7a2c47,transparent 65%),radial-gradient(520px 360px at 112% 0%,#5e3a1e,transparent 60%),linear-gradient(160deg,#241318,#1d1116 55%,#2b1520) fixed}}
+:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice,:root[data-style="glass"] .metric,:root[data-style="glass"] nav,:root[data-style="glass"] .live,:root[data-style="glass"] #btnTheme{background-image:linear-gradient(115deg,rgba(255,255,255,.55) 0%,rgba(255,255,255,.08) 34%,transparent 52%,rgba(255,255,255,.22) 78%,transparent 100%);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5)}
+:root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button,:root[data-style="glass"] .netpick,:root[data-style="glass"] .netopt{background-image:linear-gradient(115deg,rgba(255,255,255,.5),rgba(255,255,255,.05) 45%,transparent 70%);box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 20px rgba(231,84,128,.18);backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4)}
+:root[data-style="glass"] .switch i{box-shadow:inset 0 1px 3px rgba(0,0,0,.18),inset 0 -1px 0 rgba(255,255,255,.7)}
+:root[data-style="glass"] .switch i:before{background:linear-gradient(145deg,#ffffff,#ffe9f0);box-shadow:0 3px 8px rgba(0,0,0,.22),inset 0 1px 0 #fff}
+:root[data-style="aurora"] .hero,:root[data-style="aurora"] .card,:root[data-style="aurora"] .choice,:root[data-style="aurora"] nav{backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3)}
+.styleopts{display:flex;flex-direction:column;gap:8px;margin-top:12px}
 </style>
 </head>
 <body>
@@ -255,6 +287,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="row"><div><div class="t">TCP DNS 严格模式</div>
         <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
+      <div class="row"><div><div class="t">微信广告加强</div>
+        <div class="d">默认开：额外拦腾讯广点通/GDT 广告域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com）。公众号文章域名不拦、阅读不受影响；小程序激励广告/公众号广告位可能空白。与文章同域名下发的图文广告 DNS 层无法区分，拦不了（见说明）。</div></div>
+        <label class="switch"><input type="checkbox" id="swWechatAd" data-act aria-label="微信广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
@@ -347,6 +382,17 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         <label class="switch"><input type="checkbox" id="swAutostart" data-act aria-label="开机自启"><i></i></label></div>
     </div>
     <div class="card pad">
+      <h2>界面风格</h2>
+      <p>点击瞬间切换全界面，选择会记住。深浅色在右上角切换，每套风格都适配。</p>
+      <div class="styleopts" role="radiogroup" aria-label="界面风格选项">
+        <button type="button" class="netopt" data-style-opt="glass" role="radio" aria-checked="false"><span><b>透明反光玻璃</b><small>图标同款玻璃光泽：半透明、高光斜纹、边缘亮线（推荐）</small></span><span class="tick">✓</span></button>
+        <button type="button" class="netopt" data-style-opt="jade" role="radio" aria-checked="false"><span><b>白玉嫩粉</b><small>原风格精修：白玉底、嫩粉强调、柔和阴影</small></span><span class="tick">✓</span></button>
+        <button type="button" class="netopt" data-style-opt="material" role="radio" aria-checked="false"><span><b>Material</b><small>淡紫强调、扁平卡片，参考 SukiSU Nova 设置页</small></span><span class="tick">✓</span></button>
+        <button type="button" class="netopt" data-style-opt="miuix" role="radio" aria-checked="false"><span><b>Miuix</b><small>小米式大圆角、柔和阴影、简洁层级</small></span><span class="tick">✓</span></button>
+        <button type="button" class="netopt" data-style-opt="aurora" role="radio" aria-checked="false"><span><b>极光渐变</b><small>紫粉青渐变背景、半透明卡片、辉光，最华丽</small></span><span class="tick">✓</span></button>
+      </div>
+    </div>
+    <div class="card pad">
       <h2>规则更新源</h2>
       <p>格式：名称|地址|类型。同步只更新全量规则，轻量规则离线内置、零流量。
         自有服务器清单带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用；
@@ -388,8 +434,10 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         重启后没自启、图标不显示时，打开这里截图即可定位。</p>
       <div class="btns">
         <button class="primary" id="btnDiag" aria-label="刷新诊断信息">刷新诊断</button>
+        <button id="btnDiagCopy" aria-label="复制全部诊断内容">复制诊断</button>
+        <button id="btnSelfcheck" aria-label="一键自检规则是否生效">一键自检</button>
       </div>
-      <div class="console" id="diagView" style="margin-top:10px"
+      <div class="console" id="diagView" style="margin-top:10px;user-select:text;-webkit-user-select:text"
         aria-label="诊断信息">点「刷新诊断」查看</div>
     </div>
     <div class="card pad">
@@ -737,6 +785,7 @@ function renderStatus(error){
   setSwitch("#swDot", "set-dot", !!state.block_dot);
   setSwitch("#swTcpStrict", "set-tcp-strict", !!state.tcp_strict);
   setSwitch("#swLog", "set-log", !!state.log);
+  setSwitch("#swWechatAd", "set-wechat-ad", state.wechat_ad !== 0);
   setSwitch("#swNx", "set-response", state.response === "nxdomain");
   $("#respDesc").textContent = state.response === "nxdomain"
     ? "返回 NXDOMAIN" : "返回 0.0.0.0 / ::";
@@ -1069,6 +1118,27 @@ $("#sourcesText").addEventListener("input", () => { editorDirty.sources = true; 
 };
 themeLabel();
 
+/* 界面风格五套：点击瞬间切换，localStorage + ctl config 双持久化 */
+const UI_STYLES = ["jade","material","miuix","aurora","glass"];
+function applyStyle(name, persist){
+  if (UI_STYLES.indexOf(name) < 0) name = "glass";
+  document.documentElement.dataset.style = name;
+  document.querySelectorAll("[data-style-opt]").forEach(b => {
+    const on = b.dataset.styleOpt === name;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  if (persist){
+    try { localStorage.setItem("ml-style", name); } catch(e){}
+    if (hasBridge()) ctl("set-ui-style " + name).catch(() => {});
+  }
+}
+document.querySelectorAll("[data-style-opt]").forEach(b => {
+  b.onclick = () => { applyStyle(b.dataset.styleOpt, true);
+    toast("已切换界面风格"); log("界面风格: " + b.dataset.styleOpt); };
+});
+applyStyle(document.documentElement.dataset.style || "glass", false);
+
 $("#btnToggle").onclick = () => {
   const target = !state.running;
   act(target ? "start" : "stop", target ? "已启动" : "已停止", {
@@ -1133,7 +1203,7 @@ const NET_LABELS = {wifi:"仅 WiFi 更新", mobile:"仅流量更新", both:"WiFi
 function renderNetMode(){
   const mode = NET_LABELS[state.update_network] ? state.update_network : "wifi";
   $("#netModeLabel").textContent = NET_LABELS[mode];
-  document.querySelectorAll(".netopt").forEach(b => {
+  document.querySelectorAll(".netopt[data-net]").forEach(b => {
     const on = b.dataset.net === mode;
     b.classList.toggle("active", on);
     b.setAttribute("aria-checked", on ? "true" : "false");
@@ -1144,7 +1214,7 @@ $("#btnNetMode").onclick = () => {
   const open = box.classList.toggle("open");
   $("#btnNetMode").setAttribute("aria-expanded", open ? "true" : "false");
 };
-document.querySelectorAll(".netopt").forEach(b => b.onclick = async () => {
+document.querySelectorAll(".netopt[data-net]").forEach(b => b.onclick = async () => {
   const mode = b.dataset.net;
   $("#netOptions").classList.remove("open");
   $("#btnNetMode").setAttribute("aria-expanded", "false");
@@ -1178,6 +1248,9 @@ $("#swDot").onchange = e => {
 $("#swTcpStrict").onchange = e => switchAct(e.target,
   "set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存",
   v => { state.tcp_strict = v ? 1 : 0; });
+$("#swWechatAd").onchange = e => switchAct(e.target,
+  "set-wechat-ad " + (e.target.checked?1:0), "微信广告加强已保存",
+  v => { state.wechat_ad = v ? 1 : 0; });
 $("#swLog").onchange = e => {
   if (e.target.checked) toast("日志将记录全部查询域名，只存本机，排查完记得关");
   switchAct(e.target, "set-log " + (e.target.checked?1:0), "日志设置已保存",
@@ -1401,6 +1474,7 @@ async function loadDiag(){
   }
   if (!hasBridge()){
     view.textContent = lines.join("\n") + "\n预览模式：管理器内显示真实日志。";
+    window.__diagText = view.textContent;
     return;
   }
   try {
@@ -1413,7 +1487,16 @@ async function loadDiag(){
       "，boot_completed=" + d.boot_completed);
     lines.push("档位/范围: " + d.profile + " / " + d.scope);
     lines.push("本地图标缓存: " + d.meta_state + "，名称 " + d.meta_lines +
-      " 条，图标 " + d.meta_icons + " 个");
+      " 条，图标 " + d.meta_icons + " 个，自动生成=" +
+      (d.meta_autogen ? "开" : "关（官方 API 主路）"));
+    const startedTxt = d.engine_started ?
+      new Date(d.engine_started * 1000).toLocaleString() : "（无）";
+    lines.push("引擎期望: " + (d.desired || "（未设置）") +
+      "，看护 pid=" + (d.watchdog_pid || 0) +
+      "，引擎启动时刻: " + startedTxt +
+      "，看护拉起次数: " + (d.engine_restarts || 0));
+    lines.push("--- engine.exit（最近退出原因）---");
+    lines.push(dec(d.last_exit));
     if (d.tools) lines.push("工具:" + d.tools);
     lines.push("--- service.log（自启）---");
     lines.push(dec(d.service_log));
@@ -1425,9 +1508,55 @@ async function loadDiag(){
     lines.push("ctl diag 失败：" + (e.message || e));
   }
   view.textContent = lines.join("\n");
+  window.__diagText = view.textContent;
 }
 $("#btnDiag").onclick = loadDiag;
+$("#btnDiagCopy").onclick = async () => {
+  if (!window.__diagText) await loadDiag();
+  const finalText = window.__diagText || $("#diagView").textContent || "";
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(finalText);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = finalText;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    toast("已复制全部诊断内容");
+    log("已复制诊断内容（" + finalText.length + " 字符）");
+  } catch(e){
+    toast("复制失败，请长按诊断文本手动复制");
+  }
+};
 
+$("#btnSelfcheck").onclick = async () => {
+  const view = $("#diagView");
+  view.textContent = "自检中…（约 3 秒）";
+  try {
+    const d = await ctl("selfcheck");
+    const lines = [];
+    lines.push("=== 一键自检 ===");
+    lines.push("引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
+    lines.push("拦截链: IPv4=" + d.ipv4_active + "，IPv6=" + d.ipv6_active);
+    lines.push("期望/看护: desired=" + (d.desired || "未设置") + "，看护 pid=" + d.watchdog_pid);
+    lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked +
+      "，自检期间增量: 查询 +" + d.queries_delta + "，拦截 +" + d.blocked_delta);
+    lines.push("档位: " + d.profile + "，微信广告加强: " + (d.wechat_ad ? "开" : "关"));
+    lines.push("域名判定: " + d.checks);
+    lines.push(d.running && d.ready && (d.ipv4_active || d.ipv6_active)
+      ? "结论: 规则正在工作。广告仍出现多为应用缓存/DoH/第一方域名下发。"
+      : "结论: 规则未在工作，先点首页启动，再自检。");
+    view.textContent = lines.join("\n");
+    window.__diagText = view.textContent;
+    log("一键自检完成");
+  } catch(e){
+    view.textContent = "自检失败：" + (e.message || e);
+  }
+};
 refresh().then(() => {
   if (previewMode) log("预览模式（未连接引擎，显示的是演示数据）");
   else log("已读取引擎状态");

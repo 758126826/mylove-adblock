@@ -110,9 +110,9 @@ else
     done
     [ "$started" = "1" ] || slog "自启重试约10分钟均失败，可在 WebUI 手动启动；原因见上与 engine.log"
 fi
-# 应用名称/图标缓存预热（兜底路径）：get-apps 发现缓存失效会自动
-# 后台生成；主路走 WebUI 官方 API，此预热只为兜底。不阻塞开机。
-( sleep 25; sh "$MODDIR/ctl.sh" get-apps >/dev/null 2>&1 ) >/dev/null 2>&1 </dev/null &
+# v1.6：不再开机预热 app_process 图标缓存。官方 API 主路已真机
+# 验证通（459 包），辅助程序断言崩溃 rc=134，自动跑只耗电刷日志。
+# 兜底代码保留，ML_META_AUTOGEN=1 或手动 gen-apps-meta 才生成。
 # 自动同步全量规则：后台低频复查（每 6 小时），不阻塞开机；
 # 网络模式（仅WiFi/仅流量/WiFi+流量）与24小时间隔在 ctl sync-auto
 # 内判断，跳过不算完成、连 WiFi 后下轮自动补上；模块禁用/卸载即停。
