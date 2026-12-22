@@ -8,6 +8,12 @@
 /* 深浅色：手动选择优先（localStorage 记住），未选时跟随系统 */
 try{ var _t = localStorage.getItem("ml-theme");
   if (_t === "light" || _t === "dark") document.documentElement.dataset.theme = _t;
+  var _c = JSON.parse(localStorage.getItem("ml-colors") || "{}");
+  var _r = document.documentElement.style;
+  if (_c.on) { _r.setProperty("--user-on", _c.on); _r.setProperty("--user-on2", _c.on2 || _c.on); }
+  if (_c.off) _r.setProperty("--user-off", _c.off);
+  if (_c.accent) { _r.setProperty("--pink", _c.accent); _r.setProperty("--pink2", _c.accent2 || _c.accent); }
+  if (_c.ambient) _r.setProperty("--ambient", _c.ambient);
   var _s = localStorage.getItem("ml-style");
   document.documentElement.dataset.style =
     ["jade","material","miuix","aurora","glass"].indexOf(_s) >= 0 ? _s : "glass";
@@ -113,10 +119,10 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 .row .t{font-weight:700;font-size:14px}.row .d{color:var(--muted);font-size:12px;margin-top:1px}
 .switch{position:relative;width:50px;height:29px;flex:none}
 .switch input{opacity:0;width:0;height:0}
-.switch i{position:absolute;inset:0;border-radius:99px;background:var(--pink-soft);transition:.2s;cursor:pointer}
+.switch i{position:absolute;inset:0;border-radius:99px;background:var(--user-off,var(--pink-soft));transition:.2s;cursor:pointer;box-shadow:inset 0 1px 3px rgba(0,0,0,.18)}
 .switch i:before{content:"";position:absolute;width:23px;height:23px;border-radius:50%;
   background:#fff;top:3px;left:3px;transition:.2s;box-shadow:0 2px 6px rgba(0,0,0,.2)}
-.switch input:checked + i{background:linear-gradient(135deg,var(--pink),var(--pink2))}
+.switch input:checked + i{background:linear-gradient(135deg,var(--user-on,var(--pink)),var(--user-on2,var(--pink2)))}
 .switch input:checked + i:before{transform:translateX(21px)}
 .switch input:disabled + i{opacity:.45;cursor:not-allowed}
 .netpick{flex:none;display:flex;align-items:center;gap:6px;padding:9px 14px;
@@ -179,11 +185,12 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .check-result .pass{color:var(--green);font-weight:800}
 .check-result code{font:12px ui-monospace,Menlo,monospace;word-break:break-all}
 /* 底部导航 */
-nav{position:fixed;left:50%;transform:translateX(-50%);
-  bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;gap:4px;
+nav{position:fixed;left:50%;transform:translateX(-50%);width:max-content;
+  max-width:calc(100vw - 20px);
+  bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:4px;
   padding:5px;border-radius:99px;background:var(--card);border:1px solid var(--line);
-  box-shadow:var(--shadow);backdrop-filter:blur(16px);z-index:50;pointer-events:auto}
-nav button{border-radius:99px;padding:12px 16px;min-height:48px;background:transparent;
+  box-shadow:var(--shadow);backdrop-filter:blur(12px);z-index:50;pointer-events:auto}
+nav button{border-radius:99px;padding:11px 15px;min-height:46px;background:transparent;
   white-space:nowrap;font-size:13.5px;touch-action:manipulation}
 nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
   box-shadow:0 6px 16px rgba(231,84,128,.3)}
@@ -215,11 +222,11 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 :root[data-style="glass"]{--bg:#f7eef7;--orb:#ffc9d9;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(250,240,250,.94);--text:#241536;--muted:#55406e;--line:rgba(109,40,217,.16);--pink:#c2185b;--pink2:#7c3aed;--pink-soft:rgba(194,24,91,.10);--shadow:0 14px 34px rgba(76,29,149,.16),inset 0 1px 0 rgba(255,255,255,.95);--radius:26px}
 :root[data-style="glass"][data-theme="dark"]{--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}}
-:root[data-style="glass"] body{background:radial-gradient(560px 380px at -12% -10%,rgba(255,92,140,.55),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%) fixed}
-:root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(560px 380px at -12% -10%,rgba(255,64,120,.38),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}
-@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(560px 380px at -12% -10%,rgba(255,64,120,.38),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}}
+:root[data-style="glass"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,92,140,.55)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%) fixed}
+:root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}}
 /* 玻璃面：近不透明底 + 顶部 1px 亮边 + 右上边缘镜面弧（不盖文字） */
-:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice,:root[data-style="glass"] nav{position:relative;overflow:hidden;border-radius:26px;backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35)}
+:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{position:relative;overflow:hidden;border-radius:26px;backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25)}
 :root[data-style="glass"] .hero:before,:root[data-style="glass"] .card:before,:root[data-style="glass"] .choice:before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.55) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.20),transparent 22%)}
 :root[data-style="glass"][data-theme="dark"] .hero:before,:root[data-style="glass"][data-theme="dark"] .card:before,:root[data-style="glass"][data-theme="dark"] .choice:before{background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.32) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.10),transparent 22%)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .hero:before,:root[data-style="glass"]:not([data-theme="light"]) .card:before,:root[data-style="glass"]:not([data-theme="light"]) .choice:before{background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.32) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.10),transparent 22%)}}
@@ -227,8 +234,11 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 :root[data-style="glass"] .metric{border-radius:20px}
 :root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button{border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 8px 20px rgba(76,29,149,.18)}
 :root[data-style="glass"] #btnSync,:root[data-style="glass"] .btns button.primary,:root[data-style="glass"] nav button.active{background:linear-gradient(135deg,#e65100 0%,#d63a00 48%,#c2185b 100%);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 10px 24px rgba(214,58,0,.35)}
+:root[data-style="glass"] nav{border-radius:999px;overflow:hidden;
+  backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25);
+  box-shadow:0 16px 38px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.35)}
 :root[data-style="glass"] .choice.active{border-color:var(--pink)}
-:root[data-style="glass"] .switch input:checked + i{background:linear-gradient(135deg,#e65100,#d63a00 55%,#c2185b)}
+:root[data-style="glass"] .switch input:checked + i{background:linear-gradient(135deg,var(--user-on,#e65100),var(--user-on2,#c2185b))}
 :root[data-style="glass"] .switch i:before{background:radial-gradient(95% 95% at 32% 22%,#ffffff 0%,#fff7f8 55%,#ffd9e2 100%)}
 
 /* ===== v1.8 紧凑设置行 + 下拉菜单（照 SukiSU Nova 设置页形态） ===== */
@@ -259,6 +269,34 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 .pickopt.active .tick{visibility:visible}
 .row .grow{flex:1;min-width:0}
 #scopeRowNote{white-space:nowrap;flex:none}
+/* v2.0 设置图标：内联 SVG 线性图标 + 彩色渐变底衬 */
+.chip{color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 14px rgba(0,0,0,.18)}
+.chip svg{width:21px;height:21px;fill:none;stroke:#fff;stroke-width:1.9;
+  stroke-linecap:round;stroke-linejoin:round}
+.chip[data-tone="orange"]{background:linear-gradient(145deg,#ff9a3d,#e65100 55%,#c2185b)}
+.chip[data-tone="violet"]{background:linear-gradient(145deg,#c4b5fd,#7c3aed 60%,#5b21b6)}
+.chip[data-tone="blue"]{background:linear-gradient(145deg,#7dd3fc,#1e88e5 60%,#1565c0)}
+.chip[data-tone="pink"]{background:linear-gradient(145deg,#f9a8c9,#e75480 60%,#c2185b)}
+.chip[data-tone="teal"]{background:linear-gradient(145deg,#5eead4,#0d9488 60%,#0f766e)}
+.chip[data-tone="green"]{background:linear-gradient(145deg,#86efac,#16a34a 60%,#15803d)}
+.chip[data-tone="amber"]{background:linear-gradient(145deg,#fcd34d,#d97706 60%,#b45309)}
+.chip[data-tone="slate"]{background:linear-gradient(145deg,#a5b4fc,#6366f1 60%,#4338ca)}
+.card h2{display:flex;align-items:center;gap:9px}
+.card h2 .chip{width:32px;height:32px;border-radius:10px;flex:none}
+.card h2 .chip svg{width:18px;height:18px}
+/* v2.0 颜色设置：紧凑行 + 展开色板 */
+.color-dot{width:22px;height:22px;border-radius:50%;flex:none;
+  border:2px solid rgba(255,255,255,.85);box-shadow:0 2px 8px rgba(0,0,0,.25),inset 0 1px 2px rgba(255,255,255,.6)}
+.palette{display:none;flex-wrap:wrap;gap:10px;padding:2px 0 16px 53px}
+.palette.open{display:flex}
+.swatch{width:40px;height:40px;border-radius:50%;flex:none;position:relative;
+  border:2px solid rgba(255,255,255,.8);box-shadow:0 4px 12px rgba(0,0,0,.22),inset 0 2px 4px rgba(255,255,255,.55)}
+.swatch.active{outline:2.5px solid var(--pink);outline-offset:2.5px}
+.swatch .tick{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+  color:#fff;font-weight:900;font-size:15px;text-shadow:0 1px 4px rgba(0,0,0,.55)}
+.swatch.active .tick{display:flex}
+@media (prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation:none!important;transition:none!important}}
 .wrap{padding-top:18px}
 .hero{padding:22px}
 .sec-head{margin:22px 2px 10px}
@@ -399,7 +437,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 
   <section class="page" id="page-settings" aria-label="设置">
     <div class="card pad">
-      <h2>域名测试</h2>
+      <h2><span class="chip" data-tone="teal" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></span>域名测试</h2>
       <p>输入域名查当前规则会不会拦、命中哪条。误杀时把域名加 @@ 白名单即可放行
         （后缀匹配：命中父域名时其全部子域名都会被拦）。</p>
       <div style="height:10px"></div>
@@ -412,7 +450,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="check-result" id="checkResult" aria-live="polite"></div>
     </div>
     <div class="card pad">
-      <h2>自定义规则</h2>
+      <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/><circle cx="18.5" cy="18" r="2.4"/></svg></span>自定义规则</h2>
       <p>一行一个域名；@@ 开头为白名单（压过普通黑名单；极少数上游 $important 黑名单除外）；也支持 hosts 格式（0.0.0.0 域名）。轻量/全量两档都生效。</p>
       <div class="errbox" id="customErr" style="display:none"></div>
       <textarea id="customText" spellcheck="false" aria-label="自定义规则编辑框"
@@ -420,11 +458,11 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="btns"><button class="primary" id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button></div>
     </div>
     <div class="card">
-      <div class="setrow"><span class="chip" aria-hidden="true">⏻</span>
+      <div class="setrow"><span class="chip" data-tone="orange" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></svg></span>
         <div class="grow"><div class="t">开机自启</div>
         <div class="d">重启后自动启动引擎（轻量规则）。关掉后升级也不会强行打开。</div></div>
         <label class="switch"><input type="checkbox" id="swAutostart" data-act aria-label="开机自启"><i></i></label></div>
-      <div class="setrow"><span class="chip" aria-hidden="true">◧</span>
+      <div class="setrow"><span class="chip" data-tone="violet" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg></span>
         <div class="grow"><div class="t">界面风格</div>
         <div class="d">选择应用的界面风格，深浅色在右上角切换</div></div>
         <div class="pickwrap">
@@ -440,12 +478,41 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
           </div>
         </div></div>
     </div>
+    <div class="card">
+      <div class="setrow"><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3c3.5 4.2 6 7.6 6 10.5a6 6 0 1 1-12 0C6 10.6 8.5 7.2 12 3z"/><circle cx="9.5" cy="14" r="1.4"/><circle cx="14.5" cy="11" r="1.2"/></svg></span>
+        <div class="grow"><div class="t">界面颜色</div>
+        <div class="d">分别选开启、未开启、强调与氛围颜色，点击色块瞬间生效并记住</div></div></div>
+      <div class="setrow"><span class="color-dot" id="dot-on" aria-hidden="true"></span>
+        <div class="grow"><div class="t">开启状态颜色</div>
+        <div class="d">开关打开时的颜色</div></div>
+        <button type="button" class="pickbtn" data-color-pick="on" aria-expanded="false"
+          aria-label="选择开启状态颜色"><span class="cur" id="label-on">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
+      <div class="palette" id="palette-on" role="radiogroup" aria-label="开启状态颜色色板"></div>
+      <div class="setrow"><span class="color-dot" id="dot-off" aria-hidden="true"></span>
+        <div class="grow"><div class="t">未开启状态颜色</div>
+        <div class="d">开关关闭时的轨道颜色</div></div>
+        <button type="button" class="pickbtn" data-color-pick="off" aria-expanded="false"
+          aria-label="选择未开启状态颜色"><span class="cur" id="label-off">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
+      <div class="palette" id="palette-off" role="radiogroup" aria-label="未开启状态颜色色板"></div>
+      <div class="setrow"><span class="color-dot" id="dot-accent" aria-hidden="true"></span>
+        <div class="grow"><div class="t">强调色</div>
+        <div class="d">按钮、选中态与重点文字的颜色</div></div>
+        <button type="button" class="pickbtn" data-color-pick="accent" aria-expanded="false"
+          aria-label="选择强调色"><span class="cur" id="label-accent">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
+      <div class="palette" id="palette-accent" role="radiogroup" aria-label="强调色色板"></div>
+      <div class="setrow"><span class="color-dot" id="dot-ambient" aria-hidden="true"></span>
+        <div class="grow"><div class="t">背景氛围色</div>
+        <div class="d">背景光晕的颜色</div></div>
+        <button type="button" class="pickbtn" data-color-pick="ambient" aria-expanded="false"
+          aria-label="选择背景氛围色"><span class="cur" id="label-ambient">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
+      <div class="palette" id="palette-ambient" role="radiogroup" aria-label="背景氛围色色板"></div>
+    </div>
     <div class="card pad">
-      <h2>规则更新源</h2>
+      <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
       <p>格式：名称|地址|类型。同步只更新全量规则，轻量规则离线内置、零流量。
         自有服务器清单带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用；
         上游公共源为 HTTPS 回退。</p>
-      <div class="setrow"><span class="chip" aria-hidden="true">↻</span>
+      <div class="setrow"><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5a7 7 0 0 1 12-4.6"/><path d="M19 11.5a7 7 0 0 1-12 4.6"/><path d="M17.5 3v5h-5"/><path d="M6.5 21v-5h5"/></svg></span>
         <div class="grow"><div class="t">自动更新网络</div>
         <div class="d">自动更新在所选网络下进行；手动点同步不受限。全量包约 1.8MB，先拉几百字节清单比对，无变化不下载。</div></div>
         <div class="pickwrap">
@@ -471,7 +538,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       </div>
     </div>
     <div class="card pad">
-      <h2>流量日志查看</h2>
+      <h2><span class="chip" data-tone="amber" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg></span>流量日志查看</h2>
       <p>日志含全部查询域名，属隐私信息，只存本机。排查完建议关掉流量日志开关。</p>
       <div class="btns">
         <button id="btnViewLog" data-act aria-label="查看流量日志">查看日志</button>
@@ -480,7 +547,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="console" id="logView" aria-label="流量日志内容"></div>
     </div>
     <div class="card pad">
-      <h2>诊断（出问题截图发我）</h2>
+      <h2><span class="chip" data-tone="green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg></span>诊断（出问题截图发我）</h2>
       <p>自启、应用图标/名称、引擎状态的真实检测结果与日志尾部。
         重启后没自启、图标不显示时，打开这里截图即可定位。</p>
       <div class="btns">
@@ -492,7 +559,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         aria-label="诊断信息">点「刷新诊断」查看</div>
     </div>
     <div class="card pad">
-      <h2>说明与盲区（实话）</h2>
+      <h2><span class="chip" data-tone="slate" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="#fff"/></svg></span>说明与盲区（实话）</h2>
       <p>守护进程异常时自动放行不断网。救砖：开机第一屏后连按音量下键 3 次进安全模式，禁用本模块。</p>
       <p style="margin-top:8px">本引擎只拦普通 DNS（UDP/TCP 53），以下通道拦不到，开启后去广告会基本失效：</p>
       <p style="margin-top:6px">· <b>DoT 私人 DNS</b>（853 端口）：可开上方「阻止 DoT」开关，但会断私人 DNS；<br>
@@ -744,6 +811,14 @@ async function refreshInner(){
       if (pending.has("scope")) fresh.scope = state.scope;
       if (pending.has("netmode")) fresh.update_network = state.update_network;
       state = fresh;
+      if (fresh.ui_colors && !localStorage.getItem("ml-colors")){
+        const parsed = {};
+        String(fresh.ui_colors).split(",").forEach(kv => {
+          const m = kv.match(/^(on|off|accent|ambient)=(#[0-9a-fA-F]{6})$/);
+          if (m) parsed[m[1]] = m[2].toLowerCase(); });
+        if (Object.keys(parsed).length && typeof applyColors === "function"){
+          uiColors = parsed; applyColors(false); }
+      }
     }
     catch(e){
       /* 管理器内 ctl 失败：显示真实错误，绝不填假守护数据 */
@@ -1163,6 +1238,7 @@ $("#btnTheme").onclick = () => {
   if (next) document.documentElement.dataset.theme = next;
   else delete document.documentElement.dataset.theme;
   themeLabel();
+  if (typeof applyColors === "function") applyColors(false);
 $("#customText").addEventListener("input", () => { editorDirty.custom = true; });
 $("#customText2").addEventListener("input", () => { editorDirty.custom2 = true; });
 $("#sourcesText").addEventListener("input", () => { editorDirty.sources = true; });
@@ -1209,6 +1285,116 @@ document.querySelectorAll("[data-style-opt]").forEach(b => {
     toast("已切换界面风格"); log("界面风格: " + b.dataset.styleOpt); };
 });
 applyStyle(document.documentElement.dataset.style || "glass", false);
+/* v2.0 界面颜色：开启/未开启/强调/氛围四色，精选色板点击瞬间生效，
+   localStorage + ctl config 双持久化；对比度守卫自动调文字/强调明暗。 */
+const COLOR_PALETTES = {
+  on: [["默认",""],["爱心橙红","#d63a00"],["嫩粉","#e75480"],["玫红","#c2185b"],
+       ["翡翠绿","#0f9d63"],["天空蓝","#1e88e5"],["紫罗兰","#7c3aed"],
+       ["青碧","#0d9488"],["琥珀","#d97706"]],
+  off: [["默认",""],["雾灰紫","#8b7d9b"],["蓝灰","#7d8aa0"],["粉灰","#b08a96"],
+        ["青灰","#7a948f"],["暖灰","#9a8a80"],["深灰","#4b5563"],["浅银","#c3cad4"]],
+  accent: [["默认",""],["嫩粉","#e75480"],["爱心橙红","#d63a00"],["玫红","#c2185b"],
+       ["紫罗兰","#7c3aed"],["天空蓝","#1e88e5"],["翡翠绿","#0f9d63"],
+       ["青碧","#0d9488"],["琥珀","#b45309"]],
+  ambient: [["默认",""],["粉紫","#c084fc"],["嫩粉","#f9a8c9"],["天空蓝","#7dd3fc"],
+       ["青碧","#5eead4"],["琥珀","#fcd34d"],["爱心橙","#fdba74"],["紫罗兰","#a78bfa"]]
+};
+let uiColors = {};
+try { uiColors = JSON.parse(localStorage.getItem("ml-colors") || "{}") || {}; } catch(e){ uiColors = {}; }
+function hexRgb(h){ const n = parseInt(h.slice(1), 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function lum(h){ const c = hexRgb(h).map(v => { v /= 255;
+  return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); });
+  return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; }
+function contrast(a, b){ const x = lum(a), y = lum(b);
+  return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }
+function mixHex(h, target, t){ const a = hexRgb(h), b = hexRgb(target);
+  return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * t)
+    .toString(16).padStart(2, "0")).join(""); }
+function isDarkNow(){ const t = document.documentElement.dataset.theme;
+  return t === "dark" || (t !== "light" &&
+    window.matchMedia && matchMedia("(prefers-color-scheme:dark)").matches); }
+/* 对比度守卫：强调色作文字时与卡面对比不足 4.5 就向黑/白调到够 */
+function guardAccent(h){ const bg = isDarkNow() ? "#241536" : "#ffffff";
+  let out = h, guard = 0;
+  while (contrast(out, bg) < 4.5 && guard++ < 24)
+    out = mixHex(out, isDarkNow() ? "#ffffff" : "#000000", .08);
+  return out; }
+function onAccentText(h){ return contrast(h, "#ffffff") >= contrast(h, "#1a1025")
+  ? "#ffffff" : "#1a1025"; }
+window.__mlContrast = contrast;
+function applyColors(persist){
+  const r = document.documentElement.style;
+  const set = (k, v) => v ? r.setProperty(k, v) : r.removeProperty(k);
+  if (uiColors.on){ uiColors.on2 = mixHex(uiColors.on, "#ffffff", .22);
+    set("--user-on", uiColors.on); set("--user-on2", uiColors.on2); }
+  else { delete uiColors.on2; set("--user-on", ""); set("--user-on2", ""); }
+  set("--user-off", uiColors.off || "");
+  if (uiColors.accent){ const g = guardAccent(uiColors.accent);
+    uiColors.accent2 = mixHex(g, "#ffffff", .25);
+    set("--pink", g); set("--pink2", uiColors.accent2);
+    set("--on-accent", onAccentText(g)); }
+  else { delete uiColors.accent2; set("--pink", ""); set("--pink2", "");
+    set("--on-accent", ""); }
+  if (uiColors.ambient){ const a = hexRgb(uiColors.ambient);
+    set("--ambient", "rgba(" + a[0] + "," + a[1] + "," + a[2] + "," +
+      (isDarkNow() ? ".38" : ".5") + ")");
+    set("--orb", uiColors.ambient); }
+  else { set("--ambient", ""); set("--orb", ""); }
+  for (const key of Object.keys(COLOR_PALETTES)){
+    const cur = uiColors[key] || "";
+    const hit = COLOR_PALETTES[key].find(x => x[1] === cur);
+    const lab = $("#label-" + key), dot = $("#dot-" + key);
+    if (lab) lab.textContent = hit ? hit[0] : (cur || "默认");
+    if (dot) dot.style.background = cur ||
+      "linear-gradient(135deg,#f7a8b8,#c4b5fd,#7dd3fc)";
+    document.querySelectorAll("#palette-" + key + " .swatch").forEach(b => {
+      const on = (b.dataset.colorVal || "") === cur;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false"); });
+  }
+  if (persist){
+    try { localStorage.setItem("ml-colors", JSON.stringify(uiColors)); } catch(e){}
+    if (hasBridge()){
+      const parts = ["on","off","accent","ambient"]
+        .map(k => k + "=" + (uiColors[k] || "default")).join(",");
+      ctl("set-ui-colors " + parts).catch(() => {});
+    }
+  }
+}
+for (const key of Object.keys(COLOR_PALETTES)){
+  const box = $("#palette-" + key);
+  if (!box) continue;
+  for (const [name, val] of COLOR_PALETTES[key]){
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "swatch"; b.dataset.colorVal = val;
+    b.setAttribute("role", "radio"); b.setAttribute("aria-checked", "false");
+    b.setAttribute("aria-label", name);
+    b.title = name;
+    b.style.background = val ||
+      "linear-gradient(135deg,#f7a8b8,#c4b5fd,#7dd3fc)";
+    b.innerHTML = '<span class="tick">✓</span>';
+    b.onclick = () => {
+      if (val) uiColors[key] = val; else delete uiColors[key];
+      applyColors(true);
+      log("界面颜色 " + key + ": " + name);
+    };
+    box.appendChild(b);
+  }
+}
+document.querySelectorAll("[data-color-pick]").forEach(btn => {
+  btn.onclick = () => {
+    const box = $("#palette-" + btn.dataset.colorPick);
+    const willOpen = !box.classList.contains("open");
+    document.querySelectorAll(".palette.open").forEach(x => x.classList.remove("open"));
+    document.querySelectorAll("[data-color-pick]").forEach(x =>
+      x.setAttribute("aria-expanded", "false"));
+    if (willOpen){ box.classList.add("open");
+      btn.setAttribute("aria-expanded", "true"); }
+  };
+});
+applyColors(false);
+
 
 $("#btnToggle").onclick = () => {
   const target = !state.running;

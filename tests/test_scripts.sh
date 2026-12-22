@@ -128,7 +128,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v1.9' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v2.0' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -513,7 +513,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v1.9' || fail "customize banner: $out"
+echo "$out" | grep -q 'v2.0' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -741,14 +741,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v1.9' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=12' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v2.0' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=13' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v1.9/versionCode 12、签名注释、无原作者标识"
+ok "v2.0/versionCode 13、签名注释、无原作者标识"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -831,7 +831,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v1.9' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v2.0' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----

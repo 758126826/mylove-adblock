@@ -45,7 +45,7 @@
 
 #include "vendor/ed25519_verify.c"
 
-#define ML_VERSION "1.9"
+#define ML_VERSION "2.0"
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
 #define RULES_FILE_MAX (32u * 1024u * 1024u) /* hard cap per rules file */
@@ -1168,10 +1168,21 @@ static void on_crash_signal(int sig, siginfo_t *info, void *uctx) {
     raise(sig);
     _exit(128 + sig);
 }
+/* v2.0 耗电优化：信号自管道。旧版 epoll_wait 5s 超时兜底查信号
+ * 标志，空闲也每 5 秒唤醒一次（17280 次/天）。改自管道后信号
+ * 写一字节唤醒 epoll，空闲无限等待零唤醒；管道建失败才退回
+ * 5s 超时兜底，功能不降级。 */
+static volatile sig_atomic_t g_sigpipe_w = -1;
+static int g_sigpipe_r = -1;
 static void on_signal(int sig) {
     if (sig == SIGUSR2) g_reload = 1;
     else if (sig == SIGUSR1) g_stats = 1;
     else { g_stop_sig = sig; g_stop = 1; }
+    if (g_sigpipe_w >= 0) {
+        char b = (char)sig;
+        ssize_t r = write((int)g_sigpipe_w, &b, 1);
+        (void)r; /* 管道满说明已有待处理信号，标志位已置，无需再写 */
+    }
 }
 static void path_join(char *out, size_t sz, const char *dir, const char *name) {
     snprintf(out, sz, "%s/%s", dir, name);
@@ -1800,6 +1811,15 @@ static int make_epoll(Daemon *d) {
     struct epoll_event ev; memset(&ev, 0, sizeof(ev));
     ev.events = EPOLLIN; ev.data.fd = d->nl_sock;
     if (epoll_ctl(ep, EPOLL_CTL_ADD, d->nl_sock, &ev) < 0) { close(ep); return -1; }
+    if (g_sigpipe_r >= 0) {
+        struct epoll_event sev; memset(&sev, 0, sizeof(sev));
+        sev.events = EPOLLIN; sev.data.fd = g_sigpipe_r;
+        if (epoll_ctl(ep, EPOLL_CTL_ADD, g_sigpipe_r, &sev) < 0) {
+            /* 自管道加不进 epoll：关掉它，退回超时兜底，不退出 */
+            close(g_sigpipe_r); g_sigpipe_r = -1;
+            close((int)g_sigpipe_w); g_sigpipe_w = -1;
+        }
+    }
     return ep;
 }
 static void reopen_raw(Daemon *d) {
@@ -1873,6 +1893,12 @@ static int run_daemon(const char *data_dir, int daemonize) {
     unlink(readypath); /* stale ready from a previous run */
     /* neutral process name, no module identifier */
     prctl(PR_SET_NAME, "dns_guard", 0, 0, 0);
+    {   /* 信号自管道（在装 handler 前建好，handler 才能写） */
+        int fds[2];
+        if (pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0) {
+            g_sigpipe_r = fds[0]; g_sigpipe_w = fds[1];
+        }
+    }
     struct sigaction sa; memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal; /* no SA_RESTART: recvmsg wakes on signal */
     signal(SIGHUP, SIG_IGN); /* v1.6：HUP 不再杀/重载引擎，重载走 USR2 */
@@ -1946,10 +1972,10 @@ static int run_daemon(const char *data_dir, int daemonize) {
         if (g_stats) { g_stats = 0; daemon_write_state(&d); }
         if (g_reload || g_stats) continue; /* 重载期间到的信号不吞 */
         struct epoll_event events[4];
-        /* 5s 超时兜底复查信号标志（信号在重载/批处理期间到达时
-         * 不会再唤醒 epoll）；平时仍事件驱动，耗电可忽略 */
+        /* 自管道在位时无限等待：包或信号才唤醒，空闲零唤醒；
+         * 管道不可用才退回 5s 超时兜底查信号标志。 */
         g_stage = STAGE_EPOLL;
-        int n = epoll_wait(ep, events, 4, 5000);
+        int n = epoll_wait(ep, events, 4, g_sigpipe_r >= 0 ? -1 : 5000);
         if (n < 0) {
             if (errno == EINTR) continue;
             /* v1.7 永生：epoll 出错绝不退出。记录、重建 epoll、
@@ -1972,6 +1998,11 @@ static int run_daemon(const char *data_dir, int daemonize) {
             continue;
         }
         for (int i = 0; i < n; i++) {
+            if (events[i].data.fd == g_sigpipe_r) {
+                char drain[64];
+                while (read(g_sigpipe_r, drain, sizeof(drain)) > 0) {}
+                continue; /* 信号标志在循环顶处理 */
+            }
             int enobufs_streak = 0;
             for (;;) {
                 g_stage = STAGE_RECV;

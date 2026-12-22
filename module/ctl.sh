@@ -725,7 +725,7 @@ cmd_status() {
         esac
         top=$(state_raw top)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","tencent_ad":%s,"wechat_ad":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","tencent_ad":%s,"wechat_ad":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
@@ -739,6 +739,7 @@ cmd_status() {
         "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)" \
         "$(cfg_bool autostart 1)" \
         "$(cfg_enum ui_style glass jade material miuix aurora glass)" \
+        "$(cfg_get ui_colors "" | grep -E '^((on|off|accent|ambient)=(#[0-9a-fA-F]{6}|default),?)+$' || true)" \
         "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" \
         "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")"
 }
@@ -1208,6 +1209,13 @@ case "$1" in
                 ensure_defaults; cfg_set ui_style "$2"; echo '{"ok":true}' ;;
             *) echo '{"ok":false}'; exit 1 ;;
         esac
+        ;;
+    set-ui-colors)
+        # v2.0 界面颜色持久化：on/off/accent/ambient=#rrggbb|default 逗号分隔，严格校验
+        if echo "$2" | grep -Eq '^((on|off|accent|ambient)=(#[0-9a-fA-F]{6}|default),?)+$' \
+           && [ "${#2}" -le 80 ]; then
+            ensure_defaults; cfg_set ui_colors "$2"; echo '{"ok":true}'
+        else echo '{"ok":false}'; exit 1; fi
         ;;
     set-tencent-ad|set-wechat-ad)
         case "$2" in 0|1) ensure_defaults; cfg_set tencent_ad "$2"; cfg_set wechat_ad "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
