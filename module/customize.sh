@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.4"
+ui_print "       My Love 去广告 v3.5"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -25,7 +25,7 @@ chmod 755 "$MODPATH/young_hosts" "$MODPATH/ctl.sh" "$MODPATH/update_rules.sh" \
 # v2.7 移除管理器 ▶ 按钮：升级时清掉旧版残留 action.sh
 rm -f "$MODPATH/action.sh"
 chmod 644 "$MODPATH/module.prop" "$MODPATH/seed_rules.txt" "$MODPATH/sources.conf" \
-          "$MODPATH/appmeta.dex" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
+          "$MODPATH/appmeta.dex" "$MODPATH/floatmark.dex" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
 chmod 755 "$MODPATH/webroot" 2>/dev/null
 
 if ! "$MODPATH/young_hosts" --version >/dev/null 2>&1; then
@@ -62,6 +62,8 @@ ensure_key block_dot 0
 ensure_key block_doh 1
 ensure_key tcp_strict 0
 ensure_key mp_ad 1
+ensure_key deep_mode 0
+ensure_key float_mark 0
 # v1.4 自启规则：新装/升级默认开机自启；只有用户在 WebUI 主动关过
 # （.autostart_off 标记）才保留关闭。旧配置里残留的 autostart=0
 # （无标记）一律改回 1，修真机「重启后仍已暂停」。

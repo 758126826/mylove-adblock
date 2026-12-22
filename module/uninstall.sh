@@ -56,6 +56,12 @@ if [ -f "$DATA/.sync_loop.pid" ]; then
     rm -f "$DATA/.sync_loop.pid"
 fi
 rm -rf "$DATA/.service_worker.lock.d"
+# v3.5 悬浮标记助手一并停（身份核对防 PID 复用误杀）
+if [ -f "$DATA/floatmark.pid" ]; then
+    f_pid=$(cat "$DATA/floatmark.pid" 2>/dev/null | tr -d ' \r\n')
+    kill_if_identity "$f_pid" "" "FloatMark"
+    rm -f "$DATA/floatmark.pid"
+fi
 sh "$MODDIR/ctl.sh" stop >/dev/null 2>&1
 # ctl 停不掉时兜底杀 daemon（身份校验防 pid 复用）。身份收紧
 # 同 ctl daemon_pid：comm 必须是 dns_guard/young_hosts 且 cmdline

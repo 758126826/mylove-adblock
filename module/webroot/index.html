@@ -557,6 +557,12 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <button id="btnPickDeepApps" aria-label="去应用页选择深度净化应用">选深度应用</button>
         </div></div>
         <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
+      <div class="row"><div><div class="t">悬浮标记（看到广告点一下）</div>
+        <div class="d" id="floatDesc">默认关。打开后屏幕边上出现一个小按钮「标记广告」：在任何应用里看到没拦住的广告，点它，就会把刚才几分钟偷偷连过的地址列出来，点哪个哪个以后就被拦住并记住。不用读屏、不往应用里塞东西。打开时会自动打开流量日志（只存本机，24 小时自动关）。系统不让悬浮时按钮出不来，可到设置页用「刚看到广告」按钮代替。</div>
+        <div class="btns" style="margin-top:8px">
+          <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
+        </div></div>
+        <label class="switch"><input type="checkbox" id="swFloat" data-act aria-label="悬浮标记"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
@@ -782,6 +788,32 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnPickDeepApps2" aria-label="去应用页选择深度净化应用">选深度应用</button>
         <label class="switch"><input type="checkbox" id="swDeep2" data-act aria-label="深度净化就地开关"><i></i></label></div>
       <p style="margin-top:8px"><b>实话：</b>这个开关不会往应用里塞东西，也不开 VPN、不装证书，被发现的可能性增加得很少；但只要手机刷了 root，任何办法都不能保证百分百不被发现，介意就不要开。</p>
+    </div>
+    <div class="card pad" id="floatMarkCard">
+      <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/></svg></span>悬浮标记：看到广告点一下，以后不再来</h2>
+      <p><b>怎么用（照着点）：</b>① 打开下面开关，屏幕边上会出现小按钮「标记广告」（可以拖到顺手的位置）；② 在任何应用里看到没拦住的广告，马上点那个小按钮；③ 它会列出刚才几分钟连过的地址，不认识的、像广告的点「标记拦截」，以后这个地址和它的子地址都会被拦住并记住。标错了去「自定义规则」删掉那一行就行。</p>
+      <p style="margin-top:8px">实话：它靠的是「刚才连过哪些地址」来猜哪个是广告，所以列表里会有正常地址，<b>别乱点认识的</b>（比如微信、支付的地址）。广告卡片本身如果是应用自己画的，标记后素材会被断掉，空位可能还在。悬浮按钮出不来时（系统拦了），用下面这个按钮代替：看到广告后马上回来点它，效果一样。</p>
+      <div class="row" style="margin-top:8px"><div class="grow"><div class="t">悬浮标记开关</div><div class="d" id="floatState">当前状态读取中</div></div>
+        <label class="switch"><input type="checkbox" id="swFloat2" data-act aria-label="悬浮标记就地开关"><i></i></label></div>
+      <div class="btns">
+        <button id="btnMarkCapture" data-act aria-label="刚看到广告抓取最近三分钟域名">刚看到广告，点这里抓最近3分钟</button>
+      </div>
+      <div id="floatMarkList" style="margin-top:10px">
+        <p style="color:var(--muted);padding:8px 0">还没抓。看到广告后点上面按钮，刚才连过的地址会列在这里。</p>
+      </div>
+    </div>
+    <div class="card pad" id="cleanBrowseCard">
+      <h2><span class="chip" data-tone="teal" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>净化浏览：在这里打开网页，弹窗自动没</h2>
+      <p>把网址粘到下面，点「打开净化浏览」，网页就在这里打开：弹窗、悬浮小窗、点空白处乱跳会被自动挡掉，常见广告位自动隐藏。还有个别广告没没掉：点「点选隐藏广告」打开点选，再点一下那个广告，它立刻消失并记住，以后这个网站再打开也不出现。</p>
+      <p style="margin-top:8px">实话：这里打开的网页没有你浏览器里的登录状态，要登录的网站、看视频的网站可能不完整；那种情况用下面一节的浏览器小工具。微信里面打开的页面这里管不到。</p>
+      <input type="text" id="cleanUrl" placeholder="粘贴网址，例：https://example.com" aria-label="净化浏览网址" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;margin-top:10px">
+      <div class="btns">
+        <button id="btnCleanOpen" data-act aria-label="打开净化浏览">打开净化浏览</button>
+        <button id="btnCleanPick" aria-label="点选隐藏广告开关" style="display:none">点选隐藏广告</button>
+        <button id="btnCleanClose" aria-label="关闭净化浏览" style="display:none">关闭</button>
+      </div>
+      <p id="cleanStatus" style="margin-top:8px;color:var(--muted)"></p>
+      <iframe id="cleanFrame" title="净化浏览" style="display:none;width:100%;height:70vh;border:1px solid var(--border,#8884);border-radius:14px;background:#fff" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
     </div>
     <div class="card pad" id="browserGuideCard">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>浏览器里还有弹窗广告？照着点就行</h2>
@@ -1179,7 +1211,7 @@ const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:0, whit
   queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, block_doh:1, tcp_strict:0,
   log:0, response:"zero", updated:0, profile:"light", light_black:0,
   full_black:0, allow_count:0, block_count:0, update_network:"wifi", package_bytes:0,
-  deep_mode:0, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
+  deep_mode:0, float_mark:0, float_running:false, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
@@ -1194,7 +1226,7 @@ const PENDING_FIELDS = {toggle:["running","ready"], profile:["profile"],
   "set-dot":["block_dot"], "set-doh":["block_doh"],
   "set-tcp-strict":["tcp_strict"],
   "set-mp-ad":["mp_ad","tencent_ad","wechat_ad"],
-  "set-deep":["deep_mode"], "set-log":["log"],
+  "set-deep":["deep_mode"], "set-float-mark":["float_mark"], "set-log":["log"],
   "set-response":["response"]};
 function scheduleRefresh(){
   clearTimeout(refreshTimer);
@@ -1372,6 +1404,13 @@ function renderStatus(error){
   setSwitch("#swMpAd", "set-mp-ad", (state.mp_ad !== undefined ? state.mp_ad : (state.tencent_ad !== undefined ? state.tencent_ad : state.wechat_ad)) !== 0);
   setSwitch("#swDeep", "set-deep", !!state.deep_mode);
   setSwitch("#swDeep2", "set-deep", !!state.deep_mode);
+  setSwitch("#swFloat", "set-float-mark", !!state.float_mark);
+  setSwitch("#swFloat2", "set-float-mark", !!state.float_mark);
+  const fs = $("#floatState");
+  if (fs) fs.textContent = state.float_mark
+    ? (state.float_running ? "已开启，悬浮按钮应该在屏幕边上；看到广告点它"
+       : "已开启但悬浮按钮没跑起来（系统可能拦了悬浮窗）；用下面按钮代替，效果一样")
+    : "已关闭，点右边开关开启（会自动打开流量日志，只存本机）";
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
     "当前已开启，只对深度名单勾选的应用生效；异常先关这里排查" :
@@ -2324,6 +2363,147 @@ $("#btnSaveApps").onclick = async () => {
     key === "deep" ? "深度净化名单已保存" : "名单已保存",
     {key:"save-apps", btn:$("#btnSaveApps")});
 };
+
+/* v3.5 悬浮标记：开关 + 一键抓最近域名 + 点选标记记忆 */
+function floatToggle(e){
+  switchAct(e.target, "set-float-mark " + (e.target.checked?1:0),
+    e.target.checked ? "悬浮标记已开启，看到广告点屏幕边上的小按钮" : "悬浮标记已关闭",
+    v => { state.float_mark = v ? 1 : 0; renderStatus(""); });
+}
+$("#swFloat").onchange = floatToggle;
+$("#swFloat2").onchange = floatToggle;
+async function markCapture(btn){
+  const list = $("#floatMarkList");
+  if (btn) setBtnBusy(btn, true);
+  list.innerHTML = '<p style="color:var(--muted);padding:8px 0">正在抓刚才连过的地址…</p>';
+  try {
+    if (!hasBridge()){ list.innerHTML = '<p style="padding:8px 0">预览模式：管理器内可抓真实地址。</p>'; return; }
+    const r = await ctl("mark-capture 180");
+    const cands = (r && r.candidates) || [];
+    if (!cands.length){
+      list.innerHTML = '<p style="color:var(--muted);padding:8px 0">' +
+        (r && !r.log_on
+          ? '流量日志还没开，抓不到。先打开上面「悬浮标记」开关（会自动开日志），再去让广告出来一次，回来点这个按钮。'
+          : '最近3分钟没有新连过的地址。先去打开出广告的应用让广告出来，再马上回来点这个按钮。') + '</p>';
+      return;
+    }
+    list.innerHTML = '<p style="padding:4px 0">刚才连过的地址（新的在前）。不认识的、像广告的点「标记拦截」；认识的正常地址别点。</p>' +
+      cands.map(c => '<div class="app"><span class="meta"><span class="label">' + esc(c.domain) +
+        '</span><span class="pkg">' + (c.already ? "已记住，以后会被拦"
+          : c.whitelisted ? "在白名单里，要先去自定义规则删掉白名单行"
+          : c.ago_sec + " 秒前连过") + '</span></span>' +
+        '<button type="button" class="mini-del" data-floatmark="' + esc(c.domain) + '"' +
+        ((c.already || c.whitelisted) ? " disabled" : "") +
+        ' aria-label="标记拦截 ' + esc(c.domain) + '">' +
+        (c.already ? "已记住" : "标记拦截") + '</button></div>').join("");
+    list.querySelectorAll("[data-floatmark]").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "标记中…";
+      try {
+        const rr = await ctl("mark-block " + b.dataset.floatmark);
+        if (rr && rr.ok){ b.textContent = "已记住"; toast("已记住，以后拦住：" + b.dataset.floatmark); }
+        else { b.disabled = false; b.textContent = "标记拦截";
+          toast("没标上：" + ((rr && rr.error) || "未知错误")); }
+      } catch(err){ b.disabled = false; b.textContent = "标记拦截";
+        toast("没标上：" + (err.message || err)); }
+    });
+  } catch(err){
+    list.innerHTML = '<p style="padding:8px 0">抓取失败：' + esc(err.message || err) + '</p>';
+  } finally { if (btn) setBtnBusy(btn, false); }
+}
+$("#btnMarkCapture").onclick = e => markCapture(e.currentTarget);
+$("#btnFloatCaptureHome").onclick = () => { goPage("settings"); markCapture($("#btnMarkCapture")); };
+
+/* v3.5 净化浏览：ctl 抓页注入隐藏样式 -> iframe 显示；
+   点选隐藏生成选择器存 clean_hide.txt，同站下次自动隐藏。 */
+let cleanHost = "", cleanPicking = false, cleanHideRules = null;
+async function loadCleanHide(){
+  if (cleanHideRules) return cleanHideRules;
+  cleanHideRules = [];
+  if (!hasBridge()) return cleanHideRules;
+  try {
+    const r = await ctl("get-clean-hide");
+    cleanHideRules = unb64Loose(String((r && r.rules) || "").replace(/\s/g,""))
+      .split("\n").filter(Boolean);
+  } catch(e){}
+  return cleanHideRules;
+}
+function cleanSelector(el){
+  if (el.id) return "#" + CSS.escape(el.id);
+  const cls = [...el.classList].filter(c => !/^ml-/.test(c)).slice(0,2);
+  if (cls.length) return el.tagName.toLowerCase() + "." + cls.map(c => CSS.escape(c)).join(".");
+  let path = [], node = el;
+  while (node && node.tagName && path.length < 4){
+    let seg = node.tagName.toLowerCase();
+    const parent = node.parentElement;
+    if (parent){
+      const sibs = [...parent.children].filter(x => x.tagName === node.tagName);
+      if (sibs.length > 1) seg += ":nth-of-type(" + (sibs.indexOf(node)+1) + ")";
+    }
+    path.unshift(seg); node = parent;
+  }
+  return path.join(" > ");
+}
+async function applyCleanHide(){
+  const frame = $("#cleanFrame");
+  try {
+    const doc = frame.contentDocument; if (!doc) return;
+    const rules = await loadCleanHide();
+    const sels = rules.filter(l => l.startsWith(cleanHost + "|"))
+      .map(l => l.slice(cleanHost.length + 1));
+    if (sels.length){
+      const st = doc.createElement("style");
+      st.textContent = sels.join(",") + "{display:none!important}";
+      (doc.head || doc.documentElement).appendChild(st);
+    }
+    doc.addEventListener("click", async e => {
+      if (!cleanPicking) return;
+      e.preventDefault(); e.stopPropagation();
+      const sel = cleanSelector(e.target);
+      e.target.style.display = "none";
+      const line = cleanHost + "|" + sel;
+      if (!cleanHideRules.includes(line)){
+        cleanHideRules.push(line);
+        try { await ctl("set-clean-hide " + b64(cleanHideRules.join("\n") + "\n")); }
+        catch(err){}
+      }
+      toast("已隐藏并记住，以后这个网站不再出现");
+    }, true);
+  } catch(e){}
+}
+$("#btnCleanOpen").onclick = async e => {
+  let url = $("#cleanUrl").value.trim();
+  if (!url){ toast("先粘贴网址"); return; }
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  const btn = e.currentTarget, status = $("#cleanStatus"), frame = $("#cleanFrame");
+  setBtnBusy(btn, true); status.textContent = "正在打开并净化…";
+  try {
+    if (!hasBridge()){ status.textContent = "预览模式：管理器内可打开真实网页。"; return; }
+    const r = await ctl("clean-fetch " + b64(url));
+    if (!r || !r.ok){ status.textContent = "没打开：" + ((r && r.error) || "未知错误"); return; }
+    cleanHost = r.host || "";
+    frame.style.display = "block";
+    frame.srcdoc = unb64Loose(String(r.html || "").replace(/\s/g,""));
+    frame.onload = applyCleanHide;
+    $("#btnCleanPick").style.display = "";
+    $("#btnCleanClose").style.display = "";
+    status.textContent = "已打开 " + cleanHost + "，弹窗和常见广告位已自动隐藏。还有广告就点「点选隐藏广告」再点那个广告。";
+  } catch(err){ status.textContent = "没打开：" + (err.message || err); }
+  finally { setBtnBusy(btn, false); }
+};
+$("#btnCleanPick").onclick = e => {
+  cleanPicking = !cleanPicking;
+  e.currentTarget.textContent = cleanPicking ? "点选隐藏中…点广告（再点这里结束）" : "点选隐藏广告";
+  toast(cleanPicking ? "现在点一下页面上那个广告，它会消失并被记住" : "点选隐藏已结束");
+};
+$("#btnCleanClose").onclick = () => {
+  const frame = $("#cleanFrame");
+  frame.style.display = "none"; frame.srcdoc = "";
+  $("#btnCleanPick").style.display = "none";
+  $("#btnCleanClose").style.display = "none";
+  $("#cleanStatus").textContent = "";
+  cleanPicking = false;
+};
+
 /* 浏览器净化引导：复制过滤清单地址（复用 copyText+toast） */
 const BROWSER_FILTERS_URL = "https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/browser-filters.txt";
 const EASYLIST_CHINA_URL = "https://easylist-downloads.adblockplus.org/easylistchina+easylist.txt";

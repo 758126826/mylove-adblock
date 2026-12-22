@@ -670,7 +670,7 @@ ensure_defaults_inner() {
     fresh=0
     if [ ! -f "$DATA/config.conf" ]; then
         fresh=1
-        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\nblock_doh=1\ntcp_strict=0\nautostart=1\ndeep_mode=0\n' > "$DATA/config.conf"
+        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\nblock_doh=1\ntcp_strict=0\nautostart=1\ndeep_mode=0\nfloat_mark=0\n' > "$DATA/config.conf"
     fi
     if [ -f "$MODDIR/seed_rules.txt" ]; then
         # v2.2：轻量云规则已同步过（有 manifest-light.state）就保留云版，
@@ -705,6 +705,7 @@ ensure_defaults_inner() {
     ensure_key block_doh 1
     ensure_key tcp_strict 0
     ensure_key deep_mode 0
+    ensure_key float_mark 0
     # v2.6 改名迁移：公众号去广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
     if ! grep -qE '^mp_ad=' "$DATA/config.conf" 2>/dev/null; then
         echo "mp_ad=$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" >> "$DATA/config.conf"
@@ -1130,7 +1131,7 @@ status_fields() {
             key = substr($0, 1, eq - 1); v = substr($0, eq + 1)
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
             if (FILENAME ~ /config\.conf$/) {
-                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|deep_mode|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|mp_ad|tencent_ad|wechat_ad|queue)$/)
+                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|deep_mode|float_mark|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|mp_ad|tencent_ad|wechat_ad|queue)$/)
                     put("cfg_" key, v)
             } else if (FILENAME ~ /runtime\.state$/) {
                 if (key ~ /^(pid|black|white|queries|blocked|allowed|errors|enobufs|verdict_errors|forge_ok|forge4|forge6|load_error|top|queue|started|deep_mode|deep_blocked|sni_blocked|cname_blocked|doh_ip_blocked)$/)
@@ -1292,7 +1293,7 @@ cmd_status() {
         if [ "$pdns_blocked" = "true" ] && [ -f "$DATA/custom_rules.txt" ]; then
             h="$pdns_host"
             while [ -n "$h" ]; do
-                if grep -qiE "^@@(\|\|)?$(printf '%s' "$h" | sed 's/\./\\./g')\^?(\$important)?$" "$DATA/custom_rules.txt" 2>/dev/null; then
+                if grep -qiE "^@@(\|\|)?$(printf '%s' "$h" | sed 's/\./\\./g')\^?(\\\$important)?$" "$DATA/custom_rules.txt" 2>/dev/null; then
                     pdns_blocked=false; break
                 fi
                 case "$h" in *.*) h=${h#*.} ;; *) break ;; esac
@@ -1301,7 +1302,7 @@ cmd_status() {
     fi
     prev_avail=false; prev_available && prev_avail=true
     rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
@@ -1321,7 +1322,8 @@ cmd_status() {
         "$(json_escape "$pdns_host")" "$pdns_blocked" "$scope_empty" \
         "$(bool_or "$cfg_deep_mode" 0)" "$(num_or "$deep_count" 0)" \
         "$(num_or "$rt_deep_blocked" 0)" "$(num_or "$rt_sni_blocked" 0)" \
-        "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)"
+        "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)" \
+        "$(bool_or "$cfg_float_mark" 0)" "$(float_running)"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -1510,6 +1512,188 @@ cmd_get_log() {
     truncated=false; [ "$total" -gt 65536 ] && truncated=true
     b64=$(tail -c 65536 "$logf" 2>/dev/null | base64 | tr -d '\n')
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
+}
+
+# ---------- v3.5 悬浮标记 ----------
+# 看到广告点悬浮按钮 -> mark-capture 抓最近放行域名 -> 点域名
+# mark-block 写自定义黑名单记忆。不读屏、不注入；悬浮助手是
+# 独立 app_process 小程序（floatmark.dex），默认关、手动开。
+float_pid() {
+    fpid=$(cat "$DATA/floatmark.pid" 2>/dev/null | tr -d ' \r\n')
+    case "$fpid" in ''|*[!0-9]*|0|1) echo ""; return ;; esac
+    kill -0 "$fpid" 2>/dev/null || { echo ""; return; }
+    if [ -r "/proc/$fpid/cmdline" ]; then
+        cmd=$(tr '\0' ' ' < "/proc/$fpid/cmdline" 2>/dev/null)
+        case "$cmd" in *FloatMark*) echo "$fpid" ;; *) echo "" ;; esac
+        return
+    fi
+    echo "$fpid"
+}
+float_running() { [ -n "$(float_pid)" ] && echo true || echo false; }
+float_start() {
+    [ -n "$(float_pid)" ] && return 0
+    [ -f "$MODDIR/floatmark.dex" ] || return 1
+    command -v app_process >/dev/null 2>&1 || return 1
+    # setsid 脱离 ctl 进程组；8>&- 9>&- 不继承锁 fd
+    if command -v setsid >/dev/null 2>&1; then
+        CLASSPATH="$MODDIR/floatmark.dex" setsid app_process /system/bin \
+            mlmeta.FloatMark "$MODDIR/ctl.sh" "$DATA" \
+            >> "$DATA/floatmark.log" 2>&1 8>&- 9>&- &
+    else
+        CLASSPATH="$MODDIR/floatmark.dex" app_process /system/bin \
+            mlmeta.FloatMark "$MODDIR/ctl.sh" "$DATA" \
+            >> "$DATA/floatmark.log" 2>&1 8>&- 9>&- &
+    fi
+    echo $! > "$DATA/floatmark.pid" 2>/dev/null
+    return 0
+}
+float_stop() {
+    fpid=$(float_pid)
+    [ -n "$fpid" ] && kill "$fpid" 2>/dev/null
+    rm -f "$DATA/floatmark.pid" 2>/dev/null
+    return 0
+}
+cmd_mark_capture() { # [window_seconds] 最近放行域名候选（新->旧去重）
+    ensure_defaults
+    win=$(num_or "$1" 180)
+    [ "$win" -lt 30 ] && win=30
+    [ "$win" -gt 600 ] && win=600
+    now="${ML_NOW:-$(date +%s)}"
+    case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+    log_on=$(cfg_bool log 0)
+    if [ ! -f "$DATA/dns.log" ]; then
+        printf '{"ok":true,"log_on":%s,"window":%s,"candidates":[]}\n' "$log_on" "$win"
+        return 0
+    fi
+    # 先读自定义规则判已记忆/白名单，再扫日志尾部 ALLOW
+    tail -c 262144 "$DATA/dns.log" 2>/dev/null | awk \
+      -v now="$now" -v win="$win" -v log_on="$log_on" '
+      FILENAME==ARGV[1] {
+        line=tolower($0); sub(/^[[:space:]]+/,"",line)
+        if (line ~ /^@@/) { d=line; sub(/^@@(\|\|)?/,"",d); sub(/\^.*$/,"",d); sub(/\$.*$/,"",d); white[d]=1 }
+        else if (line ~ /^[a-z0-9]/) { d=line; sub(/^\|\|/,"",d); sub(/\^.*$/,"",d); sub(/\$.*$/,"",d); sub(/[[:space:]].*$/,"",d); black[d]=1 }
+        next
+      }
+      $2=="ALLOW" && $1 ~ /^[0-9]+$/ {
+        ts=$1+0; if (now-ts > win || ts > now+60) next
+        d=tolower($3); sub(/\.$/,"",d)
+        if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) next
+        uid=$4; sub(/^uid=/,"",uid); if (uid !~ /^[0-9]+$/) uid=0
+        n++; ets[n]=ts; edom[n]=d; euid[n]=uid
+      }
+      END {
+        printf "{\"ok\":true,\"log_on\":%s,\"window\":%s,\"candidates\":[", log_on, win
+        shown=0
+        for (i=n;i>=1 && shown<30;i--) {
+          d=edom[i]; if (d in seen) continue; seen[d]=1
+          already=0; whitelisted=0; h=d
+          while (1) { if (h in black) already=1; if (h in white) whitelisted=1
+                      k=index(h,"."); if (!k) break; h=substr(h,k+1) }
+          printf "%s{\"domain\":\"%s\",\"ago_sec\":%d,\"uid\":%d,\"already\":%s,\"whitelisted\":%s}",
+            (shown?",":""), d, now-ets[i], euid[i],
+            already?"true":"false", whitelisted?"true":"false"
+          shown++
+        }
+        printf "]}\n"
+      }' "$DATA/custom_rules.txt" -
+}
+cmd_mark_block() { # domain -> 写自定义黑名单记忆并立即重载
+    ensure_defaults
+    dom=$(printf '%s' "$1" | tr 'A-Z' 'a-z'); dom="${dom%.}"
+    if ! valid_domain "$dom"; then
+        echo '{"ok":false,"error":"域名格式不对"}'; return 1
+    fi
+    # 白名单覆盖先明示，不静默失效
+    h="$dom"
+    while [ -n "$h" ]; do
+        if grep -qiE "^@@(\|\|)?$(printf '%s' "$h" | sed 's/\./\\./g')\^?(\\\$important)?$" "$DATA/custom_rules.txt" 2>/dev/null; then
+            printf '{"ok":false,"error":"%s 在白名单里，先到自定义规则删掉 @@%s 那行再标记"}\n' "$dom" "$h"
+            return 1
+        fi
+        case "$h" in *.*) h=${h#*.} ;; *) break ;; esac
+    done
+    h="$dom"
+    while [ -n "$h" ]; do
+        if grep -qiE "^(\|\|)?$(printf '%s' "$h" | sed 's/\./\\./g')\^?(\\\$important)?$" "$DATA/custom_rules.txt" 2>/dev/null; then
+            printf '{"ok":true,"already":true,"domain":"%s"}\n' "$dom"; return 0
+        fi
+        case "$h" in *.*) h=${h#*.} ;; *) break ;; esac
+    done
+    printf '%s\n' "$dom" >> "$DATA/custom_rules.txt" || {
+        echo '{"ok":false,"error":"写入自定义规则失败"}'; return 1; }
+    "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
+    reload_engine_only >/dev/null 2>&1
+    printf '{"ok":true,"already":false,"domain":"%s"}\n' "$dom"
+}
+
+# ---------- v3.5 净化浏览 ----------
+# 模块内打开网页：ctl 抓页面 -> 注入隐藏广告样式+防弹窗脚本 ->
+# WebUI iframe 显示。只抓用户自己输入的 http/https 地址，拦本机/
+# 局域网字面地址防误抓内网；上限 2MB、15 秒。登录态/视频站
+# 可能不完整，已在界面明示。点选隐藏的记忆存 clean_hide.txt
+# （一行 主机名|选择器），下次同站自动隐藏。
+cmd_clean_fetch() { # b64(url)
+    ensure_defaults
+    url=$(printf '%s' "$1" | base64 -d 2>/dev/null | tr -d '\r\n')
+    case "$url" in
+        http://*|https://*) ;;
+        *) echo '{"ok":false,"error":"只支持 http/https 地址"}'; return 1 ;;
+    esac
+    host=$(printf '%s' "$url" | sed -E 's#^https?://([^/:?#]+).*#\1#' | tr 'A-Z' 'a-z')
+    case "$host" in
+        localhost|127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|0.*|'')
+            echo '{"ok":false,"error":"不能打开本机/局域网地址"}'; return 1 ;;
+    esac
+    valid_domain "$host" || { echo '{"ok":false,"error":"网址不对，检查一下再试"}'; return 1; }
+    tmp="$DATA/.clean_fetch.$$"
+    if command -v curl >/dev/null 2>&1; then
+        curl -sL --max-time 15 --max-filesize 2097152 \
+            --proto '=http,https' --proto-redir '=http,https' \
+            -A 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' \
+            -o "$tmp" "$url" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 15 -O "$tmp" "$url" 2>/dev/null
+    else
+        echo '{"ok":false,"error":"手机里没有 curl/wget，打不开网页"}'; return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+        rm -f "$tmp"; echo '{"ok":false,"error":"网页没打开，可能是网站拒绝或网络问题"}'; return 1
+    fi
+    sz=$(wc -c < "$tmp" | tr -d ' ')
+    if [ "$sz" -gt 2097152 ]; then
+        rm -f "$tmp"; echo '{"ok":false,"error":"网页太大（超过2MB），净化浏览打不开"}'; return 1
+    fi
+    # 注入：base 让相对链接指向原站；样式隐藏常见广告位；
+    # 脚本拦弹窗/新窗口跳转（window.open 与 target=_blank 广告）
+    inject='<base href="'"$url"'"><style id="ml-clean">[class*="ad-"],[class*="-ad"],[id*="ad-"],[class*="advert"],[class*="banner-ad"],[class*="popup"],[class*="pop-up"],ins.adsbygoogle,iframe[src*="doubleclick"],iframe[src*="googlesyndication"]{display:none!important}</style><script>window.open=function(){return null};document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a");if(a&&a.target==="_blank"){e.preventDefault();location.href=a.href}},true);</script>'
+    out="$DATA/.clean_out.$$"
+    if grep -qi '</head>' "$tmp"; then
+        awk -v inj="$inject" 'BEGIN{done=0} !done && /<\/head>/i {sub(/<\/head>/i, inj "</head>"); done=1} {print}' "$tmp" > "$out"
+    else
+        { printf '%s' "$inject"; cat "$tmp"; } > "$out"
+    fi
+    rm -f "$tmp"
+    printf '{"ok":true,"host":"%s","html":"%s"}\n' "$host" \
+        "$(base64 < "$out" | tr -d '\n')"
+    rm -f "$out"
+}
+cmd_get_clean_hide() {
+    ensure_defaults
+    [ -f "$DATA/clean_hide.txt" ] || : > "$DATA/clean_hide.txt"
+    printf '{"ok":true,"rules":"%s"}\n' "$(base64 < "$DATA/clean_hide.txt" | tr -d '\n')"
+}
+cmd_set_clean_hide() { # b64(主机名|选择器 每行一条)
+    ensure_defaults
+    tmp="$DATA/.clean_hide.$$"
+    decode_limited "$1" "$tmp"; rc=$?
+    if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大或解码失败"}'; return 1; fi
+    bad=$(grep -vE '^([a-z0-9.-]+\|[^|]{1,200})?$' "$tmp" | grep -c .)
+    if [ "$bad" != "0" ]; then rm -f "$tmp"; echo '{"ok":false,"error":"隐藏记忆格式错误，未保存"}'; return 1; fi
+    sort -u "$tmp" | head -n 500 > "$DATA/clean_hide.txt.tmp" \
+        && mv -f "$DATA/clean_hide.txt.tmp" "$DATA/clean_hide.txt"
+    rm -f "$tmp"
+    "$ENGINE" --fsync "$DATA/clean_hide.txt" "$DATA" 2>/dev/null
+    echo '{"ok":true}'
 }
 
 cmd_selfcheck() {
@@ -1763,7 +1947,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -1887,6 +2071,25 @@ case "$1" in
         fi
         ;;
     check-domain) cmd_check_domain "$2" ;;
+    mark-capture) cmd_mark_capture "$2" ;;
+    mark-block) cmd_mark_block "$2" ;;
+    clean-fetch) cmd_clean_fetch "$2" ;;
+    get-clean-hide) cmd_get_clean_hide ;;
+    set-clean-hide) cmd_set_clean_hide "$2" ;;
+    set-float-mark)
+        case "$2" in
+            1) ensure_defaults; cfg_set float_mark 1
+               # 抓域名靠流量日志：没开就一并打开（24h 自动关不变）
+               if [ "$(cfg_bool log 0)" != "1" ]; then
+                   cfg_set log 1; cfg_set log_since "$(date +%s)"
+                   reload_engine_only >/dev/null 2>&1
+               fi
+               if float_start; then echo '{"ok":true}'
+               else echo '{"ok":true,"saved":true,"warning":"已保存，但悬浮按钮没能启动（助手缺失或系统不允许悬浮窗）；仍可在设置页用「刚看到广告」一键抓取标记"}'; fi ;;
+            0) ensure_defaults; cfg_set float_mark 0; float_stop; echo '{"ok":true}' ;;
+            *) echo '{"ok":false}'; exit 1 ;;
+        esac
+        ;;
     get-log) cmd_get_log ;;
     clear-log)
         rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"
