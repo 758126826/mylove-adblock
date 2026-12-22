@@ -38,7 +38,7 @@
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_queue.h>
 
-#define YH_VERSION "1.0"
+#define YH_VERSION "1.1"
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
 
@@ -329,10 +329,11 @@ typedef struct {
     int log_enabled;
     int response_nxdomain; /* 0=zero address, 1=NXDOMAIN */
     int queue_num;
+    int profile_full;      /* 0=light seed rules, 1=full merged rules */
 } Config;
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
-    c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE;
+    c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
 }
 int config_load(Config *c, const char *path) {
     config_defaults(c);
@@ -351,6 +352,7 @@ int config_load(Config *c, const char *path) {
         else if (strcmp(k, "log") == 0) c->log_enabled = atoi(v) != 0;
         else if (strcmp(k, "response") == 0) c->response_nxdomain = (strcmp(v, "nxdomain") == 0);
         else if (strcmp(k, "queue") == 0) { int q = atoi(v); if (q > 0 && q < 65536) c->queue_num = q; }
+        else if (strcmp(k, "profile") == 0) c->profile_full = (strcmp(v, "full") == 0);
     }
     fclose(f);
     return 0;
@@ -360,9 +362,10 @@ int config_save(const Config *c, const char *path) {
     snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;
-    fprintf(f, "scope=%s\nblock_quic=%d\nlog=%d\nresponse=%s\nqueue=%d\n",
+    fprintf(f, "scope=%s\nblock_quic=%d\nlog=%d\nresponse=%s\nqueue=%d\nprofile=%s\n",
             c->scope_apps ? "apps" : "global", c->block_quic, c->log_enabled,
-            c->response_nxdomain ? "nxdomain" : "zero", c->queue_num);
+            c->response_nxdomain ? "nxdomain" : "zero", c->queue_num,
+            c->profile_full ? "full" : "light");
     if (fclose(f) != 0) { unlink(tmp); return -1; }
     chmod(tmp, 0644);
     return rename(tmp, path);
@@ -698,15 +701,28 @@ static void daemon_write_state(Daemon *d) {
     FILE *f = fopen(tmp, "w");
     if (!f) return;
     fprintf(f, "pid=%ld\nstarted=%lld\nblack=%zu\nwhite=%zu\nqueries=%ld\n"
-               "blocked=%ld\nallowed=%ld\nerrors=%ld\nscope=%s\nblock_quic=%d\nlog=%d\n",
+               "blocked=%ld\nallowed=%ld\nerrors=%ld\nscope=%s\nblock_quic=%d\nlog=%d\nprofile=%s\n",
             (long)getpid(), (long long)d->started,
             d->rules.black.count, d->rules.white.count,
             d->stat_queries, d->stat_blocked, d->stat_allowed, d->stat_errors,
             d->cfg.scope_apps ? "apps" : "global", d->cfg.block_quic,
-            d->cfg.log_enabled);
+            d->cfg.log_enabled, d->cfg.profile_full ? "full" : "light");
     fclose(f);
     rename(tmp, path);
     d->last_state_write = time(NULL);
+}
+/* Load profile rules file; fall back to legacy rules.txt, then the other
+ * profile, so a missing full file never leaves the engine rule-less. */
+static int load_profile_rules(Rules *r, const char *data_dir, int profile_full) {
+    char path[640];
+    const char *primary = profile_full ? "rules_full.txt" : "rules_light.txt";
+    const char *other = profile_full ? "rules_light.txt" : "rules_full.txt";
+    path_join(path, sizeof(path), data_dir, primary);
+    if (rules_load_file(r, path, NULL) == 0) return 0;
+    path_join(path, sizeof(path), data_dir, "rules.txt");
+    if (rules_load_file(r, path, NULL) == 0) return 0;
+    path_join(path, sizeof(path), data_dir, other);
+    return rules_load_file(r, path, NULL);
 }
 static int daemon_load_all(Daemon *d) {
     char path[640];
@@ -1126,8 +1142,9 @@ int main(int argc, char **argv) {
         }
         Rules r; rules_init(&r);
         char path[640];
-        path_join(path, sizeof(path), data_dir, "rules.txt");
-        rules_load_file(&r, path, NULL);
+        Config cfg; path_join(path, sizeof(path), data_dir, "config.conf");
+        config_load(&cfg, path);
+        load_profile_rules(&r, data_dir, cfg.profile_full);
         path_join(path, sizeof(path), data_dir, "custom_rules.txt");
         rules_load_file(&r, path, NULL);
         int blocked = rules_is_blocked(&r, dom);

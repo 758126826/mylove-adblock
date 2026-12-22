@@ -120,10 +120,10 @@ int main(void) {
     CHECK(pi.version == 6 && pi.dport == 12345);
     /* config roundtrip */
     Config c; config_defaults(&c);
-    c.scope_apps = 1; c.block_quic = 0; c.log_enabled = 1; c.response_nxdomain = 1;
+    c.scope_apps = 1; c.block_quic = 0; c.log_enabled = 1; c.response_nxdomain = 1; c.profile_full = 1;
     CHECK(config_save(&c, "/tmp/yh_test_config.conf") == 0);
     Config c2; CHECK(config_load(&c2, "/tmp/yh_test_config.conf") == 0);
-    CHECK(c2.scope_apps == 1 && c2.block_quic == 0 && c2.log_enabled == 1 && c2.response_nxdomain == 1);
+    CHECK(c2.scope_apps == 1 && c2.block_quic == 0 && c2.log_enabled == 1 && c2.response_nxdomain == 1 && c2.profile_full == 1);
     /* scope decision */
     UidList allow = {0}, block = {0};
     uidlist_add(&allow, 10123); uidlist_add(&block, 10456);

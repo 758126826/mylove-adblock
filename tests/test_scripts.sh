@@ -28,7 +28,9 @@ export YH_IPTABLES="$T/fake_ipt" YH_IP6TABLES="$T/fake_ipt"
 # status JSON
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
 echo "$out" | grep -q '"running":false' || fail "status json: $out"
-ok "status JSON"
+echo "$out" | grep -q '"profile":"light"' || fail "default profile not light: $out"
+echo "$out" | grep -q '"light_black":13209' || fail "light count: $out"
+ok "status JSON + default light profile 13209"
 
 # update: manifest source via file:// with correct hash
 mkdir -p "$T/srv"
@@ -37,26 +39,35 @@ gzip -9 -kf "$T/srv/rules.txt"
 SHA=$(sha256sum "$T/srv/rules.txt.gz" | awk '{print $1}')
 printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":3,"white":1}\n' "$SHA" > "$T/srv/manifest.json"
 printf 'ecs|file://%s/srv/manifest.json|manifest\n' "$T" > "$DATA/sources.conf"
+cp "$DATA/rules_light.txt" "$T/light.before"
 timeout 30 sh "$MOD/update_rules.sh" >/dev/null || fail "manifest update"
-grep -qx 'server-ads.example.com' "$DATA/rules.txt" || fail "server rule missing"
-grep -qx '@@safe.example.com' "$DATA/rules.txt" || fail "white missing"
-grep -qx 'hosts-ads.example.net' "$DATA/rules.txt" || fail "hosts rule missing"
-grep -qx 'plain.example.org' "$DATA/rules.txt" || fail "plain rule missing"
-ok "manifest update + 4 formats merged"
+grep -qx 'server-ads.example.com' "$DATA/rules_full.txt" || fail "server rule missing"
+grep -qx '@@safe.example.com' "$DATA/rules_full.txt" || fail "white missing"
+grep -qx 'hosts-ads.example.net' "$DATA/rules_full.txt" || fail "hosts rule missing"
+grep -qx 'plain.example.org' "$DATA/rules_full.txt" || fail "plain rule missing"
+cmp -s "$DATA/rules_light.txt" "$T/light.before" || fail "light rules touched by update"
+ok "manifest update + 4 formats merged into full, light untouched"
+# manifest hash unchanged: second run skips package download entirely
+rm -f "$T/srv/rules.txt.gz"
+out=$(timeout 30 sh "$MOD/update_rules.sh" 2>&1) || fail "nochange update rc"
+echo "$out" | grep -q NOCHANGE || fail "expected NOCHANGE: $out"
+ok "manifest unchanged: package download skipped"
+# restore package for later tamper test
+gzip -9 -kf "$T/srv/rules.txt"
 
 # hash tamper -> fallback raw -> success with raw rules
 printf 'ecs|file://%s/srv/manifest.json|manifest\nraw|file://%s/raw.txt|raw\n' "$T" "$T" > "$DATA/sources.conf"
 printf '||raw-ads.example.com^\n' > "$T/raw.txt"
 printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}\n' > "$T/srv/manifest.json"
 timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1 || fail "fallback update"
-grep -qx 'raw-ads.example.com' "$DATA/rules.txt" || fail "raw fallback missing"
+grep -qx 'raw-ads.example.com' "$DATA/rules_full.txt" || fail "raw fallback missing"
 ok "hash mismatch rejected, upstream fallback used"
 
 # all sources fail -> old rules preserved
-cp "$DATA/rules.txt" "$T/rules.before"
+cp "$DATA/rules_full.txt" "$T/rules.before"
 printf 'ecs|file:///nonexistent/manifest.json|manifest\nraw|file:///nonexistent/x.txt|raw\n' > "$DATA/sources.conf"
 if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "should fail"; fi
-cmp -s "$DATA/rules.txt" "$T/rules.before" || fail "old rules not preserved"
+cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "old rules not preserved"
 ok "all sources fail: old rules preserved"
 
 # set-custom validation: good saved, bad rejected
@@ -71,6 +82,63 @@ ok "custom rules validation"
 badpkg=$(printf 'bad pkg; rm -rf /\n' | base64 | tr -d '\n')
 if timeout 10 sh "$MOD/ctl.sh" set-apps allow "$badpkg" | grep -q '"ok":true'; then fail "bad pkg accepted"; fi
 ok "package name validation (no injection)"
+
+# profile switching: light vs full matching, persistence, custom both profiles
+# currently light; raw-ads only in full (fallback update), custom my-ads in both
+"$MOD/young_hosts" --check-domain raw-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
+[ $? -eq 3 ] || fail "light should allow full-only domain"
+"$MOD/young_hosts" --check-domain my-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
+[ $? -eq 0 ] || fail "light custom should block"
+timeout 10 sh "$MOD/ctl.sh" set-profile full | grep -q '"ok":true' || fail "set-profile full"
+grep -qx 'profile=full' "$DATA/config.conf" || fail "profile not persisted"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+echo "$out" | grep -q '"profile":"full"' || fail "status profile full: $out"
+"$MOD/young_hosts" --check-domain raw-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
+[ $? -eq 0 ] || fail "full should block full-only domain"
+"$MOD/young_hosts" --check-domain my-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
+[ $? -eq 0 ] || fail "full custom should block"
+"$MOD/young_hosts" --check-domain ok.example.com --data-dir "$DATA" >/dev/null 2>&1
+[ $? -eq 3 ] || fail "full custom whitelist should allow"
+ok "profile switch light/full matching + persistence + custom both"
+# sync while light must not change active light rules
+timeout 10 sh "$MOD/ctl.sh" set-profile light >/dev/null || fail "set-profile light"
+cp "$DATA/rules.txt" "$T/active.before"
+printf '||sync-new.example.com\n' > "$T/raw2.txt"
+printf 'raw|file://%s/raw2.txt|raw\n' "$T" > "$DATA/sources.conf"
+timeout 30 sh "$MOD/ctl.sh" sync | grep -q '"ok":true' || fail "sync in light"
+grep -qx 'sync-new.example.com' "$DATA/rules_full.txt" || fail "sync did not update full"
+cmp -s "$DATA/rules.txt" "$T/active.before" || fail "sync changed active light rules"
+"$MOD/young_hosts" --check-domain sync-new.example.com --data-dir "$DATA" >/dev/null 2>&1
+[ $? -eq 3 ] || fail "light should not block newly synced full domain"
+timeout 10 sh "$MOD/ctl.sh" set-profile full >/dev/null
+"$MOD/young_hosts" --check-domain sync-new.example.com --data-dir "$DATA" >/dev/null 2>&1
+[ $? -eq 0 ] || fail "full should block newly synced domain"
+if timeout 10 sh "$MOD/ctl.sh" set-profile bogus | grep -q '"ok":true'; then fail "bad profile accepted"; fi
+ok "sync updates full only, light unaffected"
+
+# traffic control: wifi-only auto update, manual unrestricted, package size in status
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+echo "$out" | grep -q '"wifi_only":1' || fail "wifi_only default: $out"
+echo "$out" | grep -Eq '"package_bytes":[1-9][0-9]*' || fail "package_bytes: $out"
+out=$(YH_WIFI=0 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"wifi"' || fail "sync-auto wifi skip: $out"
+out=$(YH_WIFI=1 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"recent"' || fail "sync-auto recent skip: $out"
+# manual sync ignores wifi-only
+printf '||manual.example.com\n' > "$T/raw3.txt"
+printf 'raw|file://%s/raw3.txt|raw\n' "$T" > "$DATA/sources.conf"
+out=$(YH_WIFI=0 timeout 30 sh "$MOD/ctl.sh" sync)
+echo "$out" | grep -q '"changed":true' || fail "manual sync wifi: $out"
+grep -qx 'manual.example.com' "$DATA/rules_full.txt" || fail "manual sync not applied"
+# wifi-only off + stale timestamp: auto sync proceeds on mobile data
+timeout 10 sh "$MOD/ctl.sh" set-wifi-only 0 | grep -q '"ok":true' || fail "set-wifi-only 0"
+printf '||auto.example.com\n' > "$T/raw4.txt"
+printf 'raw|file://%s/raw4.txt|raw\n' "$T" > "$DATA/sources.conf"
+out=$(YH_WIFI=0 YH_NOW=9999999999 timeout 30 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"changed":true' || fail "sync-auto wifi off: $out"
+grep -qx 'auto.example.com' "$DATA/rules_full.txt" || fail "auto sync not applied"
+timeout 10 sh "$MOD/ctl.sh" set-wifi-only 1 >/dev/null
+ok "traffic control: wifi-only auto, manual unrestricted, size reported"
 
 # daemon start failure: engine is /bin/false copy -> ctl start fails fast, no hang
 cp "$MOD/young_hosts" "$T/engine.bak"

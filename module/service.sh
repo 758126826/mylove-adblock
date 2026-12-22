@@ -9,4 +9,7 @@ while [ $i -lt 120 ]; do
     i=$((i + 1))
 done
 sh "$MODDIR/ctl.sh" start >/dev/null 2>&1
+# 自动同步全量规则：后台延迟执行，不阻塞开机；
+# 仅WiFi开关与24小时间隔在 ctl sync-auto 内判断，清单无变化不下载规则包。
+( sleep 20; sh "$MODDIR/ctl.sh" sync-auto ) >/dev/null 2>&1 </dev/null &
 exit 0
