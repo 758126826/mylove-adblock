@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v1.3.1"
+ui_print "       My Love 去广告 v1.4"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -50,7 +50,17 @@ if ! grep -qE '^update_network=' "$DATA/config.conf" 2>/dev/null; then
 fi
 ensure_key block_dot 0
 ensure_key tcp_strict 0
-ensure_key autostart 1
+# v1.4 自启规则：新装/升级默认开机自启；只有用户在 WebUI 主动关过
+# （.autostart_off 标记）才保留关闭。旧配置里残留的 autostart=0
+# （无标记）一律改回 1，修真机「重启后仍已暂停」。
+if [ -f "$DATA/.autostart_off" ]; then
+    grep -qE '^autostart=' "$DATA/config.conf" 2>/dev/null || echo 'autostart=0' >> "$DATA/config.conf"
+else
+    tmp="$DATA/config.conf.tmp.$$"
+    grep -vE '^autostart=' "$DATA/config.conf" 2>/dev/null > "$tmp"
+    echo 'autostart=1' >> "$tmp"
+    mv -f "$tmp" "$DATA/config.conf"
+fi
 # 双档规则：轻量=内置新种子（升级以新包为准），全量=保留旧数据不丢
 cp -f "$MODPATH/seed_rules.txt" "$DATA/rules_light.txt"
 if [ ! -f "$DATA/rules_full.txt" ]; then
@@ -91,6 +101,7 @@ rm -f "$DATA/daemon.ready"
 # 避免升级后误报"另一操作进行中"；flock 文件本身无害保留。
 rm -rf "$DATA/.lock.d" "$DATA/.sync.lock.d"
 rm -f "$DATA/.lock.owner" "$DATA/.sync.lock.owner" "$DATA/.manual_sync"
+rm -rf "$DATA/.meta.lock.d"
 
 ui_print "✅ 安装完成，重启后默认自动启动引擎（默认轻量规则，WebUI 可切全量）"
 ui_print "👉 请先停用其它去广告模块，避免冲突"

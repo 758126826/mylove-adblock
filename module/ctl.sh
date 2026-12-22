@@ -311,6 +311,29 @@ count_white() {
     [ -f "$1" ] || { echo 0; return; }
     awk '/^[[:space:]]*@@/ {n++} END {print n+0}' "$1" 2>/dev/null
 }
+# 规则条数缓存（v1.4 点击延迟修复）：status 每次对 237k 行全量文件
+# 跑 awk 计数是真机点击后数秒延迟的来源之一。按文件 mtime+size 缓存，
+# 文件不变直接读缓存数。
+count_cached() { # file kind(black|white)
+    f="$1"; kind="$2"
+    [ -f "$f" ] || { echo 0; return; }
+    key=$(stat -c '%Y-%s' "$f" 2>/dev/null)
+    cache="$DATA/.count_cache"
+    if [ -n "$key" ] && [ -f "$cache" ]; then
+        hit=$(awk -v f="$f" -v k="$kind" -v key="$key" \
+            '$1==f && $2==k && $3==key {print $4; exit}' "$cache" 2>/dev/null)
+        case "$hit" in ''|*[!0-9]*) ;; *) echo "$hit"; return ;; esac
+    fi
+    if [ "$kind" = "white" ]; then n=$(count_white "$f"); else n=$(count_black "$f"); fi
+    case "$n" in ''|*[!0-9]*) n=0 ;; esac
+    if [ -n "$key" ]; then
+        tmp="$cache.tmp.$$"
+        { grep -vE "^$(printf '%s' "$f" | sed 's/[.[\*^$]/\\&/g') $kind " "$cache" 2>/dev/null
+          printf '%s %s %s %s\n' "$f" "$kind" "$key" "$n"
+        } > "$tmp" 2>/dev/null && mv -f "$tmp" "$cache" 2>/dev/null
+    fi
+    echo "$n"
+}
 profile_get() { cfg_enum profile light light full; }
 activate_profile() {
     case "$(profile_get)" in
@@ -409,6 +432,86 @@ update_network_allowed() {
 sleep_tick() { sleep 0.1 2>/dev/null || sleep 1; }
 bool_json() { if [ "$1" = "1" ]; then echo true; else echo false; fi; }
 
+# ---------- 应用名称/图标缓存（v1.4） ----------
+# v1.3 依赖 SukiSU WebUI 原生 API（listPackages/getPackagesInfo +
+# ksu://icon），真机实测没取到，全部回退字母占位+包名。v1.4 改为
+# app_process 框架辅助程序（appmeta.dex，反射 PackageManager）批量
+# 生成名称表与图标 PNG，缓存只存 $DATA/apps_meta/；装卸应用后
+# packages.list 变化使缓存失效，打开应用页或开机预热时后台短跑
+# 重新生成，界面先显示已有/占位、生成完自动替换，绝不阻塞点击。
+META_DIR="$DATA/apps_meta"
+meta_key_now() {
+    stat -c '%Y-%s' "$PACKAGES_LIST" 2>/dev/null
+}
+meta_state() { # ready|generating|stale|none
+    if [ -f "$DATA/.meta.lock.d/owner" ]; then
+        read -r m_pid m_rest < "$DATA/.meta.lock.d/owner" 2>/dev/null
+        case "$m_pid" in ''|*[!0-9]*) ;;
+            *) kill -0 "$m_pid" 2>/dev/null && { echo generating; return; } ;;
+        esac
+    fi
+    if [ -f "$META_DIR/apps_meta.tsv" ] && [ -f "$META_DIR/meta.key" ]; then
+        if [ "$(cat "$META_DIR/meta.key" 2>/dev/null)" = "$(meta_key_now)" ]; then
+            echo ready; return
+        fi
+        echo stale; return
+    fi
+    echo none
+}
+meta_trigger() {
+    [ "${ML_NO_AUTOGEN:-}" = "1" ] && return 0
+    st=$(meta_state)
+    [ "$st" = "ready" ] || [ "$st" = "generating" ] && return 0
+    ( sh "$MODDIR/ctl.sh" gen-apps-meta >/dev/null 2>&1 </dev/null & ) 2>/dev/null
+    return 0
+}
+cmd_gen_apps_meta() {
+    ensure_defaults
+    lockdir="$DATA/.meta.lock.d"
+    if ! mkdir "$lockdir" 2>/dev/null; then
+        # 已有生成在跑（或陈旧锁）：持有者活着就退出，死了回收
+        read -r m_pid m_rest < "$lockdir/owner" 2>/dev/null
+        case "$m_pid" in
+            ''|*[!0-9]*) rm -rf "$lockdir" ;;
+            *) kill -0 "$m_pid" 2>/dev/null && { echo '{"ok":true,"skipped":"generating"}'; return 0; }
+               rm -rf "$lockdir" ;;
+        esac
+        mkdir "$lockdir" 2>/dev/null || { echo '{"ok":true,"skipped":"generating"}'; return 0; }
+    fi
+    printf '%s %s\n' "$$" "$(date +%s)" > "$lockdir/owner" 2>/dev/null
+    key_before=$(meta_key_now)
+    tmpdir="$DATA/apps_meta.tmp.$$"
+    rm -rf "$tmpdir"; mkdir -p "$tmpdir/icons" 2>/dev/null
+    app_process_bin="${ML_APP_PROCESS:-app_process}"
+    rc=1
+    if [ -f "$MODDIR/appmeta.dex" ] && command -v "$app_process_bin" >/dev/null 2>&1; then
+        if command -v timeout >/dev/null 2>&1; then
+            CLASSPATH="$MODDIR/appmeta.dex" timeout 120 "$app_process_bin" \
+                /system/bin mlmeta.AppMeta "$tmpdir" >/dev/null 2>&1
+            rc=$?
+        else
+            CLASSPATH="$MODDIR/appmeta.dex" "$app_process_bin" \
+                /system/bin mlmeta.AppMeta "$tmpdir" >/dev/null 2>&1
+            rc=$?
+        fi
+    fi
+    if [ $rc -eq 0 ] && [ -s "$tmpdir/apps_meta.tsv" ]; then
+        printf '%s' "$key_before" > "$tmpdir/meta.key"
+        rm -rf "$META_DIR.old"
+        [ -d "$META_DIR" ] && mv -f "$META_DIR" "$META_DIR.old" 2>/dev/null
+        if mv -f "$tmpdir" "$META_DIR" 2>/dev/null; then
+            rm -rf "$META_DIR.old"
+            rm -rf "$lockdir"
+            echo '{"ok":true,"meta_state":"ready"}'
+            return 0
+        fi
+        [ -d "$META_DIR.old" ] && mv -f "$META_DIR.old" "$META_DIR" 2>/dev/null
+    fi
+    rm -rf "$tmpdir" "$lockdir"
+    echo '{"ok":false,"error":"应用名称/图标生成失败，已保留旧缓存"}'
+    return 1
+}
+
 cmd_sync() { # $1=manual|auto
     ensure_defaults
     mode="${1:-manual}"
@@ -443,28 +546,30 @@ cmd_status() {
     ensure_defaults
     pid=$(daemon_pid)
     running=false; [ -n "$pid" ] && running=true
-    # P1-12：先 SIGUSR1 触发引擎写最新状态，再读
+    # P1-12：先 SIGUSR1 触发引擎写最新状态，再读。
+    # v1.4：按文件内容比对（旧版比 mtime 秒级，状态没变化时白等满 1 秒，
+    # 是点击延迟来源之一）；最多等约 0.3 秒。
     if [ -n "$pid" ]; then
-        before=$(stat -c %Y "$DATA/runtime.state" 2>/dev/null || echo 0)
+        before=$(cat "$DATA/runtime.state" 2>/dev/null)
         kill -USR1 "$pid" 2>/dev/null
-        i=0; while [ $i -lt 10 ]; do
-            sleep_tick; i=$((i+1))
-            after=$(stat -c %Y "$DATA/runtime.state" 2>/dev/null || echo 0)
+        i=0; while [ $i -lt 6 ]; do
+            sleep 0.05 2>/dev/null || sleep_tick; i=$((i+1))
+            after=$(cat "$DATA/runtime.state" 2>/dev/null)
             [ "$after" != "$before" ] && break
         done
         pid=$(daemon_pid)
         [ -n "$pid" ] || running=false
     fi
     profile=$(profile_get)
-    light_black=$(count_black "$DATA/rules_light.txt")
-    full_black=$(count_black "$DATA/rules_full.txt")
+    light_black=$(count_cached "$DATA/rules_light.txt" black)
+    full_black=$(count_cached "$DATA/rules_full.txt" black)
     if [ -n "$pid" ] && [ -f "$DATA/runtime.state" ]; then
         black=$(state_get black 0); white=$(state_get white 0)
     else
         # 引擎未运行时按当前档位文件实数，黑白分开数（不再冒充）
         if [ "$profile" = "full" ]; then pf="$DATA/rules_full.txt"; else pf="$DATA/rules_light.txt"; fi
-        black=$(( $(count_black "$pf") + $(count_black "$DATA/custom_rules.txt") ))
-        white=$(( $(count_white "$pf") + $(count_white "$DATA/custom_rules.txt") ))
+        black=$(( $(count_cached "$pf" black) + $(count_cached "$DATA/custom_rules.txt" black) ))
+        white=$(( $(count_cached "$pf" white) + $(count_cached "$DATA/custom_rules.txt" white) ))
     fi
     allow_count=$(grep -c . "$DATA/allow_apps.txt" 2>/dev/null); case "$allow_count" in ''|*[!0-9]*) allow_count=0 ;; esac
     block_count=$(grep -c . "$DATA/block_apps.txt" 2>/dev/null); case "$block_count" in ''|*[!0-9]*) block_count=0 ;; esac
@@ -491,7 +596,7 @@ cmd_status() {
         esac
         top=$(state_raw top)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
@@ -502,7 +607,8 @@ cmd_status() {
         "$(cfg_enum response zero zero nxdomain)" "$(stats_get updated)" "$profile" \
         "$light_black" "$full_black" "$allow_count" "$block_count" \
         "$(update_network_get)" \
-        "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)"
+        "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)" \
+        "$(cfg_bool autostart 1)"
 }
 cmd_start() {
     ensure_defaults
@@ -671,7 +777,7 @@ cmd_get_log() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -759,20 +865,26 @@ case "$1" in
         ;;
     get-apps)
         ensure_defaults
-        # 全量应用（含系统应用）+ system 标记；pm 失败退回 packages.list。
-        # v1.3 延迟修复：旧实现每应用 fork grep/json_escape（531 应用
-        # 上千次子进程，真机数秒）。改单趟 awk 生成 JSON + 文件缓存，
-        # 缓存键=packages.list 与名单文件的 mtime+size，装卸应用或改
-        # 名单才刷新。label/icon 由 WebUI 原生 API 填充，此处留空回退。
+        # 全量应用（含系统应用）+ 真实名称/图标标记（v1.4）。
+        # 名称来自 app_process 辅助程序生成的 apps_meta.tsv；
+        # icon="meta" 表示图标 PNG 已缓存，WebUI 可见时再取 base64 懒加载。
+        # 缓存失效（装卸应用）时后台重新生成，本次先返回已有数据不阻塞。
+        mstate=$(meta_state)
+        case "$mstate" in stale|none) meta_trigger; mstate=generating ;; esac
         cache="$DATA/apps_cache.json"
         cache_key="$DATA/apps_cache.key"
-        key=$(stat -c '%Y-%s' "$PACKAGES_LIST" "$DATA/allow_apps.txt" "$DATA/block_apps.txt" 2>/dev/null | tr '\n' ' ')
-        if [ -n "$key" ] && [ -f "$cache" ] && [ "$(cat "$cache_key" 2>/dev/null)" = "$key" ]; then
+        key=$(stat -c '%Y-%s' "$PACKAGES_LIST" "$DATA/allow_apps.txt" \
+            "$DATA/block_apps.txt" "$META_DIR/apps_meta.tsv" 2>/dev/null | tr '\n' ' ')
+        key="$key|$mstate"
+        if [ -f "$cache" ] && [ "$(cat "$cache_key" 2>/dev/null)" = "$key" ]; then
             cat "$cache"
             exit 0
         fi
         pkgs_file="$DATA/.pkgs.tmp.$$"; user_file="$DATA/.userpkgs.tmp.$$"
-        : > "$pkgs_file"; : > "$user_file"
+        icons_file="$DATA/.icons.tmp.$$"; meta_file="$META_DIR/apps_meta.tsv"
+        : > "$pkgs_file"; : > "$user_file"; : > "$icons_file"
+        [ -f "$meta_file" ] || meta_file=/dev/null
+        ls "$META_DIR/icons" 2>/dev/null | sed -n 's/\.png$//p' > "$icons_file"
         if command -v pm >/dev/null 2>&1; then
             pm list packages 2>/dev/null | sed -n 's/^package://p' | tr -d '\r' > "$pkgs_file"
             pm list packages -3 2>/dev/null | sed -n 's/^package://p' | tr -d '\r' > "$user_file"
@@ -781,26 +893,60 @@ case "$1" in
             awk '{print $1}' "$PACKAGES_LIST" 2>/dev/null > "$pkgs_file"
             : > "$user_file"
         fi
-        out=$(awk '
-          FILENAME==ARGV[1] { user[$0]=1; have_user=1; next }
-          FILENAME==ARGV[2] { allow[$0]=1; next }
-          FILENAME==ARGV[3] { block[$0]=1; next }
+        out=$(awk -v mstate="$mstate" '
+          BEGIN { FS="\t" }
+          FILENAME==ARGV[1] { if (NF>=4) { label[$1]=$4; msys[$1]=$3 } next }
+          FILENAME==ARGV[2] { icon[$0]=1; next }
+          FILENAME==ARGV[3] { user[$0]=1; have_user=1; next }
+          FILENAME==ARGV[4] { allow[$0]=1; next }
+          FILENAME==ARGV[5] { block[$0]=1; next }
           {
             p=$0
             if (p !~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) next
             if (seen[p]++) next
-            sys = (have_user && !(p in user)) ? "true" : "false"
-            printf "%s{\"pkg\":\"%s\",\"label\":\"\",\"icon\":\"\",\"allow\":%s,\"block\":%s,\"system\":%s}",
-              (n++ ? "," : "{\"apps\":["), p,
+            if (p in msys) sys = (msys[p]=="1") ? "true" : "false"
+            else sys = (have_user && !(p in user)) ? "true" : "false"
+            lb = (p in label) ? label[p] : ""
+            gsub(/\\/, "\\\\", lb); gsub(/"/, "\\\"", lb)
+            gsub(/[\000-\010\013\014\016-\037\177]/, "", lb)
+            printf "%s{\"pkg\":\"%s\",\"label\":\"%s\",\"icon\":\"%s\",\"allow\":%s,\"block\":%s,\"system\":%s}",
+              (n++ ? "," : "{\"apps\":["), p, lb,
+              (p in icon) ? "meta" : "",
               (p in allow) ? "true" : "false",
               (p in block) ? "true" : "false", sys
           }
-          END { print (n ? "]}" : "{\"apps\":[]}") }
-        ' "$user_file" "$DATA/allow_apps.txt" "$DATA/block_apps.txt" "$pkgs_file")
-        rm -f "$pkgs_file" "$user_file"
+          END {
+            if (n) printf "],\"meta_state\":\"%s\"}\n", mstate
+            else printf "{\"apps\":[],\"meta_state\":\"%s\"}\n", mstate
+          }
+        ' "$meta_file" "$icons_file" "$user_file" \
+          "$DATA/allow_apps.txt" "$DATA/block_apps.txt" "$pkgs_file")
+        rm -f "$pkgs_file" "$user_file" "$icons_file"
         printf '%s\n' "$out" > "$cache.tmp.$$" && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
         printf '%s' "$key" > "$cache_key" 2>/dev/null
         printf '%s\n' "$out"
+        ;;
+    gen-apps-meta) cmd_gen_apps_meta ;;
+    get-icon)
+        # 单个应用图标 base64（WebUI 只对可见项懒加载）
+        pkg="$2"
+        if ! echo "$pkg" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$'; then
+            echo '{"ok":false,"icon":""}'; exit 1
+        fi
+        iconf="$META_DIR/icons/$pkg.png"
+        if [ -f "$iconf" ]; then
+            printf '{"ok":true,"icon":"data:image/png;base64,%s"}\n' \
+                "$(base64 < "$iconf" | tr -d '\n')"
+        else
+            echo '{"ok":false,"icon":""}'
+        fi
+        ;;
+    set-autostart)
+        case "$2" in
+            1) ensure_defaults; cfg_set autostart 1; rm -f "$DATA/.autostart_off"; echo '{"ok":true}' ;;
+            0) ensure_defaults; cfg_set autostart 0; : > "$DATA/.autostart_off"; echo '{"ok":true}' ;;
+            *) echo '{"ok":false}'; exit 1 ;;
+        esac
         ;;
     set-apps)
         ensure_defaults

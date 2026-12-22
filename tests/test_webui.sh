@@ -20,17 +20,25 @@ window.__calls = []; window.__profile='light'; window.__scope='global'; window._
 window.ksu = {exec: async cmd => {
   window.__calls.push(cmd);
   const slow = window.__slowStatus && cmd.includes(' status');
-  await new Promise(r => setTimeout(r, slow ? 4000 : 60));
+  const delay = slow ? 4000 : (window.__slowAct && cmd.includes(' set-') ? 2500 : 60);
+  await new Promise(r => setTimeout(r, delay));
+  if (window.__failDot && cmd.includes(' set-dot')) return {errno:1, stdout: JSON.stringify({ok:false, error:"模拟失败"})};
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
-    running:false, ready:false, version:"v1.3.1", black:13209, white:0, queries:0,
+    running:!!window.__running, ready:!!window.__running, version:"v1.4", autostart:1, black:13209, white:0, queries:0,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
     allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0,
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
     {allow:["com.example.chat"], block:[]})};
-  if (cmd.includes(' get-apps')) return {errno:0, stdout: JSON.stringify({apps:[
-    {pkg:"com.example.a", label:"", icon:"", allow:false, block:false, system:false}]})};
+  if (cmd.includes(' get-icon')) return {errno:0, stdout: JSON.stringify(
+    {ok:true, icon:"data:image/png;base64,iVBORw0KGgo="})};
+  if (cmd.includes(' get-apps')) return {errno:0, stdout: JSON.stringify({meta_state:"ready", apps:[
+    {pkg:"com.android.settings", label:"设置", icon:"meta", allow:false, block:false, system:true},
+    {pkg:"com.android.dialer", label:"电话", icon:"meta", allow:false, block:false, system:true},
+    {pkg:"com.example.chat", label:"聊天应用", icon:"", allow:true, block:false, system:false}]})};
   if (cmd.includes(' get-custom')) return {errno:0, stdout: JSON.stringify({custom:btoa(window.__custom)})};
+  if (cmd.trim().endsWith(' start')) window.__running = true;
+  if (cmd.trim().endsWith(' stop')) window.__running = false;
   if (cmd.includes(' set-custom')) { window.__custom = atob(cmd.trim().split(' ').pop()); return {errno:0, stdout: JSON.stringify({ok:true})}; }
   if (cmd.includes(' set-profile full')) window.__profile='full';
   if (cmd.includes(' set-profile light')) window.__profile='light';
@@ -62,18 +70,19 @@ setTimeout(async () => {
   // 三页切换
   document.querySelector('[data-page="apps"]').click(); await sleep(50);
   out.push('appsInstant=' + active('#page-apps'));
-  await sleep(400);
+  await waitFor(() => document.querySelector('#appList').innerHTML.includes('data:image/png'));
+  await sleep(300);
   out.push('apps=' + active('#page-apps'));
   const listHtml = document.querySelector('#appList').innerHTML;
-  out.push('labelShown=' + listHtml.includes('聊天应用'));
+  out.push('labelShown=' + (listHtml.includes('聊天应用') && listHtml.includes('设置') && listHtml.includes('电话')));
   out.push('pkgShown=' + listHtml.includes('com.example.chat'));
-  out.push('iconSrc=' + (listHtml.includes('ksu://icon/com.example.chat') || listHtml.includes('icon-fallback')));
+  out.push('iconSrc=' + listHtml.includes('data:image/png;base64'));
   out.push('iconFallback=' + listHtml.includes('icon-fallback'));
   const search = document.querySelector('#appSearch');
   search.value = '聊天'; search.dispatchEvent(new Event('input')); await sleep(300);
   out.push('searchByLabel=' + document.querySelector('#appList').innerHTML.includes('com.example.chat'));
-  search.value = 'systemui'; search.dispatchEvent(new Event('input')); await sleep(300);
-  out.push('searchByPkg=' + document.querySelector('#appList').innerHTML.includes('系统界面'));
+  search.value = 'settings'; search.dispatchEvent(new Event('input')); await sleep(300);
+  out.push('searchByPkg=' + document.querySelector('#appList').innerHTML.includes('设置'));
   search.value = ''; search.dispatchEvent(new Event('input')); await sleep(300);
   document.querySelector('[data-page="settings"]').click(); await sleep(300);
   out.push('settings=' + active('#page-settings'));
@@ -148,6 +157,23 @@ setTimeout(async () => {
   await sleep(600);
   out.push('netBothLabel=' + (document.querySelector('#netModeLabel').textContent === 'WiFi+流量更新'));
   document.querySelector('[data-page="home"]').click(); await sleep(200);
+  // 点击即生效：ctl 慢 2.5s 时界面先变；失败回滚
+  window.__slowAct = true;
+  const swq = document.querySelector('#swQuic');
+  const beforeQ = swq.checked;
+  swq.checked = !beforeQ; swq.dispatchEvent(new Event('change')); await sleep(150);
+  out.push('optimisticSwitch=' + (swq.checked === !beforeQ));
+  document.querySelector('#btnToggle').click(); await sleep(150);
+  out.push('optimisticToggle=' + (document.querySelector('#btnToggle').textContent === '停止'));
+  window.__slowAct = false;
+  await sleep(3500);
+  window.__failDot = true;
+  const swd = document.querySelector('#swDot');
+  swd.checked = true; swd.dispatchEvent(new Event('change')); await sleep(800);
+  out.push('rollbackSwitch=' + (swd.checked === false));
+  window.__failDot = false;
+  // 自启开关存在且默认开
+  out.push('autostartSwitch=' + (document.querySelector('#swAutostart') && document.querySelector('#swAutostart').checked === true));
   // 慢状态请求期间导航立即切换
   window.__slowStatus = true;
   document.querySelector('#btnRetry').click(); await sleep(200);
@@ -165,7 +191,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

@@ -151,10 +151,12 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .app .icon-fallback{width:42px;height:42px;border-radius:11px;flex:none;
   display:flex;align-items:center;justify-content:center;font-weight:800;
   font-size:17px;color:var(--pink);background:var(--pink-soft)}
-.app .meta{flex:1;min-width:0}
-.app .label{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis}
-.app .pkg{word-break:break-all;font-size:11.5px;color:var(--muted)}
+.app .meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.app .label{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700;
+  white-space:nowrap;overflow:hidden}
+.app .label .name{overflow:hidden;text-overflow:ellipsis}
+.app .pkg{display:block;font-size:11.5px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:99px;
   font-size:10.5px;font-weight:700;background:var(--amber-soft);color:var(--amber);
   vertical-align:1px;white-space:nowrap}
@@ -339,6 +341,11 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com"></textarea>
       <div class="btns"><button class="primary" id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button></div>
     </div>
+    <div class="card">
+      <div class="row"><div><div class="t">开机自启</div>
+        <div class="d">默认开：重启后自动启动引擎（轻量规则）。关掉后升级也不会强行打开。</div></div>
+        <label class="switch"><input type="checkbox" id="swAutostart" data-act aria-label="开机自启"><i></i></label></div>
+    </div>
     <div class="card pad">
       <h2>规则更新源</h2>
       <p>格式：名称|地址|类型。同步只更新全量规则，轻量规则离线内置、零流量。
@@ -465,19 +472,19 @@ const b64 = s => btoa(unescape(encodeURIComponent(s)));
 const unb64 = s => decodeURIComponent(escape(atob(s)));
 const fmt = n => Number(n||0).toLocaleString();
 
-/* 忙碌禁用：所有操作按钮/开关在操作进行中禁用，防连点与竞态 */
+/* 点击即生效（v1.4）：界面先乐观更新，后台执行落盘，失败回滚提示。
+   不再全局禁用按钮（旧版 act 等 ctl+status 全部返回才解禁，
+   真机表现为点完几秒没反应）。同一操作防重复，互不阻塞。 */
+const pending = new Set();
 function setBusy(on, label){
-  busy = on;
-  document.querySelectorAll("[data-act]").forEach(el => { el.disabled = on; });
-  document.querySelectorAll("nav button").forEach(el => { el.disabled = false; });
   const syncBtns = [$("#btnSync"), $("#btnSync2")];
-  syncBtns.forEach(b => { if (b) b.textContent = on && label ? label
-    : (b.id === "btnSync" ? "同步规则" : "立即同步"); });
+  syncBtns.forEach(b => { if (b && label) b.textContent = label;
+    else if (b) b.textContent = b.id === "btnSync" ? "同步规则" : "立即同步"; });
   updateSaveButtons();
 }
 function updateSaveButtons(){
-  $("#btnSaveCustom").disabled = busy || !settingsLoaded.custom;
-  $("#btnSaveSources").disabled = busy || !settingsLoaded.sources;
+  $("#btnSaveCustom").disabled = !settingsLoaded.custom;
+  $("#btnSaveSources").disabled = !settingsLoaded.sources;
 }
 
 const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:13209, white:0,
@@ -532,7 +539,9 @@ function renderStatus(error){
   big.className = "big" + (error ? " err" : running && ready ? " on" : "");
   let desc;
   if (error) desc = "ctl 执行失败：" + error + "。请确认模块已正确刷入并重启，或点下方重新读取。";
-  else if (!running) desc = "去广告引擎当前未运行，点「启动」开启。";
+  else if (!running) desc = "去广告引擎当前未运行，点「启动」开启。" +
+    (state.autostart === 0 ? "（开机自启已关，重启不会自动启动）"
+                           : "（开机自启已开，重启后自动启动）");
   else {
     desc = (full ? "全量规则已接管 DNS 请求，广告域名将被拦截。"
                  : "轻量规则已接管 DNS 请求，离线内置、更省电。");
@@ -581,6 +590,7 @@ function renderStatus(error){
   $("#appsDesc").textContent = appsMode
     ? "勾选的应用进入拦截（仅直连 DNS 准，见下方归属限制）。"
     : "勾选的应用不拦截（仅直连 DNS 准，见下方归属限制）。";
+  $("#swAutostart").checked = state.autostart !== 0 && state.autostart !== false;
   $("#swQuic").checked = !!state.block_quic;
   $("#swDot").checked = !!state.block_dot;
   $("#swTcpStrict").checked = !!state.tcp_strict;
@@ -626,6 +636,8 @@ function renderTop(){
 }
 
 let appsCacheLoaded = false;
+let metaPollTimer = null;
+const iconCache = new Map();
 async function loadApps(){
   /* 先渲染缓存（秒开），后台刷新；首次无缓存才等待 */
   if (appsCacheLoaded){ renderApps(); refreshApps(); return; }
@@ -635,40 +647,38 @@ async function loadApps(){
 async function refreshApps(){
   if (!hasBridge()){
     appsLoaded = true; appsCacheLoaded = true;
-    apps = [{pkg:"com.example.app",label:"示例应用",icon:"",allow:false,block:false,system:false},
-            {pkg:"com.android.systemui",label:"系统界面",icon:"",allow:false,block:false,system:true}];
-  } else if (typeof ksu !== "undefined" && ksu.listPackages && ksu.getPackagesInfo){
-    /* SukiSU/KernelSU WebUI 原生 API：应用名 + ksu://icon 图标，
-       不走 shell、不现查 pm，快且准。名单仍从 ctl 读。 */
+    apps = [{pkg:"com.android.settings",label:"设置",icon:"",allow:false,block:false,system:true},
+            {pkg:"com.android.dialer",label:"电话",icon:"",allow:false,block:false,system:true},
+            {pkg:"com.example.chat",label:"聊天应用",icon:"",allow:true,block:false,system:false}];
+  } else {
+    /* v1.4：名称/图标来自 ctl 的 app_process 辅助程序缓存，
+       不再依赖未证实的 WebUI 原生 API。缓存生成中则轮询替换。 */
     try {
-      const lists = await ctl("get-app-lists");
-      const allowSet = new Set(lists.allow || []), blockSet = new Set(lists.block || []);
-      let names = ksu.listPackages("all");
-      if (typeof names === "string") names = JSON.parse(names);
-      let infos = ksu.getPackagesInfo(names);
-      if (typeof infos === "string") infos = JSON.parse(infos);
-      const byPkg = {};
-      (infos || []).forEach(i => { if (i && i.packageName) byPkg[i.packageName] = i; });
-      apps = (names || []).map(pkg => {
-        const i = byPkg[pkg] || {};
-        return {pkg, label: i.appLabel || "", icon: "ksu://icon/" + pkg,
-          allow: allowSet.has(pkg), block: blockSet.has(pkg),
-          system: !!i.isSystem};
+      const r = await ctl("get-apps");
+      const fresh = r.apps || [];
+      /* 保留用户未保存的勾选 */
+      const prev = new Map(apps.map(a => [a.pkg, a]));
+      apps = fresh.map(a => {
+        const old = prev.get(a.pkg);
+        return old ? Object.assign({}, a, {allow: old.allow, block: old.block}) : a;
       });
       appsLoaded = true; appsCacheLoaded = true;
+      if (r.meta_state === "generating"){
+        $("#appCount").textContent = "正在生成应用名称与图标（首次约几秒）…";
+        clearTimeout(metaPollTimer);
+        metaPollTimer = setTimeout(() => {
+          if (document.querySelector("#page-apps").classList.contains("active"))
+            refreshApps();
+        }, 2000);
+      }
     } catch(e){
-      log("原生应用列表读取失败，回退 shell：" + (e.message || e));
-      await loadAppsShell();
+      if (!appsCacheLoaded){ apps = []; appsLoaded = false; }
+      log("读取应用列表失败：" + (e.message||e));
+      toast("应用列表读取失败，已禁止保存防误清空");
     }
-  } else {
-    await loadAppsShell();
   }
-  appRenderLimit = 100;
+  appRenderLimit = Math.max(appRenderLimit, 100);
   renderApps();
-}
-async function loadAppsShell(){
-  try { apps = (await ctl("get-apps")).apps || []; appsLoaded = true; appsCacheLoaded = true; }
-  catch(e){ apps = []; appsLoaded = false; log("读取应用列表失败：" + (e.message||e)); toast("应用列表读取失败，已禁止保存防误清空"); }
 }
 function appMatches(a, q){
   return !q || String(a.pkg).toLowerCase().includes(q) ||
@@ -687,23 +697,58 @@ function renderApps(){
   $("#btnMoreApps").style.display = matched.length > shown.length ? "" : "none";
   $("#appList").innerHTML = shown.map(a => {
     const label = a.label || a.pkg;
-    const icon = a.icon
-      ? '<img class="icon" loading="lazy" alt="" src="' + esc(a.icon) +
-        '" onerror="this.outerHTML=\'<span class=&quot;icon-fallback&quot;>' +
-        esc(label.charAt(0).toUpperCase()) + '</span>\'">'
-      : '<span class="icon-fallback">' + esc(label.charAt(0).toUpperCase()) + '</span>';
+    const cached = iconCache.get(a.pkg);
+    const icon = cached
+      ? '<img class="icon" alt="" src="' + cached + '">'
+      : '<span class="icon-fallback" data-iconpkg="' + esc(a.pkg) + '"' +
+        (a.icon === "meta" ? ' data-hasicon="1"' : "") + '>' +
+        esc(label.charAt(0).toUpperCase()) + '</span>';
     return '<div class="app">' + icon +
-      '<span class="meta"><span class="label">' + esc(label) +
-      (a.system ? '<span class="badge">系统应用</span>' : "") + '</span>' +
+      '<span class="meta"><span class="label"><span class="name">' + esc(label) +
+      '</span>' + (a.system ? '<span class="badge">系统应用</span>' : "") + '</span>' +
       '<span class="pkg">' + esc(a.pkg) + '</span></span>' +
       '<label class="switch"><input type="checkbox" data-pkg="' + esc(a.pkg) + '"' +
       (a[key] ? " checked" : "") + ' aria-label="勾选 ' + esc(label) + '"><i></i></label></div>';
   }).join("") || '<p style="color:var(--muted);padding:12px 0">无匹配应用</p>';
   document.querySelectorAll("#appList input").forEach(cb => cb.onchange = () => {
     const a = apps.find(x => x.pkg === cb.dataset.pkg);
-    if (a) a[key] = cb.checked;
+    if (a) a[key] = cb.checked;   /* 勾选瞬间生效，保存时落盘 */
     renderAppsCountOnly();
   });
+  observeIcons();
+}
+/* 图标懒加载：首屏直接取真实图标 PNG（base64），其余可见时再取 */
+let iconObserver = null;
+async function loadIconEl(el){
+  const pkg = el.dataset.iconpkg;
+  if (!pkg || !el.dataset.hasicon || iconCache.has(pkg)) return;
+  try {
+    const r = await ctl("get-icon " + pkg);
+    if (r.ok && r.icon){
+      iconCache.set(pkg, r.icon);
+      const img = document.createElement("img");
+      img.className = "icon"; img.alt = ""; img.src = r.icon;
+      el.replaceWith(img);
+    }
+  } catch(e){ /* 取不到保留占位 */ }
+}
+function observeIcons(){
+  if (!hasBridge()) return;
+  if (iconObserver) iconObserver.disconnect();
+  const els = Array.from(document.querySelectorAll("#appList [data-hasicon]"));
+  els.slice(0, 12).forEach(loadIconEl);
+  if (typeof IntersectionObserver === "undefined"){
+    els.slice(12, 40).forEach(loadIconEl);
+    return;
+  }
+  iconObserver = new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      iconObserver.unobserve(en.target);
+      loadIconEl(en.target);
+    });
+  }, {rootMargin: "200px"});
+  els.slice(12).forEach(el => iconObserver.observe(el));
 }
 function renderAppsCountOnly(){
   const key = state.scope === "apps" ? "block" : "allow";
@@ -756,49 +801,63 @@ async function loadSettings(){
   updateSaveButtons();
 }
 
-async function act(args, okMsg, busyLabel){
-  if (busy) return;
-  if (!hasBridge()){ toast("预览模式，未连接引擎"); log("预览模式：未执行 " + args.split(" ")[0]); return; }
-  setBusy(true, busyLabel);
+async function act(args, okMsg, opts){
+  opts = opts || {};
+  const key = opts.key || args.split(" ")[0];
+  if (pending.has(key)) return null;
+  if (!hasBridge()){ toast("预览模式，未连接引擎"); log("预览模式：未执行 " + args.split(" ")[0]); return null; }
+  pending.add(key); busy = pending.size > 0;
+  if (opts.optimistic) opts.optimistic();   /* 界面瞬间响应，不等 ctl */
   try {
     let r = await ctl(args);
     if (!r.ok && /另一操作进行中/.test(r.error || "")){
-      log("有操作进行中，3秒后自动重试…");
-      await new Promise(res => setTimeout(res, 3000));
+      log("有操作进行中，自动重试…");
+      await new Promise(res => setTimeout(res, 1500));
       r = await ctl(args);
     }
-    const msg = r.ok ? okMsg : ("失败：" + (r.error || "未知错误"));
-    toast(msg); log(msg);
+    if (r.ok){ toast(okMsg); log(okMsg); }
+    else {
+      if (opts.rollback) opts.rollback();
+      toast("失败：" + (r.error || "未知错误"));
+      log("失败（" + args.split(" ")[0] + "）：" + (r.error || "未知错误") + "，界面已回滚");
+    }
     return r;
   } catch(e){
+    if (opts.rollback) opts.rollback();
     toast("执行失败：" + (e.message||e));
-    log("执行失败（" + args.split(" ")[0] + "）：" + (e.message||e));
+    log("执行失败（" + args.split(" ")[0] + "）：" + (e.message||e) + "，界面已回滚");
+    return null;
   } finally {
-    setBusy(false);
-    await refresh();
+    pending.delete(key); busy = pending.size > 0;
+    refresh();  /* 后台对账，不阻塞点击 */
   }
 }
 async function doSync(){
-  if (busy) return;
+  if (pending.has("sync")) return;
   if (!hasBridge()){ toast("预览模式，未连接引擎"); return; }
+  pending.add("sync"); busy = true;
   setBusy(true, "同步中…");
-  log("开始同步全量规则（网络差时可能需要一会儿，请勿重复点击）");
+  toast("正在同步规则…");
+  log("开始同步全量规则（网络差时可能需要一会儿）");
   try {
     let r = await ctl("sync");
     if (!r.ok && /另一操作进行中/.test(r.error || "")){
-      log("有操作进行中，3秒后自动重试…");
-      await new Promise(res => setTimeout(res, 3000));
+      log("有操作进行中，自动重试…");
+      await new Promise(res => setTimeout(res, 1500));
       r = await ctl("sync");
     }
     const msg = !r.ok ? ("同步失败：" + (r.error || "未知错误"))
       : r.changed === false ? "规则无变化，未下载规则包" : "全量规则已同步";
     toast(msg); log(msg);
+    return r;
   } catch(e){
     toast("同步失败：" + (e.message||e));
     log("同步失败：" + (e.message||e));
+    return null;
   } finally {
+    pending.delete("sync"); busy = pending.size > 0;
     setBusy(false);
-    await refresh();
+    refresh();
   }
 }
 
@@ -822,23 +881,25 @@ $("#btnTheme").onclick = () => {
 };
 themeLabel();
 
-$("#btnToggle").onclick = async () => {
-  if (state.running){
-    const r = await act("stop", "已停止");
-    if (r && r.ok) state.running = false;
-  } else {
-    const r = await act("start", "已启动");
-    if (r && r.ok) state.running = true;
-  }
-  renderStatus("");
+$("#btnToggle").onclick = () => {
+  const target = !state.running;
+  act(target ? "start" : "stop", target ? "已启动" : "已停止", {
+    key: "toggle",
+    optimistic: () => { state.running = target; state.ready = target; renderStatus(""); },
+    rollback: () => { state.running = !target; renderStatus(""); }
+  });
 };
 $("#btnReload").onclick = () => act("reload", "已重载");
 $("#btnRetry").onclick = () => refresh();
 $("#btnSync").onclick = doSync;
 $("#btnSync2").onclick = doSync;
-$("#profileLight").onclick = async () => {
-  const r = await act("set-profile light", "已切换轻量规则");
-  if (r && r.ok) state.profile = "light";
+$("#profileLight").onclick = () => {
+  if (state.profile === "light"){ toast("已是轻量规则"); return; }
+  act("set-profile light", "已切换轻量规则", {
+    key: "profile",
+    optimistic: () => { state.profile = "light"; renderStatus(""); },
+    rollback: () => { state.profile = "full"; renderStatus(""); }
+  });
 };
 $("#profileFull").onclick = async () => {
   if (state.profile === "full"){ toast("已是全量规则"); return; }
@@ -854,12 +915,19 @@ $("#profileFull").onclick = async () => {
       return;
     }
   }
-  const r = await act("set-profile full", "已切换全量规则");
-  if (r && r.ok) state.profile = "full";
+  act("set-profile full", "已切换全量规则", {
+    key: "profile",
+    optimistic: () => { state.profile = "full"; renderStatus(""); },
+    rollback: () => { state.profile = "light"; renderStatus(""); }
+  });
 };
-$("#scopeGlobal").onclick = async () => {
-  const r = await act("set-scope global", "已切换全局拦截");
-  if (r && r.ok) state.scope = "global";
+$("#scopeGlobal").onclick = () => {
+  if (state.scope === "global"){ toast("已是全局拦截"); return; }
+  act("set-scope global", "已切换全局拦截", {
+    key: "scope",
+    optimistic: () => { state.scope = "global"; renderStatus(""); renderApps(); },
+    rollback: () => { state.scope = "apps"; renderStatus(""); renderApps(); }
+  });
 };
 $("#scopeApps").onclick = () => {
   if (state.scope !== "apps" && !confirm(
@@ -867,8 +935,10 @@ $("#scopeApps").onclick = () => {
     "Android 多数应用的 DNS 由系统（netd）代查，引擎分不清是哪个应用查的，" +
     "按应用拦截对这类应用很可能拦不到，广告照样出；只有应用自己直连 DNS 时才准。\n\n" +
     "全局拦截最可靠。仍要切换到按应用拦截吗？")) return;
-  act("set-scope apps", "已切换按应用拦截").then(r => {
-    if (r && r.ok) state.scope = "apps";
+  act("set-scope apps", "已切换按应用拦截", {
+    key: "scope",
+    optimistic: () => { state.scope = "apps"; renderStatus(""); renderApps(); },
+    rollback: () => { state.scope = "global"; renderStatus(""); renderApps(); }
   });
 };
 const NET_LABELS = {wifi:"仅 WiFi 更新", mobile:"仅流量更新", both:"WiFi+流量更新"};
@@ -891,23 +961,43 @@ document.querySelectorAll(".netopt").forEach(b => b.onclick = async () => {
   $("#netOptions").classList.remove("open");
   $("#btnNetMode").setAttribute("aria-expanded", "false");
   if (mode === state.update_network){ renderNetMode(); return; }
-  const r = await act("set-update-network " + mode, NET_LABELS[mode] + "已保存");
-  if (r && r.ok) state.update_network = mode;
-  renderNetMode();
+  const prev = state.update_network;
+  act("set-update-network " + mode, NET_LABELS[mode] + "已保存", {
+    key: "netmode",
+    optimistic: () => { state.update_network = mode; renderNetMode(); },
+    rollback: () => { state.update_network = prev; renderNetMode(); }
+  });
 });
-$("#swQuic").onchange = e => act("set-quic " + (e.target.checked?1:0), "QUIC 设置已保存");
+function switchAct(el, args, okMsg, apply){
+  const target = el.checked;
+  act(args, okMsg, { key: args.split(" ")[0],
+    optimistic: () => { if (apply) apply(target); },
+    rollback: () => { el.checked = !target; if (apply) apply(!target); } });
+}
+$("#swAutostart").onchange = e => switchAct(e.target,
+  "set-autostart " + (e.target.checked?1:0), "开机自启设置已保存",
+  v => { state.autostart = v ? 1 : 0; });
+$("#swQuic").onchange = e => switchAct(e.target,
+  "set-quic " + (e.target.checked?1:0), "QUIC 设置已保存",
+  v => { state.block_quic = v ? 1 : 0; renderStatus(""); });
 $("#swDot").onchange = e => {
   if (e.target.checked && !confirm(
     "开启「阻止 DoT」会丢弃 853 端口，系统「私人 DNS」将被断掉，" +
     "可能导致解析变慢或报错。确定开启吗？")){ e.target.checked = false; return; }
-  act("set-dot " + (e.target.checked?1:0), "DoT 阻止设置已保存");
+  switchAct(e.target, "set-dot " + (e.target.checked?1:0), "DoT 阻止设置已保存",
+    v => { state.block_dot = v ? 1 : 0; });
 };
-$("#swTcpStrict").onchange = e => act("set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存");
+$("#swTcpStrict").onchange = e => switchAct(e.target,
+  "set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存",
+  v => { state.tcp_strict = v ? 1 : 0; });
 $("#swLog").onchange = e => {
   if (e.target.checked) toast("日志将记录全部查询域名，只存本机，排查完记得关");
-  act("set-log " + (e.target.checked?1:0), "日志设置已保存");
+  switchAct(e.target, "set-log " + (e.target.checked?1:0), "日志设置已保存",
+    v => { state.log = v ? 1 : 0; });
 };
-$("#swNx").onchange = e => act("set-response " + (e.target.checked?"nxdomain":"zero"), "响应方式已保存");
+$("#swNx").onchange = e => switchAct(e.target,
+  "set-response " + (e.target.checked?"nxdomain":"zero"), "响应方式已保存",
+  v => { state.response = v ? "nxdomain" : "zero"; renderStatus(""); });
 let searchTimer = null;
 $("#appSearch").oninput = () => { clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { appRenderLimit = 100; renderApps(); }, 150); };
@@ -916,7 +1006,8 @@ $("#btnSaveApps").onclick = async () => {
   if (!appsLoaded){ toast("应用列表未成功读取，已禁止保存"); return; }
   const key = state.scope === "apps" ? "block" : "allow";
   const list = apps.filter(a => a[key]).map(a => a.pkg).join("\n") + "\n";
-  await act("set-apps " + key + " " + b64(list), "名单已保存");
+  toast("正在保存名单…");
+  act("set-apps " + key + " " + b64(list), "名单已保存", {key:"save-apps"});
 };
 function confirmSave(name, text){
   const lines = text.split("\n").filter(l => l.trim() && !l.trim().startsWith("#")).length;
@@ -937,7 +1028,6 @@ $("#btnSaveSources").onclick = () => {
 
 /* 域名测试 */
 $("#btnCheck").onclick = async () => {
-  if (busy) return;
   const domain = $("#checkDomain").value.trim().toLowerCase()
     .replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   const box = $("#checkResult");
@@ -950,7 +1040,7 @@ $("#btnCheck").onclick = async () => {
     box.innerHTML = "预览模式：管理器内可查真实命中规则。";
     return;
   }
-  setBusy(true);
+  box.innerHTML = "测试中…";
   try {
     const r = await ctl("check-domain " + domain);
     if (!r.ok){
@@ -970,7 +1060,7 @@ $("#btnCheck").onclick = async () => {
         (r.matched ? "（命中 " + r.matched + "）" : ""));
   } catch(e){
     box.innerHTML = '<span class="hit">测试失败</span>：' + esc(e.message || e);
-  } finally { setBusy(false); }
+  } finally { }
 };
 $("#btnAddWhite").onclick = () => {
   if (!lastCheckDomain) return;
@@ -1009,8 +1099,10 @@ function renderCustomList(){
     'color:var(--red);padding:8px 14px;border-radius:10px">删除</button></div>'
   ).join("") : '<p style="color:var(--muted);padding:8px 0">暂无自定义规则</p>';
   el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-    customLines.splice(Number(b.dataset.del), 1);
-    await saveCustomLines("已删除，规则已生效");
+    const removed = customLines.splice(Number(b.dataset.del), 1)[0];
+    renderCustomList();  /* 瞬间响应 */
+    const r = await saveCustomLines("已删除，规则已生效");
+    if (!r || !r.ok){ customLines.push(removed); renderCustomList(); }
   });
 }
 async function loadCustom(){
@@ -1053,6 +1145,7 @@ async function quickAdd(white){
   const line = (white ? "@@" : "") + d;
   if (customLines.includes(line)){ toast("已有这条规则：" + line); return; }
   customLines.push(line);
+  renderCustomList();  /* 瞬间响应，失败回滚 */
   const r = await saveCustomLines(white ? "已加白名单并生效" : "已加黑名单并生效");
   if (r && r.ok) $("#quickDomain").value = "";
   else customLines = customLines.filter(x => x !== line);
@@ -1073,11 +1166,9 @@ $("#btnClearLog").onclick = () => {
 };
 /* 日志查看 */
 $("#btnViewLog").onclick = async () => {
-  if (busy) return;
   const view = $("#logView");
   view.style.display = "block";
   if (!hasBridge()){ view.textContent = "预览模式：管理器内可查看真实日志。"; return; }
-  setBusy(true);
   view.textContent = "读取中…";
   try {
     const r = await ctl("get-log");
@@ -1092,7 +1183,7 @@ $("#btnViewLog").onclick = async () => {
     log("已读取流量日志（" + text.length + " 字符）");
   } catch(e){
     view.textContent = "读取失败：" + (e.message || e);
-  } finally { setBusy(false); }
+  } finally { }
 };
 
 refresh().then(() => {

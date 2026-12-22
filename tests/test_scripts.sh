@@ -14,6 +14,7 @@ cp "$ROOT/module/seed_rules.txt" "$MOD/"
 cp "$ROOT/build/young_hosts_x86" "$T/real_engine"; chmod 755 "$T/real_engine"
 export ML_REAL_ENGINE="$T/real_engine"
 export ML_MODDIR="$MOD" ML_DATA="$DATA"
+export ML_NO_AUTOGEN=1
 pass=0
 ok() { pass=$((pass+1)); echo "ok - $1"; }
 fail() { echo "FAIL - $1"; exit 1; }
@@ -122,7 +123,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v1.3.1' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v1.4' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -241,7 +242,7 @@ cmp -s "$DATA/rules.txt" "$T/active.before" || fail "sync changed light active"
 if timeout 10 sh "$MOD/ctl.sh" set-profile bogus | grep -q '"ok":true'; then fail "bad profile"; fi
 ok "双档切换与同步隔离保持"
 
-# ---- 自动更新网络三选一（v1.3.1）----
+# ---- 自动更新网络三选一（v1.4）----
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
 pycheck "$out" "d['update_network']=='wifi' and d['wifi_only']==1 and d['package_bytes']>0"
 # wifi 模式：无WiFi（只有流量）跳过；有WiFi放行到24h判断
@@ -490,7 +491,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v1.3.1' || fail "customize banner: $out"
+echo "$out" | grep -q 'v1.4' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -718,14 +719,59 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v1.3.1' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=5' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v1.4' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=6' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v1.3.1/versionCode 5、签名注释、无原作者标识"
+ok "v1.4/versionCode 6、签名注释、无原作者标识"
+
+
+# ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
+cp "$ROOT/module/appmeta.dex" "$MOD/" 2>/dev/null || fail "appmeta.dex missing"
+cat > "$T/bin/app_process" <<'APEOF'
+#!/bin/sh
+# args: /system/bin mlmeta.AppMeta <outdir>
+out="$3"
+mkdir -p "$out/icons"
+printf 'com.android.settings\t1000\t1\t设置\ncom.android.dialer\t1001\t1\t电话\ncom.cache.app\t10123\t0\t缓存应用\n' > "$out/apps_meta.tsv"
+printf '\211PNG\r\n\032\nfakeicon' > "$out/icons/com.android.settings.png"
+printf 'apps=3\nicons=1\n' > "$out/meta.done"
+echo "apps=3 icons=1"
+APEOF
+chmod +x "$T/bin/app_process"
+printf 'com.android.settings 1000 0 /system/app/Settings default\ncom.android.dialer 1001 0 /system/app/Dialer default\ncom.cache.app 10123 0 /data/app/x default\n' > "$T/packages3.list"
+out=$(PATH="$T/bin:/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages3.list" ML_APP_PROCESS="$T/bin/app_process" timeout 10 sh "$MOD/ctl.sh" gen-apps-meta)
+pycheck "$out" "d['ok']==True and d['meta_state']=='ready'"
+[ -f "$DATA/apps_meta/apps_meta.tsv" ] || fail "meta tsv not cached"
+rm -f "$DATA/apps_cache.json" "$DATA/apps_cache.key"
+out=$(PATH="/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages3.list" timeout 10 sh "$MOD/ctl.sh" get-apps)
+pycheck "$out" "d['meta_state']=='ready' and [a for a in d['apps'] if a['pkg']=='com.android.settings'][0]['label']=='设置' and [a for a in d['apps'] if a['pkg']=='com.android.dialer'][0]['label']=='电话' and [a for a in d['apps'] if a['pkg']=='com.android.settings'][0]['icon']=='meta' and [a for a in d['apps'] if a['pkg']=='com.android.settings'][0]['system']==True"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-icon com.android.settings)
+pycheck "$out" "d['ok']==True and d['icon'].startswith('data:image/png;base64,')"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-icon 'bad;rm')
+pycheck "$out" "d['ok']==False"
+# 缓存失效：packages.list 变化后 meta_state 变 generating/stale 并触发后台生成
+printf 'com.new.app 10200 0 /data/app/y default\n' >> "$T/packages3.list"
+sleep 1
+out=$(PATH="$T/bin:/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages3.list" ML_APP_PROCESS="$T/bin/app_process" ML_NO_AUTOGEN= timeout 10 sh "$MOD/ctl.sh" get-apps)
+pycheck "$out" "d['meta_state'] in ('generating','ready')"
+ok "应用名称/图标缓存生成、合并、懒取、失效刷新"
+
+# ---- v1.4 自启规则：set-autostart 标记 + customize 升级默认开 ----
+out=$(timeout 10 sh "$MOD/ctl.sh" set-autostart 0); pycheck "$out" "d['ok']==True"
+[ -f "$DATA/.autostart_off" ] || fail "autostart_off marker missing"
+grep -qx 'autostart=0' "$DATA/config.conf" || fail "autostart=0 not persisted"
+out=$(timeout 10 sh "$MOD/ctl.sh" status); pycheck "$out" "d['autostart']==0"
+out=$(timeout 10 sh "$MOD/ctl.sh" set-autostart 1); pycheck "$out" "d['ok']==True"
+[ ! -f "$DATA/.autostart_off" ] || fail "autostart_off marker not cleared"
+grep -qx 'autostart=1' "$DATA/config.conf" || fail "autostart=1 not persisted"
+ok "set-autostart 标记与状态回显"
+# service 自启日志
+grep -q '自启成功' "$DATA/service.log" || fail "service.log autostart success missing"
+ok "service 自启成功写日志可查"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"

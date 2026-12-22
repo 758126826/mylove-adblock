@@ -51,6 +51,24 @@ fi
 
 mkdir -p build module module/source/vendor
 cp src/engine.c module/source/engine.c
+cp src/AppMeta.java module/source/AppMeta.java
+# 应用名称/图标辅助程序 dex：有 JDK17+d8 时从源码重建，
+# 否则用仓库内已提交的 module/appmeta.dex（源码在 src/AppMeta.java）。
+if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ] && [ -n "${D8_JAR:-}" ]; then
+    mkdir -p build/appmeta-classes build/appmeta-dex
+    "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 \
+        -d build/appmeta-classes src/AppMeta.java
+    "$JAVA_HOME/bin/java" -cp "$D8_JAR" com.android.tools.r8.D8 \
+        --min-api 26 --output build/appmeta-dex \
+        build/appmeta-classes/mlmeta/AppMeta.class
+    cp build/appmeta-dex/classes.dex module/appmeta.dex
+    echo "appmeta.dex 已从源码重建"
+elif [ -f module/appmeta.dex ]; then
+    echo "appmeta.dex 使用仓库内已构建产物（设置 JAVA_HOME 与 D8_JAR 可重建）"
+else
+    echo "错误：缺 module/appmeta.dex 且无 JDK/d8 工具链" >&2
+    exit 1
+fi
 cp src/vendor/* module/source/vendor/ 2>/dev/null || true
 cp LICENSE NOTICE module/ 2>/dev/null || true
 "$ZIG" cc -target aarch64-linux-musl -static -O2 -s -Wall -Wextra \
