@@ -340,14 +340,17 @@ resolve_uids() {
     done < "$file"
 }
 # ---------- iptables：逐栈逐条校验（P1-4）、DoT 开关（P1-14） ----------
-stack_active() { # cmd [queue]：OUTPUT 跳转 + UDP/TCP 53 NFQUEUE 且队列号对
+stack_active() { # cmd [queue]：任一轮换链被 OUTPUT 跳转且 UDP/TCP 53 NFQUEUE 队列号对
     command -v "$1" >/dev/null 2>&1 || return 1
-    "$1" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null || return 1
     q="${2:-$(queue_num)}"
-    rules=$("$1" -w 5 -t mangle -S "$CHAIN" 2>/dev/null)
-    printf '%s\n' "$rules" | grep -E -- "-p udp .*--dport 53 .*NFQUEUE.*--queue-num $q( |$)" >/dev/null || return 1
-    printf '%s\n' "$rules" | grep -E -- "-p tcp .*--dport 53 .*NFQUEUE.*--queue-num $q( |$)" >/dev/null || return 1
-    return 0
+    for _ch in "$CHAIN" "$CHAIN_TMP"; do
+        "$1" -w 5 -t mangle -C OUTPUT -j "$_ch" 2>/dev/null || continue
+        rules=$("$1" -w 5 -t mangle -S "$_ch" 2>/dev/null)
+        printf '%s\n' "$rules" | grep -E -- "-p udp .*--dport 53 .*NFQUEUE.*--queue-num $q( |$)" >/dev/null || continue
+        printf '%s\n' "$rules" | grep -E -- "-p tcp .*--dport 53 .*NFQUEUE.*--queue-num $q( |$)" >/dev/null || continue
+        return 0
+    done
+    return 1
 }
 file_rev() { # file -> 内容版本（sha256，缺工具退 mtime-size）
     [ -f "$1" ] || { echo none; return; }
@@ -371,19 +374,31 @@ remove_input_chain() { # cmd [chain]
     "$1" -w 5 -t mangle -X "$_ic" 2>/dev/null
     return 0
 }
-# 原子换链：新链完整建好才把父链跳转切过去再改名，旧链全程生效，
-# 重建窗口（深度规则逐条下发可达数秒）不再放行。
-swap_chain() { # cmd parent old tmp
+# 双链轮换（v3.8）：新链在未生效的另一条链上建好，插入跳转后删旧
+# 跳转，全程无放行窗口。v3.7 靠 iptables -E 改名收尾，真机改名失败
+# 时回滚把已生效的新链清空、旧链已删，守护显示运行却完全不拦截
+# （酷安等广告全放行）。轮换不改名、不删旧链，失败旧链原样生效。
+swap_chain() { # cmd parent old tmp：tmp 已建好，切跳转并删旧跳转
     "$1" -w 5 -t mangle -I "$2" 1 -j "$4" 2>/dev/null || return 1
     i=0
     while "$1" -w 5 -t mangle -C "$2" -j "$3" 2>/dev/null; do
         "$1" -w 5 -t mangle -D "$2" -j "$3" 2>/dev/null || break
         i=$((i+1)); [ $i -ge 10 ] && break
     done
-    "$1" -w 5 -t mangle -F "$3" 2>/dev/null
-    "$1" -w 5 -t mangle -X "$3" 2>/dev/null
-    "$1" -w 5 -t mangle -E "$4" "$3" 2>/dev/null || return 1
+    # 去重：新链跳转只留一条
+    i=0
+    while [ $i -lt 9 ]; do
+        n=$("$1" -w 5 -t mangle -S "$2" 2>/dev/null | grep -cx -- "-A $2 -j $4")
+        case "$n" in ''|*[!0-9]*) break ;; esac
+        [ "$n" -le 1 ] && break
+        "$1" -w 5 -t mangle -D "$2" -j "$4" 2>/dev/null || break
+        i=$((i+1))
+    done
     return 0
+}
+live_chain() { # cmd parent a b -> 当前被跳转的链名（无则空）
+    if "$1" -w 5 -t mangle -C "$2" -j "$3" 2>/dev/null; then echo "$3";
+    elif "$1" -w 5 -t mangle -C "$2" -j "$4" 2>/dev/null; then echo "$4"; fi
 }
 ipt_remove() {
     rm -f "$DATA/.quic_cache" 2>/dev/null
@@ -491,11 +506,11 @@ apply_deep_rules() { # cmd family(4|6) scope nfq
     # CNAME：INPUT 链（sport 53 + connmark -> 同一 NFQUEUE 队列）。
     # owner match 只在 OUTPUT 有效，INPUT 侧靠 connmark 归属。
     DEEP_IN_BUILT=0
-    if "$cmd" -w 5 -t mangle -N "$CHAIN_IN_TMP" 2>/dev/null || \
-       "$cmd" -w 5 -t mangle -F "$CHAIN_IN_TMP" 2>/dev/null; then
-        add_rule_soft "$cmd" "" "" "" NFQUEUE "$nfq" "$CHAIN_IN_TMP" "" \
+    if "$cmd" -w 5 -t mangle -N "$CUR_CHAIN_IN" 2>/dev/null || \
+       "$cmd" -w 5 -t mangle -F "$CUR_CHAIN_IN" 2>/dev/null; then
+        add_rule_soft "$cmd" "" "" "" NFQUEUE "$nfq" "$CUR_CHAIN_IN" "" \
             "-p udp --sport 53 -m connmark --mark $DEEP_MARK"
-        add_rule_soft "$cmd" "" "" "" NFQUEUE "$nfq" "$CHAIN_IN_TMP" "" \
+        add_rule_soft "$cmd" "" "" "" NFQUEUE "$nfq" "$CUR_CHAIN_IN" "" \
             "-p tcp --sport 53 -m connmark --mark $DEEP_MARK"
         DEEP_IN_BUILT=1
     fi
@@ -528,8 +543,13 @@ apply_stack() { # cmd family(4|6) -> 0 全条校验通过（深度规则软失�
     dot=$(cfg_bool block_dot 0)
     q=$(queue_num)
     nfq="--queue-num $q --queue-bypass"
-    CUR_CHAIN="$CHAIN_TMP"; CUR_CHAIN_IN="$CHAIN_IN_TMP"; DEEP_IN_BUILT=0
-    "$cmd" -w 5 -t mangle -N "$CHAIN_TMP" 2>/dev/null || "$cmd" -w 5 -t mangle -F "$CHAIN_TMP" 2>/dev/null || { CUR_CHAIN="$CHAIN"; return 1; }
+    # 双链轮换：永远在未生效的那条链上建新规则，生效链全程不动
+    LIVE_CHAIN=$(live_chain "$cmd" OUTPUT "$CHAIN" "$CHAIN_TMP")
+    if [ "$LIVE_CHAIN" = "$CHAIN" ]; then BUILD_CHAIN="$CHAIN_TMP"; else BUILD_CHAIN="$CHAIN"; fi
+    LIVE_IN=$(live_chain "$cmd" INPUT "$CHAIN_IN" "$CHAIN_IN_TMP")
+    if [ "$LIVE_IN" = "$CHAIN_IN" ]; then BUILD_IN="$CHAIN_IN_TMP"; else BUILD_IN="$CHAIN_IN"; fi
+    CUR_CHAIN="$BUILD_CHAIN"; CUR_CHAIN_IN="$BUILD_IN"; DEEP_IN_BUILT=0
+    "$cmd" -w 5 -t mangle -N "$BUILD_CHAIN" 2>/dev/null || "$cmd" -w 5 -t mangle -F "$BUILD_CHAIN" 2>/dev/null || return 1
     STACK_OK=1
     # 全局模式放行 RETURN 先行：放行应用退出链，深度段在其后，
     # 放行应用永不被深度处理（apply_deep_rules 内再过滤一层）。
@@ -562,31 +582,41 @@ apply_stack() { # cmd family(4|6) -> 0 全条校验通过（深度规则软失�
         add_rule "$cmd" udp 53 "" NFQUEUE "$nfq"
         add_rule "$cmd" tcp 53 "" NFQUEUE "$nfq"
     fi
-    CUR_CHAIN="$CHAIN"
     if [ "$STACK_OK" != "1" ]; then
-        # 新链建失败：丢弃临时链，旧链原样保留不冒充、不放行窗口
-        "$cmd" -w 5 -t mangle -F "$CHAIN_TMP" 2>/dev/null
-        "$cmd" -w 5 -t mangle -X "$CHAIN_TMP" 2>/dev/null
-        remove_input_chain "$cmd" "$CHAIN_IN_TMP"
+        # 新链建失败：只清未生效的建链，生效链原样保留
+        "$cmd" -w 5 -t mangle -F "$BUILD_CHAIN" 2>/dev/null
+        remove_input_chain "$cmd" "$BUILD_IN"
         return 1
     fi
-    if ! swap_chain "$cmd" OUTPUT "$CHAIN" "$CHAIN_TMP"; then
-        "$cmd" -w 5 -t mangle -F "$CHAIN_TMP" 2>/dev/null
-        "$cmd" -w 5 -t mangle -X "$CHAIN_TMP" 2>/dev/null
-        remove_input_chain "$cmd" "$CHAIN_IN_TMP"
-        return 1
+    # 切跳转：旧链名传生效链（可能为空，此时只插入新跳转）
+    if [ -n "$LIVE_CHAIN" ] && [ "$LIVE_CHAIN" != "$BUILD_CHAIN" ]; then
+        swap_chain "$cmd" OUTPUT "$LIVE_CHAIN" "$BUILD_CHAIN" || return 1
+    else
+        "$cmd" -w 5 -t mangle -C OUTPUT -j "$BUILD_CHAIN" 2>/dev/null || \
+            "$cmd" -w 5 -t mangle -I OUTPUT 1 -j "$BUILD_CHAIN" 2>/dev/null || return 1
     fi
     if [ "$DEEP_IN_BUILT" = "1" ]; then
-        swap_chain "$cmd" INPUT "$CHAIN_IN" "$CHAIN_IN_TMP" ||             remove_input_chain "$cmd" "$CHAIN_IN_TMP"
+        if [ -n "$LIVE_IN" ] && [ "$LIVE_IN" != "$BUILD_IN" ]; then
+            swap_chain "$cmd" INPUT "$LIVE_IN" "$BUILD_IN" || remove_input_chain "$cmd" "$BUILD_IN"
+        else
+            "$cmd" -w 5 -t mangle -C INPUT -j "$BUILD_IN" 2>/dev/null || \
+                "$cmd" -w 5 -t mangle -I INPUT 1 -j "$BUILD_IN" 2>/dev/null
+        fi
     else
-        remove_input_chain "$cmd"
+        remove_input_chain "$cmd"; remove_input_chain "$cmd" "$CHAIN_IN_TMP"
+    fi
+    # 切完复查：新链确实被跳转且规则齐全才报成功，杜绝假守护
+    stack_active "$cmd" "$q" || return 1
+    # 清旧链残留规则（双链轮换后旧链不再生效，清掉防误判/残留拦截）
+    if [ -n "$LIVE_CHAIN" ] && [ "$LIVE_CHAIN" != "$BUILD_CHAIN" ]; then
+        "$cmd" -w 5 -t mangle -F "$LIVE_CHAIN" 2>/dev/null
     fi
     return 0
 }
 IPT4_OK=0; IPT6_OK=0; IPT4_AVAIL=0; IPT6_AVAIL=0
 ipt_apply() {
     rm -f "$DATA/.quic_cache" 2>/dev/null
-    # 原子换链（v3.7）：新链建好才切跳转，旧链全程生效无放行窗口。
+    # 双链轮换（v3.8，免改名）：新链建好才切跳转，旧链全程生效无放行窗口。
     # 单栈判定：工具存在却下发失败 = 整体失败，不再单栈假成功；
     # 工具不存在记不可用（ipv*_active=false 明示），不拖垮另一栈。
     IPT4_OK=0; IPT6_OK=0; IPT4_AVAIL=0; IPT6_AVAIL=0
@@ -594,22 +624,6 @@ ipt_apply() {
     command -v "$IP6T" >/dev/null 2>&1 && IPT6_AVAIL=1
     apply_stack "$IPT" 4 && IPT4_OK=1
     apply_stack "$IP6T" 6 && IPT6_OK=1
-    for cmd in "$IPT" "$IP6T"; do
-        command -v "$cmd" >/dev/null 2>&1 || continue
-        jumps=$("$cmd" -w 5 -t mangle -S OUTPUT 2>/dev/null | grep -c -- "-j $CHAIN")
-        case "$jumps" in ''|*[!0-9]*) jumps=0 ;; esac
-        while [ "$jumps" -gt 1 ]; do
-            "$cmd" -w 5 -t mangle -D OUTPUT -j "$CHAIN" 2>/dev/null || break
-            jumps=$((jumps - 1))
-        done
-        # 深度 INPUT 跳转同样去重（只留一条，防应答重复进队列）
-        jumps=$("$cmd" -w 5 -t mangle -S INPUT 2>/dev/null | grep -c -- "-j $CHAIN_IN")
-        case "$jumps" in ''|*[!0-9]*) jumps=0 ;; esac
-        while [ "$jumps" -gt 1 ]; do
-            "$cmd" -w 5 -t mangle -D INPUT -j "$CHAIN_IN" 2>/dev/null || break
-            jumps=$((jumps - 1))
-        done
-    done
     if [ "$IPT4_AVAIL" = "1" ] && [ "$IPT4_OK" != "1" ]; then return 1; fi
     if [ "$IPT6_AVAIL" = "1" ] && [ "$IPT6_OK" != "1" ]; then return 1; fi
     [ "$IPT4_OK" = "1" ] || [ "$IPT6_OK" = "1" ]
@@ -628,7 +642,7 @@ quic_dropped() { # P1-15：解析 iptables 计数器，失败为 0；v1.5 缓存
     total=0
     for cmd in "$IPT" "$IP6T"; do
         command -v "$cmd" >/dev/null 2>&1 || continue
-        n=$("$cmd" -w 5 -t mangle -L "$CHAIN" -v -n -x 2>/dev/null | \
+        n=$(for _ch in "$CHAIN" "$CHAIN_TMP"; do "$cmd" -w 5 -t mangle -L "$_ch" -v -n -x 2>/dev/null; done | \
             awk '$3=="DROP" && /dpt:443/ {s+=$1} END {print s+0}')
         case "$n" in ''|*[!0-9]*) n=0 ;; esac
         total=$((total + n))
@@ -1332,6 +1346,11 @@ cmd_status() {
             fi
             lock_release_main
         fi
+    fi
+    # v3.8 假守护修复：引擎在跑但双栈链都不生效时不许报 ready，
+    # 界面显示启动中/未生效而非正在守护（酷安广告全放行根因之一）。
+    if [ "$ready" = "true" ] && [ "$ipv4_active" != "true" ] && [ "$ipv6_active" != "true" ]; then
+        ready=false
     fi
     forge_ok=false; forge4=false; forge6=false; load_error=0; load_error_msg=""; top=""
     if [ -n "$pid" ]; then

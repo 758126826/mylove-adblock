@@ -2208,7 +2208,63 @@ static const char *BUILTIN_WHITE[] = {
 };
 /* v3.6: ad-SDK domains seen ALLOW in Young log (Coolapk session):
  * Kuaishou ad JS host js.a.kspkg.com was in no rule set. */
-static const char *BUILTIN_BLACK[] = { "a.kspkg.com" };
+/* v3.8: domestic ad-SDK parent domains missing from seed/light
+ * (default profile) -- Coolapk ads leaked via GroMore numbered
+ * pangolin-sdk-toutiaoN parents (only api-access. enumerated),
+ * Mintegral/Rayjump/Tanx parents absent in light, etc. Verified
+ * zero conflict with core domains + BUILTIN_WHITE. User
+ * @@domain$important still wins (white important > black). */
+static const char *BUILTIN_BLACK[] = {
+    "a.kspkg.com", "pangolin-sdk-toutiao0.com", "pangolin-sdk-toutiao1.com",
+    "pangolin-sdk-toutiao2.com", "pangolin-sdk-toutiao3.com", "pangolin-sdk-toutiao4.com",
+    "pangolin-sdk-toutiao5.com", "pangolin-sdk-toutiao6.com", "pangolin-sdk-toutiao7.com",
+    "pangolin-sdk-toutiao8.com", "pangolin-sdk-toutiao9.com", "pangolin-sdk-toutiao10.com",
+    "pangolin-sdk-toutiao11.com", "pangolin-sdk-toutiao12.com", "pangolin-sdk-toutiao13.com",
+    "pangolin-sdk-toutiao14.com", "pangolin-sdk-toutiao15.com", "pangolin-sdk-toutiao16.com",
+    "pangolin-sdk-toutiao17.com", "pangolin-sdk-toutiao18.com", "pangolin-sdk-toutiao19.com",
+    "pangolin-sdk-toutiao20.com", "pangolin-sdk-toutiao21.com", "pangolin-sdk-toutiao22.com",
+    "pangolin-sdk-toutiao23.com", "pangolin-sdk-toutiao24.com", "pangolin-sdk-toutiao25.com",
+    "pangolin-sdk-toutiao26.com", "pangolin-sdk-toutiao27.com", "pangolin-sdk-toutiao28.com",
+    "pangolin-sdk-toutiao29.com", "pangolin-sdk-toutiao30.com", "pangolin-sdk-toutiao31.com",
+    "pangolin-sdk-toutiao0-b.com", "pangolin-sdk-toutiao1-b.com", "pangolin-sdk-toutiao2-b.com",
+    "pangolin-sdk-toutiao3-b.com", "pangolin-sdk-toutiao4-b.com", "pangolin-sdk-toutiao5-b.com",
+    "pangolin-sdk-toutiao6-b.com", "pangolin-sdk-toutiao7-b.com", "pangolin-sdk-toutiao8-b.com",
+    "pangolin-sdk-toutiao9-b.com", "pangolin-sdk-toutiao10-b.com", "pangolin-sdk-toutiao11-b.com",
+    "pangolin-sdk-toutiao12-b.com", "pangolin-sdk-toutiao13-b.com", "pangolin-sdk-toutiao14-b.com",
+    "pangolin-sdk-toutiao15-b.com", "pangolin-sdk-toutiao16-b.com", "pangolin-sdk-toutiao17-b.com",
+    "pangolin-sdk-toutiao18-b.com", "pangolin-sdk-toutiao19-b.com", "pangolin-sdk-toutiao20-b.com",
+    "pangolin-sdk-toutiao21-b.com", "pangolin-sdk-toutiao22-b.com", "pangolin-sdk-toutiao23-b.com",
+    "pangolin-sdk-toutiao24-b.com", "pangolin-sdk-toutiao25-b.com", "pangolin-sdk-toutiao26-b.com",
+    "pangolin-sdk-toutiao27-b.com", "pangolin-sdk-toutiao28-b.com", "pangolin-sdk-toutiao29-b.com",
+    "pangolin-sdk-toutiao30-b.com", "pangolin-sdk-toutiao31-b.com", "pglstatp-sdk-toutiao.com",
+    "pglstatp-snssdk-toutiao.com", "mintegral.com", "mintegral.net",
+    "rayjump.com", "mobvista.com", "tanx.com",
+    "ad.gifshow.com", "ubmcmm.baidustatic.com", "ubmcvideo.baidustatic.com",
+    "ecma.bdimg.com", "ironsrc.com", "ironsrc.mobi",
+    "chartboost.com", "chartboosts.com", "fyber.com",
+    "youmi.net", "tradplus.com", "admobile.com",
+    "hiad.vmall.com", "httpdns-api.aliyuncs.com", "httpdns-sc.aliyuncs.com",
+    "dig.bdurl.net", "ad.coolapk.com", "ads.coolapk.com",
+    "ad.snssdk.com", "pangolin-hl.snssdk.com", "pangolin-lf.snssdk.com",
+    "pangolin-lq.snssdk.com", "analytics.oceanengine.com", "lf-event-manager.oceanengine.com",
+    "ad.kuaishou.com", "ads.kuaishou.com", "open.e.kuaishou.com",
+    "open.e.kuaishou.cn", "log-sdk.gifshow.com", "mobads-logs.baidu.com",
+    "mobads-logs.baidu.cn", "duclick.baidu.com", "ad.baidu.com",
+    "ads.baidu.com", "bes-mtj.baidu.com", "drmcmm.baidu.com",
+    "spcode.baidu.com", "ad.meituan.com", "ads.meituan.com",
+    "impdsp.meituan.com", "ad.jd.com", "ads.jd.com",
+    "mercury.jd.com", "cupid.iqiyi.com", "ad.iqiyi.com",
+    "ad.bilibili.com", "cm.bilibili.com", "ad.zhihu.com",
+    "ad.pinduoduo.com", "ad.sogou.com", "ad.360.cn",
+    "union.360.cn", "ads.qq.com", "gdtqq.cn",
+    "ad.huawei.com", "adx.huawei.com", "mistat.xiaomi.com",
+    "tracking.miui.com", "applovin.com", "beizi.biz",
+    "domob.cn", "domob.com.cn", "waps.cn",
+    "admobile.top", "taboola.com", "outbrain.com",
+    "criteo.com", "openx.net", "pubmatic.com",
+    "rubiconproject.com", "adnxs.com", "dig.zjurl.cn",
+    "httpdns.meituan.com",
+};
 static void rules_add_builtin_white(Rules *r) {
     for (size_t i = 0; i < sizeof(BUILTIN_BLACK)/sizeof(*BUILTIN_BLACK); i++) {
         char line[300];
