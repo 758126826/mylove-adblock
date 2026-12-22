@@ -141,7 +141,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.2' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.3' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -595,7 +595,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.2' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.3' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -825,14 +825,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.2' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=25' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.3' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=26' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.2/versionCode 25、签名注释、无原作者标识"
+ok "v3.3/versionCode 26、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -841,8 +841,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.2' and d['versionCode']==25, d
-assert d['zipUrl'].startswith('https://') and 'v3.2' in d['zipUrl'], d
+assert d['version']=='v3.3' and d['versionCode']==26, d
+assert d['zipUrl'].startswith('https://') and 'v3.3' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -854,7 +854,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.2 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.3 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -937,7 +937,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.2' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.3' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -1316,6 +1316,104 @@ timeout 15 sh "$MOD/ctl.sh" stop >/dev/null
 timeout 10 sh "$MOD/ctl.sh" set-scope global >/dev/null
 : > "$DATA/block_apps.txt"
 ok "双开/工作资料 UID 展开下发 iptables（主+克隆）"
+
+# ---- v3.3 SIGTERM 来源鉴别（真引擎集成）----
+# 真机 v3.1：desired=on 时引擎被仓外 SIGTERM 杀掉自动关闭。
+# 修复：未授权 TERM 忽略+留痕，授权停止（desired=off/标记）放行，
+# 120 秒内连发 3 次放行，模块 disable 放行。
+wait_dead() { # pid -> 0 已死
+  i=0; while [ $i -lt 50 ]; do
+    kill -0 "$1" 2>/dev/null || return 0
+    sleep 0.1; i=$((i+1))
+  done; return 1
+}
+TD="$T/termdata"; mkdir -p "$TD"
+printf 'on\n' > "$TD/.engine_desired"
+"$T/real_engine" --daemon --data-dir "$TD" --moddir "$MOD" --daemonize \
+  >>"$TD/engine.log" 2>&1
+sleep 1; epid=$(cat "$TD/daemon.pid")
+kill -TERM "$epid"; sleep 0.5
+kill -0 "$epid" 2>/dev/null || fail "unauthorized TERM killed engine"
+grep -q 'ignored unauthorized SIGTERM' "$TD/engine.log" \
+  || fail "ignored TERM not logged: $(cat "$TD/engine.log")"
+grep -q "from pid=$$" "$TD/engine.log" || fail "TERM sender pid not recorded"
+# 标记发送者对不上：仍忽略（第 2 次）
+printf '999999 %s %s\n' "$(date +%s)" "$epid" > "$TD/.stop_requested"
+kill -TERM "$epid"; sleep 0.5
+kill -0 "$epid" 2>/dev/null || fail "mismatched-marker TERM killed engine"
+# ctl 式授权停止：desired=off + 标记发送者=本 shell（kill 内建）
+printf 'off\n' > "$TD/.engine_desired"
+printf '%s %s %s\n' "$$" "$(date +%s)" "$epid" > "$TD/.stop_requested"
+kill -TERM "$epid"
+wait_dead "$epid" || fail "authorized TERM did not stop engine"
+grep -qx 'reason=signal-stop' "$TD/engine.exit" || fail "engine.exit reason"
+grep -qx 'term_ignored_count=2' "$TD/engine.exit" \
+  || fail "engine.exit ignored count: $(cat "$TD/engine.exit")"
+grep -qx "term_sender_pid=$$" "$TD/engine.exit" \
+  || fail "engine.exit sender: $(cat "$TD/engine.exit")"
+grep -q 'ignored SIGTERM' "$TD/engine.signal.log" \
+  || fail "engine.signal.log missing sender record"
+ok "v3.3 未授权 TERM 忽略留痕、授权 TERM 放行、engine.exit 记发送者"
+# 连发 3 次 TERM 放行（人/系统坚持停止，救砖不靠 kill -9）
+TD2="$T/termdata2"; mkdir -p "$TD2"
+printf 'on\n' > "$TD2/.engine_desired"
+"$T/real_engine" --daemon --data-dir "$TD2" --moddir "$MOD" --daemonize \
+  >>"$TD2/engine.log" 2>&1
+sleep 1; epid=$(cat "$TD2/daemon.pid")
+kill -TERM "$epid"; sleep 0.3; kill -TERM "$epid"; sleep 0.3
+kill -0 "$epid" 2>/dev/null || fail "engine died before 3rd TERM"
+kill -TERM "$epid"
+wait_dead "$epid" || fail "3rd TERM within window did not stop engine"
+ok "v3.3 连发 3 次 TERM 放行（无法停止/救砖问题不存在）"
+# 模块 disable 存在时 TERM 放行（管理器禁用后清理）
+TD3="$T/termdata3"; TM3="$T/termmod3"; mkdir -p "$TD3" "$TM3"
+printf 'on\n' > "$TD3/.engine_desired"
+"$T/real_engine" --daemon --data-dir "$TD3" --moddir "$TM3" --daemonize \
+  >>"$TD3/engine.log" 2>&1
+sleep 1; epid=$(cat "$TD3/daemon.pid")
+: > "$TM3/disable"
+kill -TERM "$epid"
+wait_dead "$epid" || fail "TERM with module disable did not stop engine"
+ok "v3.3 模块 disable/remove 存在时 TERM 放行"
+# daemon_pid 身份收紧：daemon.pid 被 ctl 类进程复用不误认、不误杀
+mkdir -p "$T/young_hosts"
+cp "$MOD/ctl.sh" "$MOD/module.prop" "$MOD/sources.conf" "$T/young_hosts/"
+printf '#!/bin/sh\nsleep 30\n' > "$T/young_hosts/ctl_sleep.sh"
+chmod +x "$T/young_hosts/ctl_sleep.sh"
+sh "$T/young_hosts/ctl_sleep.sh" status & slpid=$!
+sleep 0.3
+echo "$slpid" > "$DATA/daemon.pid"
+out=$(ML_MODDIR="$T/young_hosts" timeout 10 sh "$T/young_hosts/ctl.sh" status)
+pycheck "$out" "d['running']==False"
+kill -0 $slpid 2>/dev/null || fail "status USR1 killed reused-pid ctl process"
+kill $slpid 2>/dev/null; wait $slpid 2>/dev/null
+rm -f "$DATA/daemon.pid"
+ok "v3.3 daemon_pid 不误认 ctl 进程（PID 复用不误杀/不假暂停）"
+# uninstall 子进程解析：comm 含空格的无关进程不误杀，真子进程清理
+python3 - "$MOD" "$T" <<'PYEOF' || fail "uninstall child parse"
+import subprocess, os, time, pathlib, sys
+mod, T = sys.argv[1], pathlib.Path(sys.argv[2])
+data = T / 'data-uninst'; data.mkdir(exist_ok=True)
+env = dict(os.environ, ML_MODDIR=mod, ML_DATA=str(data))
+target = subprocess.Popen(['sh', '-c', 'sleep 30'],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(0.2)
+start = open(f'/proc/{target.pid}/stat').read().split()[21]
+(data / '.sync_loop.pid').write_text(f'{target.pid} {int(time.time())} {start}\n')
+code = ("import ctypes,time\n"
+        f"ctypes.CDLL('libc.so.6').prctl(15, b'a b {target.pid} c', 0,0,0)\n"
+        "time.sleep(30)\n")
+victim = subprocess.Popen(['python3', '-c', code],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(0.3)
+subprocess.run(['sh', f'{mod}/uninstall.sh'], env=env,
+               capture_output=True, timeout=20)
+time.sleep(0.3)
+assert target.poll() is not None, 'sync loop target not killed'
+assert victim.poll() is None, 'unrelated spaced-comm process killed'
+victim.kill()
+PYEOF
+ok "v3.3 uninstall 子进程解析防 comm 空格误杀"
 
 kill $HTTP_PID 2>/dev/null
 echo "ALL $pass SCRIPT CHECKS PASSED"

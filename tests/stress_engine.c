@@ -71,7 +71,7 @@ int main(int argc, char **argv) { setvbuf(stdout, NULL, _IONBF, 0);
     d.nl_sock = open("/dev/null", O_RDWR);
     d.raw4 = socket(AF_INET, SOCK_DGRAM, 0);
     d.raw6 = socket(AF_INET6, SOCK_DGRAM, 0);
-    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = on_signal;
+    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_sigaction = on_signal_info; sa.sa_flags = SA_SIGINFO;
     sigaction(SIGUSR1, &sa, NULL); sigaction(SIGUSR2, &sa, NULL);
     signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
     pthread_t th; pthread_create(&th, NULL, sig_thread, NULL);

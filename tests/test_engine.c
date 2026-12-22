@@ -13,7 +13,8 @@ static size_t build_query(uint8_t *buf, const char *name, uint16_t qtype) {
         const char *dot = strchr(p, '.');
         size_t lab = dot ? (size_t)(dot - p) : strlen(p);
         buf[pos++] = lab; memcpy(buf + pos, p, lab); pos += lab;
-        if (!dot) break; p = dot + 1;
+        if (!dot) break;
+        p = dot + 1;
     }
     buf[pos++] = 0;
     buf[pos++] = qtype >> 8; buf[pos++] = qtype & 0xff;
@@ -56,6 +57,106 @@ static size_t build_udp_packet(uint8_t *pkt, const uint8_t *payload, size_t plen
     struct in_addr src, dst;
     inet_pton(AF_INET, "10.0.0.2", &src); inet_pton(AF_INET, "8.8.8.8", &dst);
     return build_ipv4_udp(src, dst, 12345, 53, payload, plen, pkt, 2048);
+}
+
+/* ---- v3.3 deep test vectors ---- */
+static size_t build_client_hello(uint8_t *buf, const char *sni, int ech) {
+    uint8_t ext[1024]; size_t el = 0;
+    /* ALPN extension (must be skipped by the SNI parser) */
+    ext[el++] = 0; ext[el++] = 16; ext[el++] = 0; ext[el++] = 5;
+    ext[el++] = 0; ext[el++] = 3; ext[el++] = 2; ext[el++] = 'h'; ext[el++] = '2';
+    if (sni) {
+        size_t nl = strlen(sni);
+        ext[el++] = 0; ext[el++] = 0;                       /* server_name */
+        ext[el++] = (2 + 3 + nl) >> 8; ext[el++] = (2 + 3 + nl) & 0xff;
+        ext[el++] = (3 + nl) >> 8; ext[el++] = (3 + nl) & 0xff; /* list len */
+        ext[el++] = 0;                                      /* host_name */
+        ext[el++] = nl >> 8; ext[el++] = nl & 0xff;
+        memcpy(ext + el, sni, nl); el += nl;
+    }
+    if (ech) {
+        ext[el++] = 0xfe; ext[el++] = 0x0d;                 /* ECH */
+        ext[el++] = 0; ext[el++] = 4;
+        ext[el++] = 1; ext[el++] = 2; ext[el++] = 3; ext[el++] = 4;
+    }
+    size_t pos = 0;
+    buf[pos++] = 22; buf[pos++] = 3; buf[pos++] = 1;        /* record hdr */
+    size_t rec_len_at = pos; pos += 2;
+    buf[pos++] = 1;                                         /* ClientHello */
+    size_t hs_len_at = pos; pos += 3;
+    size_t body_at = pos;
+    buf[pos++] = 3; buf[pos++] = 3;                         /* legacy version */
+    for (int i = 0; i < 32; i++) buf[pos++] = (uint8_t)i;   /* random */
+    buf[pos++] = 0;                                         /* session id */
+    buf[pos++] = 0; buf[pos++] = 4;                         /* cipher suites */
+    buf[pos++] = 0x13; buf[pos++] = 0x01; buf[pos++] = 0x13; buf[pos++] = 0x02;
+    buf[pos++] = 1; buf[pos++] = 0;                         /* compression */
+    buf[pos++] = el >> 8; buf[pos++] = el & 0xff;           /* extensions */
+    memcpy(buf + pos, ext, el); pos += el;
+    size_t hs_len = pos - body_at;
+    buf[hs_len_at] = hs_len >> 16; buf[hs_len_at + 1] = hs_len >> 8;
+    buf[hs_len_at + 2] = hs_len & 0xff;
+    size_t rec_len = pos - 5;
+    buf[rec_len_at] = rec_len >> 8; buf[rec_len_at + 1] = rec_len & 0xff;
+    return pos;
+}
+static size_t encode_dns_name(uint8_t *buf, size_t pos, const char *name) {
+    const char *p = name;
+    while (*p) {
+        const char *dot = strchr(p, '.');
+        size_t lab = dot ? (size_t)(dot - p) : strlen(p);
+        buf[pos++] = (uint8_t)lab; memcpy(buf + pos, p, lab); pos += lab;
+        if (!dot) break;
+        p = dot + 1;
+    }
+    buf[pos++] = 0;
+    return pos;
+}
+/* DNS response: qname A, one CNAME answer (owner = ptr to question) */
+static size_t build_cname_response(uint8_t *buf, const char *qname,
+                                   const char *target) {
+    memset(buf, 0, 2048);
+    buf[0] = 0x12; buf[1] = 0x34; buf[2] = 0x81; buf[3] = 0x80; /* QR RD RA */
+    buf[5] = 1; buf[7] = 1;                                     /* qd=1 an=1 */
+    size_t pos = encode_dns_name(buf, 12, qname);
+    buf[pos++] = 0; buf[pos++] = 1; buf[pos++] = 0; buf[pos++] = 1;
+    buf[pos++] = 0xC0; buf[pos++] = 0x0C;                       /* owner ptr */
+    buf[pos++] = 0; buf[pos++] = 5;                             /* CNAME */
+    buf[pos++] = 0; buf[pos++] = 1;                             /* IN */
+    buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 60;
+    size_t rdlen_at = pos; pos += 2;
+    size_t rdata_at = pos;
+    pos = encode_dns_name(buf, pos, target);
+    buf[rdlen_at] = (pos - rdata_at) >> 8;
+    buf[rdlen_at + 1] = (pos - rdata_at) & 0xff;
+    return pos;
+}
+static size_t build_tcp_packet_ports(uint8_t *pkt, const char *src_ip,
+                                     const char *dst_ip,
+                                     uint16_t sport, uint16_t dport,
+                                     const uint8_t *payload, size_t plen,
+                                     uint8_t flags) {
+    memset(pkt, 0, 2048);
+    size_t total = 20 + 20 + plen;
+    pkt[0] = 0x45; pkt[2] = total >> 8; pkt[3] = total & 0xff;
+    pkt[8] = 64; pkt[9] = IPPROTO_TCP;
+    struct in_addr a;
+    inet_pton(AF_INET, src_ip, &a); memcpy(pkt + 12, &a, 4);
+    inet_pton(AF_INET, dst_ip, &a); memcpy(pkt + 16, &a, 4);
+    uint8_t *tcp = pkt + 20;
+    tcp[0] = sport >> 8; tcp[1] = sport & 0xff;
+    tcp[2] = dport >> 8; tcp[3] = dport & 0xff;
+    tcp[7] = 1000 & 0xff; tcp[6] = 1000 >> 8;                  /* seq */
+    tcp[11] = 2000 & 0xff; tcp[10] = 2000 >> 8;                /* ack */
+    tcp[12] = 5 << 4; tcp[13] = flags;
+    if (plen) memcpy(tcp + 20, payload, plen);
+    return total;
+}
+static size_t build_udp_response_packet(uint8_t *pkt, const uint8_t *payload,
+                                        size_t plen) {
+    struct in_addr src, dst;
+    inet_pton(AF_INET, "8.8.8.8", &src); inet_pton(AF_INET, "10.0.0.2", &dst);
+    return build_ipv4_udp(src, dst, 53, 12345, payload, plen, pkt, 2048);
 }
 static void daemon_init_test(Daemon *d, const char *dir) {
     memset(d, 0, sizeof(*d));
@@ -1091,6 +1192,443 @@ int main(void) {
         CHECK(d.log_rotate_next > (long)LOG_FILE_MAX); /* retry deferred */
         fclose(d.logf); d.logf = NULL;
         rules_free(&d.rules);
+    }
+    /* ================= v3.3 deep purification ================= */
+    /* ---- deep_mode config: default off, explicit on/off ---- */
+    {
+        Config dc; config_defaults(&dc);
+        CHECK(dc.deep_mode == 0);
+        write_text("/tmp/yh_deep_config.conf", "deep_mode=1\n");
+        CHECK(config_load(&dc, "/tmp/yh_deep_config.conf") == 0);
+        CHECK(dc.deep_mode == 1);
+        write_text("/tmp/yh_deep_config.conf", "deep_mode=0\n");
+        CHECK(config_load(&dc, "/tmp/yh_deep_config.conf") == 0);
+        CHECK(dc.deep_mode == 0);
+        CHECK(config_load(&dc, "/tmp/yh_no_such_config.conf") == -1);
+        CHECK(dc.deep_mode == 0);
+        char safe[64];
+        sanitize_log_domain("2606:4700:4700::1111", safe, sizeof(safe));
+        CHECK(strcmp(safe, "2606:4700:4700::1111") == 0);
+    }
+    /* ---- TLS SNI parsing: normal / none / ECH / truncated / malformed ---- */
+    {
+        uint8_t hello[2048]; char sni[256];
+        size_t hl = build_client_hello(hello, "Ads.Example.COM.", 0);
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == 1);
+        CHECK(strcmp(sni, "ads.example.com") == 0);
+        hl = build_client_hello(hello, NULL, 0);
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == 0 && sni[0] == 0);
+        hl = build_client_hello(hello, "ads.example.com", 1); /* ECH cover SNI */
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == 0 && sni[0] == 0);
+        hl = build_client_hello(hello, "ads.example.com", 0);
+        CHECK(tls_parse_sni(hello, hl - 5, sni, sizeof(sni)) == -1); /* truncated */
+        CHECK(tls_parse_sni(hello, 10, sni, sizeof(sni)) == -1);
+        CHECK(tls_parse_sni(hello, 0, sni, sizeof(sni)) == -1);
+        CHECK(tls_parse_sni(NULL, 0, sni, sizeof(sni)) == -1);
+        hello[0] = 23; /* not a handshake record */
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == -1);
+        hl = build_client_hello(hello, "ads.example.com", 0);
+        hello[5] = 2; /* not ClientHello */
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == -1);
+        hl = build_client_hello(hello, "ads.example.com", 0);
+        hello[3] = 0xff; hello[4] = 0xff; /* record length beyond segment */
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == -1);
+        hl = build_client_hello(hello, "localhost", 0); /* single label */
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == -1);
+        hl = build_client_hello(hello, "1.2.3.4", 0);   /* IP literal */
+        CHECK(tls_parse_sni(hello, hl, sni, sizeof(sni)) == -1);
+        uint8_t junk[64]; memset(junk, 0xAB, sizeof(junk));
+        CHECK(tls_parse_sni(junk, sizeof(junk), sni, sizeof(sni)) == -1);
+    }
+    /* ---- SNI decision against rules incl. mp/DoH built-ins ---- */
+    {
+        Rules r; rules_init(&r);
+        rules_add_line(&r, "ads.example.com", NULL);
+        rules_add_mp_ad(&r);
+        rules_add_doh(&r);
+        uint8_t hello[2048]; char sni[256], matched[256];
+        size_t hl = build_client_hello(hello, "x.ads.example.com", 0);
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 1);
+        CHECK(strcmp(sni, "x.ads.example.com") == 0);
+        CHECK(strcmp(matched, "ads.example.com") == 0);
+        hl = build_client_hello(hello, "dns.google", 0); /* DoH built-in */
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 1);
+        CHECK(strcmp(matched, "dns.google") == 0);
+        hl = build_client_hello(hello, "gdt.qq.com", 0); /* mp built-in */
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 1);
+        hl = build_client_hello(hello, "good.example.org", 0);
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 0);
+        hl = build_client_hello(hello, "ads.example.com", 1); /* ECH: pass */
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 0);
+        hl = build_client_hello(hello, NULL, 0);
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 0);
+        rules_add_line(&r, "@@safe.ads.example.com", NULL);
+        hl = build_client_hello(hello, "safe.ads.example.com", 0);
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 0);
+        rules_free(&r);
+    }
+    /* ---- DoH IP table: v4/v6 hits and non-hits ---- */
+    {
+        CHECK(sizeof(DOH_IPS_V4) / sizeof(*DOH_IPS_V4) == 14);
+        CHECK(sizeof(DOH_IPS_V6) / sizeof(*DOH_IPS_V6) == 8);
+        for (size_t i = 0; i < sizeof(DOH_IPS_V4) / sizeof(*DOH_IPS_V4); i++) {
+            PacketInfo pi; memset(&pi, 0, sizeof(pi));
+            pi.version = 4; pi.dport = 443;
+            inet_pton(AF_INET, DOH_IPS_V4[i], &pi.dst4);
+            CHECK(doh_ip_match(&pi) == 1);
+        }
+        for (size_t i = 0; i < sizeof(DOH_IPS_V6) / sizeof(*DOH_IPS_V6); i++) {
+            PacketInfo pi; memset(&pi, 0, sizeof(pi));
+            pi.version = 6; pi.dport = 443;
+            inet_pton(AF_INET6, DOH_IPS_V6[i], &pi.dst6);
+            CHECK(doh_ip_match(&pi) == 1);
+        }
+        const char *miss4[] = {"8.8.8.9", "1.1.1.2", "9.9.9.10",
+                               "223.5.5.6", "10.0.0.2", "93.184.216.34"};
+        for (size_t i = 0; i < sizeof(miss4) / sizeof(*miss4); i++) {
+            PacketInfo pi; memset(&pi, 0, sizeof(pi));
+            pi.version = 4;
+            inet_pton(AF_INET, miss4[i], &pi.dst4);
+            CHECK(doh_ip_match(&pi) == 0);
+        }
+        const char *miss6[] = {"2606:4700:4700::1112",
+                               "2001:4860:4860::8889", "fe80::1",
+                               "2a10:50c0::ad3:ff"};
+        for (size_t i = 0; i < sizeof(miss6) / sizeof(*miss6); i++) {
+            PacketInfo pi; memset(&pi, 0, sizeof(pi));
+            pi.version = 6;
+            inet_pton(AF_INET6, miss6[i], &pi.dst6);
+            CHECK(doh_ip_match(&pi) == 0);
+        }
+        PacketInfo pi; memset(&pi, 0, sizeof(pi));
+        pi.version = 4; /* DoH IP as source only: not a match */
+        inet_pton(AF_INET, "8.8.8.8", &pi.src4);
+        inet_pton(AF_INET, "10.0.0.2", &pi.dst4);
+        CHECK(doh_ip_match(&pi) == 0);
+        CHECK(doh_ip_match(NULL) == 0);
+        pi.version = 0;
+        CHECK(doh_ip_match(&pi) == 0);
+    }
+    /* ---- CNAME target extraction: simple / multi-hop / compression /
+     *      pointer loop / truncated / not-a-response ---- */
+    {
+        uint8_t resp[2048]; DnsCnameInfo info;
+        size_t rl = build_cname_response(resp, "www.good.example.com",
+                                         "ads.example.com");
+        CHECK(dns_response_cname_targets(resp, rl, &info) == 1);
+        CHECK(strcmp(info.qname, "www.good.example.com") == 0);
+        CHECK(strcmp(info.targets[0], "ads.example.com") == 0);
+        /* multi-hop: q -> ads.example.com -> x.<ptr to ads.example.com> */
+        memset(resp, 0, sizeof(resp));
+        resp[2] = 0x81; resp[3] = 0x80; resp[5] = 1; resp[7] = 2;
+        size_t pos = encode_dns_name(resp, 12, "www.good.example.com");
+        resp[pos++] = 0; resp[pos++] = 1; resp[pos++] = 0; resp[pos++] = 1;
+        resp[pos++] = 0xC0; resp[pos++] = 0x0C;
+        resp[pos++] = 0; resp[pos++] = 5; resp[pos++] = 0; resp[pos++] = 1;
+        resp[pos++] = 0; resp[pos++] = 0; resp[pos++] = 0; resp[pos++] = 60;
+        size_t rdlen_at = pos; pos += 2;
+        size_t target1_at = pos;
+        pos = encode_dns_name(resp, pos, "ads.example.com");
+        resp[rdlen_at] = (pos - target1_at) >> 8;
+        resp[rdlen_at + 1] = (pos - target1_at) & 0xff;
+        resp[pos++] = 0xC0 | (target1_at >> 8); resp[pos++] = target1_at & 0xff;
+        resp[pos++] = 0; resp[pos++] = 5; resp[pos++] = 0; resp[pos++] = 1;
+        resp[pos++] = 0; resp[pos++] = 0; resp[pos++] = 0; resp[pos++] = 60;
+        resp[pos++] = 0; resp[pos++] = 4;                 /* rdlen */
+        resp[pos++] = 1; resp[pos++] = 'x';               /* label + pointer */
+        resp[pos++] = 0xC0 | (target1_at >> 8); resp[pos++] = target1_at & 0xff;
+        CHECK(dns_response_cname_targets(resp, pos, &info) == 2);
+        CHECK(strcmp(info.targets[0], "ads.example.com") == 0);
+        CHECK(strcmp(info.targets[1], "x.ads.example.com") == 0);
+        /* pointer loop in CNAME rdata */
+        memset(resp, 0, sizeof(resp));
+        resp[2] = 0x81; resp[3] = 0x80; resp[5] = 1; resp[7] = 1;
+        pos = encode_dns_name(resp, 12, "a.example.com");
+        resp[pos++] = 0; resp[pos++] = 1; resp[pos++] = 0; resp[pos++] = 1;
+        resp[pos++] = 0xC0; resp[pos++] = 0x0C;
+        resp[pos++] = 0; resp[pos++] = 5; resp[pos++] = 0; resp[pos++] = 1;
+        resp[pos++] = 0; resp[pos++] = 0; resp[pos++] = 0; resp[pos++] = 60;
+        resp[pos++] = 0; resp[pos++] = 2;
+        resp[pos] = 0xC0 | (pos >> 8); resp[pos + 1] = pos & 0xff; pos += 2; /* self ptr */
+        CHECK(dns_response_cname_targets(resp, pos, &info) == -1);
+        /* truncated answer */
+        rl = build_cname_response(resp, "www.good.example.com",
+                                  "ads.example.com");
+        CHECK(dns_response_cname_targets(resp, rl - 3, &info) == -1);
+        CHECK(dns_response_cname_targets(resp, 11, &info) == -1);
+        /* query, not response */
+        uint8_t q[512]; size_t ql = build_query(q, "ads.example.com", 1);
+        CHECK(dns_response_cname_targets(q, ql, &info) == -1);
+        /* A record only: no CNAME targets */
+        rl = build_cname_response(resp, "www.good.example.com",
+                                  "ads.example.com");
+        char qn[256]; uint16_t qt2, qc2; size_t qend2;
+        CHECK(dns_parse_question(resp, rl, qn, sizeof(qn), &qt2, &qc2, &qend2) == 0); /* QR set */
+        size_t ans_at = 12 + 22 + 4; /* www.good.example.com wire = 22 */
+        resp[ans_at + 3] = 1;        /* type CNAME -> A */
+        CHECK(dns_response_cname_targets(resp, rl, &info) == 0);
+        /* rdlen beyond message */
+        rl = build_cname_response(resp, "www.good.example.com",
+                                  "ads.example.com");
+        resp[ans_at + 10] = 0xff; resp[ans_at + 11] = 0xff;
+        CHECK(dns_response_cname_targets(resp, rl, &info) == -1);
+        /* reserved label type in target */
+        rl = build_cname_response(resp, "www.good.example.com",
+                                  "ads.example.com");
+        resp[ans_at + 12] = 0x40;
+        CHECK(dns_response_cname_targets(resp, rl, &info) == -1);
+    }
+    /* ---- CNAME decision: blocked target / whitelisted qname / clean ---- */
+    {
+        Rules r; rules_init(&r);
+        rules_add_line(&r, "ads.example.com", NULL);
+        rules_add_line(&r, "@@good.example.com", NULL);
+        uint8_t resp[2048]; char target[256], matched[256];
+        size_t rl = build_cname_response(resp, "other.example.org",
+                                         "ads.example.com");
+        CHECK(deep_cname_blocked(&r, resp, rl, target, sizeof(target),
+                                 matched, sizeof(matched)) == 1);
+        CHECK(strcmp(target, "ads.example.com") == 0);
+        CHECK(strcmp(matched, "ads.example.com") == 0);
+        rl = build_cname_response(resp, "good.example.com",
+                                  "ads.example.com");
+        CHECK(deep_cname_blocked(&r, resp, rl, target, sizeof(target),
+                                 matched, sizeof(matched)) == 0); /* qname white */
+        rl = build_cname_response(resp, "sub.good.example.com",
+                                  "x.ads.example.com");
+        CHECK(deep_cname_blocked(&r, resp, rl, target, sizeof(target),
+                                 matched, sizeof(matched)) == 0);
+        rl = build_cname_response(resp, "other.example.org",
+                                  "cdn.example.net");
+        CHECK(deep_cname_blocked(&r, resp, rl, target, sizeof(target),
+                                 matched, sizeof(matched)) == 0);
+        rules_add_line(&r, "@@safe.ads.example.com", NULL);
+        rl = build_cname_response(resp, "other.example.org",
+                                  "safe.ads.example.com");
+        CHECK(deep_cname_blocked(&r, resp, rl, target, sizeof(target),
+                                 matched, sizeof(matched)) == 0);
+        rl = build_cname_response(resp, "other.example.org",
+                                  "ads.example.com");
+        CHECK(deep_cname_blocked(&r, resp, rl - 5, target, sizeof(target),
+                                 matched, sizeof(matched)) == 0); /* malformed */
+        rules_free(&r);
+    }
+    /* ---- deep packet path: counters, UID gate, deep off = inert ---- */
+    {
+        mkdir("/tmp/yh_deep_test", 0755);
+        Daemon d; daemon_init_test(&d, "/tmp/yh_deep_test");
+        rules_add_line(&d.rules, "ads.example.com", NULL);
+        rules_add_doh(&d.rules);
+        d.cfg.deep_mode = 1;
+        uidlist_add(&d.deep_uids, 10123);
+        snprintf(d.log_path, sizeof(d.log_path), "/tmp/yh_deep_test/dns.log");
+        d.logf = fopen(d.log_path, "w");
+        CHECK(d.logf != NULL);
+        uint8_t hello[2048], pkt[2048], resp[2048];
+        size_t hl = build_client_hello(hello, "x.ads.example.com", 0);
+        size_t pl = build_tcp_packet_ports(pkt, "10.0.0.2", "93.184.216.34",
+                                           12345, 443, hello, hl, 0x18);
+        handle_packet(&d, 1, pkt, pl, 10123, 1);          /* deep app */
+        CHECK(d.stat_sni_blocked == 1 && d.stat_deep_blocked == 1);
+        CHECK(top_count_of(&d.top, "ads.example.com") == 1);
+        handle_packet(&d, 2, pkt, pl, 10456, 1);          /* not deep-listed */
+        CHECK(d.stat_sni_blocked == 1 && d.stat_deep_blocked == 1);
+        handle_packet(&d, 3, pkt, pl, 0, 0);              /* ctl-selected */
+        CHECK(d.stat_sni_blocked == 2 && d.stat_deep_blocked == 2);
+        hl = build_client_hello(hello, "good.example.org", 0);
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "93.184.216.34",
+                                    12345, 443, hello, hl, 0x18);
+        handle_packet(&d, 4, pkt, pl, 10123, 1);
+        CHECK(d.stat_deep_blocked == 2);
+        /* DoH IP: bare SYN (no payload, no ACK -> DROP, no RST) */
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "1.1.1.1",
+                                    12345, 443, NULL, 0, 0x02);
+        handle_packet(&d, 5, pkt, pl, 10123, 1);
+        CHECK(d.stat_doh_ip_blocked == 1 && d.stat_deep_blocked == 3);
+        /* clean SNI to a DoH IP still counts as DoH-IP */
+        hl = build_client_hello(hello, "good.example.org", 0);
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "8.8.8.8",
+                                    12345, 443, hello, hl, 0x18);
+        handle_packet(&d, 6, pkt, pl, 10123, 1);
+        CHECK(d.stat_doh_ip_blocked == 2 && d.stat_sni_blocked == 2);
+        /* named DoH hello counts as SNI, not DoH-IP */
+        hl = build_client_hello(hello, "dns.google", 0);
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "8.8.8.8",
+                                    12345, 443, hello, hl, 0x18);
+        handle_packet(&d, 7, pkt, pl, 10123, 1);
+        CHECK(d.stat_sni_blocked == 3 && d.stat_doh_ip_blocked == 2);
+        CHECK(d.stat_deep_blocked == 5);
+        /* ECH hello: pass on a normal IP, DoH-IP block on a DoH IP */
+        hl = build_client_hello(hello, "ads.example.com", 1);
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "93.184.216.34",
+                                    12345, 443, hello, hl, 0x18);
+        handle_packet(&d, 8, pkt, pl, 10123, 1);
+        CHECK(d.stat_deep_blocked == 5);
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "1.0.0.1",
+                                    12345, 443, hello, hl, 0x18);
+        handle_packet(&d, 9, pkt, pl, 10123, 1);
+        CHECK(d.stat_doh_ip_blocked == 3 && d.stat_deep_blocked == 6);
+        /* CNAME response over UDP sport 53 */
+        size_t rl = build_cname_response(resp, "other.example.org",
+                                         "ads.example.com");
+        pl = build_udp_response_packet(pkt, resp, rl);
+        handle_packet(&d, 10, pkt, pl, 0, 0);
+        CHECK(d.stat_cname_blocked == 1 && d.stat_deep_blocked == 7);
+        CHECK(top_count_of(&d.top, "ads.example.com") == 3);
+        /* CNAME response over TCP sport 53 (length-prefixed) */
+        uint8_t seg[600];
+        seg[0] = rl >> 8; seg[1] = rl & 0xff; memcpy(seg + 2, resp, rl);
+        pl = build_tcp_packet_ports(pkt, "8.8.8.8", "10.0.0.2",
+                                    53, 12345, seg, rl + 2, 0x18);
+        handle_packet(&d, 11, pkt, pl, 0, 0);
+        CHECK(d.stat_cname_blocked == 2 && d.stat_deep_blocked == 8);
+        /* malformed response: pass, uncounted */
+        pl = build_udp_response_packet(pkt, resp, rl - 5);
+        handle_packet(&d, 12, pkt, pl, 0, 0);
+        CHECK(d.stat_cname_blocked == 2 && d.stat_deep_blocked == 8);
+        /* deep off: every deep packet accepted, nothing counted */
+        d.cfg.deep_mode = 0;
+        hl = build_client_hello(hello, "x.ads.example.com", 0);
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "93.184.216.34",
+                                    12345, 443, hello, hl, 0x18);
+        handle_packet(&d, 13, pkt, pl, 10123, 1);
+        pl = build_tcp_packet_ports(pkt, "10.0.0.2", "1.1.1.1",
+                                    12345, 443, NULL, 0, 0x02);
+        handle_packet(&d, 14, pkt, pl, 10123, 1);
+        pl = build_udp_response_packet(pkt, resp, rl);
+        handle_packet(&d, 15, pkt, pl, 0, 0);
+        CHECK(d.stat_deep_blocked == 8 && d.stat_sni_blocked == 3 &&
+              d.stat_cname_blocked == 2 && d.stat_doh_ip_blocked == 3);
+        /* deep traffic never pollutes the DNS query counters */
+        CHECK(d.stat_queries == 0 && d.stat_blocked == 0 &&
+              d.stat_allowed == 0);
+        fclose(d.logf); d.logf = NULL;
+        CHECK(file_contains("/tmp/yh_deep_test/dns.log",
+                            "BLOCK x.ads.example.com"));
+        CHECK(file_contains("/tmp/yh_deep_test/dns.log", "BLOCK 1.1.1.1"));
+        CHECK(file_contains("/tmp/yh_deep_test/dns.log",
+                            "BLOCK ads.example.com"));
+        /* state persist + restore of the deep counters */
+        d.cfg.deep_mode = 1;
+        daemon_write_state(&d);
+        CHECK(file_contains("/tmp/yh_deep_test/runtime.state", "deep_mode=1"));
+        CHECK(file_contains("/tmp/yh_deep_test/runtime.state", "deep_blocked=8"));
+        CHECK(file_contains("/tmp/yh_deep_test/runtime.state", "sni_blocked=3"));
+        CHECK(file_contains("/tmp/yh_deep_test/runtime.state", "cname_blocked=2"));
+        CHECK(file_contains("/tmp/yh_deep_test/runtime.state", "doh_ip_blocked=3"));
+        Daemon d2; daemon_init_test(&d2, "/tmp/yh_deep_test");
+        daemon_restore_stats(&d2);
+        CHECK(d2.stat_deep_blocked == 8 && d2.stat_sni_blocked == 3 &&
+              d2.stat_cname_blocked == 2 && d2.stat_doh_ip_blocked == 3);
+        CHECK(d2.cfg.deep_mode == 0); /* config governs, never restored */
+        rules_free(&d2.rules);
+        free(d.deep_uids.v);
+        rules_free(&d.rules);
+    }
+    /* ---- daemon_load_all: deep_apps.txt + deep_mode reload ---- */
+    {
+        mkdir("/tmp/yh_deep_load", 0755);
+        write_text("/tmp/yh_deep_load/config.conf",
+                   "scope=global\nprofile=light\ndeep_mode=1\n");
+        write_text("/tmp/yh_deep_load/rules_light.txt", "ads.example.com\n");
+        write_text("/tmp/yh_deep_load/custom_rules.txt", "# none\n");
+        write_text("/tmp/yh_deep_load/deep_apps.txt", "10123\n# comment\n");
+        Daemon d; daemon_init_test(&d, "/tmp/yh_deep_load");
+        CHECK(daemon_load_all(&d) == 0);
+        CHECK(d.cfg.deep_mode == 1);
+        CHECK(uidlist_contains(&d.deep_uids, 10123));
+        CHECK(uidlist_contains(&d.deep_uids, 1010123)); /* dual-app clone */
+        CHECK(!uidlist_contains(&d.deep_uids, 10456));
+        CHECK(file_contains("/tmp/yh_deep_load/runtime.state", "deep_mode=1"));
+        CHECK(file_contains("/tmp/yh_deep_load/runtime.state", "deep_blocked=0"));
+        write_text("/tmp/yh_deep_load/config.conf",
+                   "scope=global\nprofile=light\ndeep_mode=0\n");
+        write_text("/tmp/yh_deep_load/deep_apps.txt", "");
+        CHECK(daemon_load_all(&d) == 0);
+        CHECK(d.cfg.deep_mode == 0);
+        CHECK(!uidlist_contains(&d.deep_uids, 10123));
+        CHECK(file_contains("/tmp/yh_deep_load/runtime.state", "deep_mode=0"));
+        free(d.allow_uids.v); free(d.block_uids.v); free(d.deep_uids.v);
+        cache_clear(&d.cache);
+        rules_free(&d.rules);
+    }
+    /* ---- v3.3 SIGTERM 来源鉴别判定 ---- */
+    {
+        int uc; long uf;
+        /* 前台不鉴别；init/内核发送放行（关机） */
+        uc = 0; uf = 0;
+        CHECK(term_stop_authorized(0, 4242, 0, 0, 0, 1000, &uc, &uf) == 1);
+        CHECK(term_stop_authorized(1, 1, 0, 0, 0, 1000, &uc, &uf) == 1);
+        CHECK(term_stop_authorized(1, 0, 0, 0, 0, 1000, &uc, &uf) == 1);
+        /* ctl stop 三条授权路径各自放行 */
+        CHECK(term_stop_authorized(1, 4242, 1, 0, 0, 1000, &uc, &uf) == 1);
+        CHECK(term_stop_authorized(1, 4242, 0, 1, 0, 1000, &uc, &uf) == 1);
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 1, 1000, &uc, &uf) == 1);
+        /* 未授权：120 秒内前两次忽略、第 3 次放行（坚持停止） */
+        uc = 0; uf = 0;
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 0, 1000, &uc, &uf) == 0);
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 0, 1030, &uc, &uf) == 0);
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 0, 1060, &uc, &uf) == 1);
+        /* 周期性误杀（间隔 >120 秒）永远凑不满，窗口过期重计 */
+        uc = 0; uf = 0;
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 0, 1000, &uc, &uf) == 0);
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 0, 2080, &uc, &uf) == 0);
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 0, 3160, &uc, &uf) == 0);
+        CHECK(uc == 1);
+        /* 时钟回拨不误放行 */
+        uc = 2; uf = 5000;
+        CHECK(term_stop_authorized(1, 4242, 0, 0, 0, 4000, &uc, &uf) == 0);
+        CHECK(uc == 1);
+    }
+    /* ---- v3.3 停止标记 / desired 解析（handler 读文件路径） ---- */
+    {
+        mkdir("/tmp/yh_term_test", 0755);
+        snprintf(g_desired_path, sizeof(g_desired_path),
+                 "/tmp/yh_term_test/.engine_desired");
+        snprintf(g_stop_marker_path, sizeof(g_stop_marker_path),
+                 "/tmp/yh_term_test/.stop_requested");
+        write_text(g_desired_path, "on\n");
+        CHECK(sig_desired_is_off() == 0);
+        write_text(g_desired_path, "off\n");
+        CHECK(sig_desired_is_off() == 1);
+        write_text(g_desired_path, "offline\n");
+        CHECK(sig_desired_is_off() == 0);
+        char marker[128];
+        long now = 1700000000L;
+        /* 标记三要素全对才匹配：发送者/目标/新鲜度 */
+        snprintf(marker, sizeof(marker), "4242 %ld %ld\n", now, (long)getpid());
+        write_text(g_stop_marker_path, marker);
+        CHECK(sig_stop_marker_matches(4242, now + 10) == 1);
+        CHECK(sig_stop_marker_matches(9999, now + 10) == 0);
+        CHECK(sig_stop_marker_matches(4242, now + 121) == 0);
+        CHECK(sig_stop_marker_matches(4242, now - 5) == 0);
+        snprintf(marker, sizeof(marker), "4242 %ld 999999\n", now);
+        write_text(g_stop_marker_path, marker);
+        CHECK(sig_stop_marker_matches(4242, now + 10) == 0);
+        write_text(g_stop_marker_path, "garbage\n");
+        CHECK(sig_stop_marker_matches(4242, now + 10) == 0);
+        unlink(g_stop_marker_path);
+        CHECK(sig_stop_marker_matches(4242, now + 10) == 0);
+        /* disable/remove 存在放行 */
+        snprintf(g_disable_path, sizeof(g_disable_path),
+                 "/tmp/yh_term_test/disable");
+        snprintf(g_remove_path, sizeof(g_remove_path),
+                 "/tmp/yh_term_test/remove");
+        unlink(g_disable_path); unlink(g_remove_path);
+        CHECK(sig_module_disabled() == 0);
+        write_text(g_disable_path, "");
+        CHECK(sig_module_disabled() == 1);
+        unlink(g_disable_path);
+        write_text(g_remove_path, "");
+        CHECK(sig_module_disabled() == 1);
+        unlink(g_remove_path);
     }
     printf("ALL %d CHECKS PASSED\n", passed);
     return 0;

@@ -72,14 +72,15 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
   background:radial-gradient(620px 420px at -8% -6%,var(--ambient-glow),transparent 68%),
              radial-gradient(560px 400px at 108% 104%,var(--ambient-glow),transparent 68%)}
 .wrap{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:20px 16px 108px}
-.page{display:none}.page.active{display:block;animation:enter .25s ease}
+.page{display:none}.page.active{display:block;animation:enter .18s ease}
 @keyframes enter{from{opacity:.3;transform:translateY(6px)}to{opacity:1}}
 button{border:0;cursor:pointer;font:inherit;font-weight:700;color:var(--text)}
 button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 /* v2.5 全按钮三态：默认同组同色、按下变色、完成恢复。
    全局按下态兜底每个可点击按钮（含一键上传/下拉/导航/动态按钮），
    选中态指示（nav/choice/开关）另行保留。 */
-button{transition:background .15s,color .15s,box-shadow .15s,transform .1s}
+button,label.switch{touch-action:manipulation}
+button{transition:background .08s,color .08s,box-shadow .08s,transform .06s}
 /* 按下态不用 !important（P1-9）：靠特异性，逐风格 --press1/2
    深色停靠点保证白字对比度 >=4.5（深浅色同一组按下色） */
 button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var(--press2));
@@ -117,7 +118,7 @@ button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var
 .actions button:active:not(:disabled),.choice:active:not(:disabled){transform:scale(.98)}
 /* v2.4：三按钮默认同色（Young 真机反馈同步按钮常驻高亮与其它不一致）；
    仅点击瞬间（:active）与同步进行中（.syncing）变色，完成恢复默认 */
-.actions button{background:var(--soft);color:var(--text);transition:background .18s,color .18s,box-shadow .18s}
+.actions button{background:var(--soft);color:var(--text);transition:background .08s,color .08s,box-shadow .08s}
 .actions button:active:not(:disabled),#btnSync.syncing,#btnSync2.syncing{
   background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.32)}
@@ -146,9 +147,9 @@ button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var
 .row .t{font-weight:700;font-size:14px}.row .d{color:var(--muted);font-size:12px;margin-top:1px}
 .switch{position:relative;width:50px;height:29px;flex:none}
 .switch input{opacity:0;width:0;height:0}
-.switch i{position:absolute;inset:0;border-radius:99px;background:var(--user-off,var(--pink-soft));transition:.2s;cursor:pointer;box-shadow:inset 0 1px 3px rgba(0,0,0,.18)}
+.switch i{position:absolute;inset:0;border-radius:99px;background:var(--user-off,var(--pink-soft));transition:.12s;cursor:pointer;box-shadow:inset 0 1px 3px rgba(0,0,0,.18)}
 .switch i:before{content:"";position:absolute;width:23px;height:23px;border-radius:50%;
-  background:#fff;top:3px;left:3px;transition:.2s;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+  background:#fff;top:3px;left:3px;transition:.12s;box-shadow:0 2px 6px rgba(0,0,0,.2)}
 .switch input:checked + i{background:linear-gradient(135deg,var(--user-on,var(--pink)),var(--user-on2,var(--pink2)))}
 .switch input:checked + i:before{transform:translateX(21px)}
 .switch input:disabled + i{opacity:.45;cursor:not-allowed}
@@ -177,7 +178,7 @@ textarea,input[type=search],input[type=text]{width:100%;border:1px solid var(--l
 textarea{min-height:150px;resize:vertical;margin-top:10px}
 .btns{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
 .btns button{padding:11px 20px;border-radius:14px;background:var(--soft);border:1px solid var(--line)}
-.btns button{color:var(--text);transition:background .18s,color .18s,box-shadow .18s}
+.btns button{color:var(--text);transition:background .08s,color .08s,box-shadow .08s}
 .btns button:active:not(:disabled),.btns button.syncing,.btns button.pressing,.pickbtn:active,.netpick:active,#btnTheme:active,[data-topwhite]:active,[data-del]:active,#btnRetry:active,#btnMoreApps:active{
   background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
@@ -338,9 +339,14 @@ nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2))
    卡片不走按键色体系，修 v3.1 层级反转（氛围渐变只进极光+五骨架） */
 nav button:not(.active),.netopt:not(.active),#btnTheme{
   background:var(--user-btn);color:var(--user-btn-text)}
-button.pressing:not(:disabled),button.syncing:not(:disabled){
+button.pressing:not(.choice),button.syncing:not(.choice),
+button.tap-press:not(.choice){
   background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
+button.pressing:disabled,button.syncing:disabled{opacity:1}
+.choice.tap-press,.choice.pressing{border-color:var(--press1);
+  box-shadow:0 8px 20px rgba(231,84,128,.32);transform:scale(.98)}
+.switch.tap-press i{box-shadow:0 0 0 3px var(--pink-soft),inset 0 1px 3px rgba(0,0,0,.18)}
 .mini-white{background:var(--green-soft);color:var(--green);
   padding:5px 12px;border-radius:99px;font-size:12px;flex:none}
 .mini-del{background:var(--red-soft);color:var(--red);
@@ -524,6 +530,14 @@ button.pressing:not(:disabled),button.syncing:not(:disabled){
       <div class="row"><div><div class="t">公众号去广告加强</div>
         <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名 mp.weixin.qq.com 不拦、阅读不受影响；广告位可能空白。订阅列表广告卡若由微信长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
         <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
+      <div class="row"><div><div class="t">深度净化（模式二）</div>
+        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 深度净化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。同域名下发的广告卡（如微信长连接同域广告）仍删不掉，只能断其素材请求。某个应用异常时先关这个排查。</div>
+        <div class="d" id="deepStats" style="display:none"></div>
+        <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页深度名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用 uBlock Origin 元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
+        <div class="btns" style="margin-top:8px">
+          <button id="btnPickDeepApps" aria-label="去应用页选择深度净化应用">选深度应用</button>
+        </div></div>
+        <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
@@ -544,6 +558,12 @@ button.pressing:not(:disabled),button.syncing:not(:disabled){
     <div class="card pad">
       <h2 id="appsTitle">放行应用</h2>
       <p id="appsDesc">勾选的应用不拦截。</p>
+      <div class="choices" id="appsListToggle" style="margin:12px 0">
+        <button class="choice active" id="appsListScope" aria-label="切换到放行或拦截名单">
+          <b id="appsListScopeLabel">放行名单</b><span>按当前拦截范围勾选</span></button>
+        <button class="choice" id="appsListDeep" aria-label="切换到深度净化名单">
+          <b>深度净化名单</b><span>深度净化只处理勾选应用</span></button>
+      </div>
       <div class="warn"><b>归属限制：</b>Android 多数应用的 DNS 由系统（netd）代查，
         引擎看到的来源是系统而不是应用本身，所以按应用拦截/放行对这类应用
         <b>可能不生效</b>；只有应用自己直连 DNS 时才准。全局拦截最可靠。
@@ -725,6 +745,31 @@ button.pressing:not(:disabled),button.syncing:not(:disabled){
         <button id="btnClearLog" data-act aria-label="清除流量日志">清除日志</button>
       </div>
       <div class="console" id="logView" aria-label="流量日志内容"></div>
+      <div id="allowMarkBox" style="margin-top:14px">
+        <div class="t" style="font-weight:700;font-size:14px">最近放行域名 · 一键标记拦截</div>
+        <p style="margin-top:4px">看到广告却没拦住时：先开首页「流量日志」，打开出广告的应用复现一次，再回来点「查看日志」，最近放行的域名会列在这里。点「标记拦截」即加入自定义黑名单并立即生效、形成记忆：以后同域名及子域名都会被拦（后缀匹配）。误标可在「自定义规则」里删除该行。日志域名只存本机、不上传。应用内广告无注入无法点选应用界面元素直接消失，只能靠这里标记域名（或深度净化断素材），广告卡空位可能留着。</p>
+        <div id="allowMarkList">
+          <p style="color:var(--muted);padding:8px 0">暂无可标记的放行域名。操作步骤：① 首页打开「流量日志」；② 打开出广告的应用复现一次广告；③ 回到这里点「查看日志」，最近放行的域名会出现在这里，逐个标记拦截。</p>
+        </div>
+      </div>
+    </div>
+    <div class="card pad" id="deepGuideCard">
+      <h2><span class="chip" data-tone="violet" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>深度净化（模式二）操作说明</h2>
+      <p><b>三步操作：</b>① 首页打开「深度净化（模式二）」开关（会先弹确认说明，讲清能解决什么、可能的问题与检测面）；② 点开关旁「选深度应用」，到应用页「深度净化名单」勾选要净化的应用并保存（名单为空不生效）；③ 某个应用联网异常/变慢时先关开关排查，关掉即完全恢复。</p>
+      <p style="margin-top:8px"><b>标记记忆：</b>广告没拦住时，先开首页「流量日志」复现一次广告，再到本页流量日志区「最近放行域名」点「标记拦截」，该域名及子域名以后都被拦（误标可在自定义规则删除）。</p>
+      <p style="margin-top:8px"><b>浏览器元素拾取：</b>网页弹窗/广告块用 uBlock Origin 元素拾取器（滴管图标）点选 → 预览 → 创建，规则存 My filters 以后同站自动隐藏（详见下方浏览器净化引导）。</p>
+      <p style="margin-top:8px"><b>检测面如实：</b>不注入、不开 VPN、不装证书，新增检测面极小；但手机已有 root/模块/iptables 痕迹，任何方案都不能保证绝对不被检测到 root，介意者不要开深度净化。</p>
+    </div>
+    <div class="card pad" id="browserGuideCard">
+      <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>浏览器净化引导</h2>
+      <p>DNS 拦截只能断广告域名请求，删不掉网页里已经下发的弹窗、悬浮按钮、点击劫持（点空白处跳广告/下载）和同域名广告卡。这类页面内广告要靠浏览器扩展按页面元素删。</p>
+      <p style="margin-top:8px"><b>做法：</b>装支持扩展的浏览器（Firefox 或 Kiwi Browser），在扩展商店装 <b>uBlock Origin</b>，打开它的设置 → 过滤列表 → 自定义，导入下面两个清单地址（点复制后粘贴），并启用 EasyList China。本模块清单管国内弹窗/劫持常见域名与元素，EasyList China 管中文站点广告元素，两个一起用。</p>
+      <div class="btns">
+        <button id="btnCopyBrowserFilters" aria-label="复制 My Love 浏览器过滤清单地址">复制本模块过滤清单地址</button>
+        <button id="btnCopyEasylistChina" aria-label="复制 EasyList China 过滤清单地址">复制 EasyList China 地址</button>
+      </div>
+      <p style="margin-top:8px"><b>元素标记记忆：</b>还有漏网的弹窗/广告块时，点 uBlock Origin 的元素拾取器（滴管图标），点选广告元素 → 预览确认删对了 → 创建。规则会存进 My filters（我的过滤规则），以后同站打开自动隐藏，不用再点。</p>
+      <p style="margin-top:8px">如实说明：扩展只管这个浏览器里打开的网页，浏览器内可点选元素隐藏；<b>微信内置浏览器（公众号/小程序里打开的页面）管不到</b>，其它应用内嵌网页也管不到。弹窗还多时，在浏览器设置里关掉「弹窗与重定向」和站点通知权限；来路不明的「允许通知」一律拒绝。</p>
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg></span>诊断（出问题截图发我）</h2>
@@ -757,6 +802,25 @@ button.pressing:not(:disabled),button.syncing:not(:disabled){
   <button type="button" data-page="custom" aria-label="打开手动添加规则页">添加规则</button>
   <button type="button" data-page="settings" aria-label="打开设置页">设置</button>
 </nav>
+<div id="deepConfirmDialog" role="dialog" aria-label="开启深度净化确认" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
+  <div style="width:100%;max-width:440px;max-height:86vh;overflow:auto;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
+    <h3 style="margin:0 0 10px">开启深度净化（模式二）？</h3>
+    <p style="margin:0 0 10px"><b>能解决什么</b><br>
+      · 应用硬编码 IP 直连广告/DoH 绕过 DNS：封已知 DoH 服务器 IP、看 TLS 连接头几包的 SNI 域名断广告连接；<br>
+      · CNAME 伪装追踪：查 DNS 应答的 CNAME 链，伪装成正常域名的追踪/广告照样拦；<br>
+      · 与域名标记记忆配合：日志里标记过的域名，深度应用直连也拦。</p>
+    <p style="margin:0 0 10px"><b>可能出现的问题</b><br>
+      · 误杀：个别应用直连域名被误判可能联网异常/变慢，异常先关本开关排查，关掉即完全恢复；<br>
+      · DoH IP 封锁会影响走这些 IP 的服务（如把 8.8.8.8/1.1.1.1 当普通服务器用的应用）；<br>
+      · 名单为空不生效：开启后还要到应用页「深度净化名单」勾选应用并保存。</p>
+    <p style="margin:0 0 6px"><b>检测面如实说明</b><br>
+      不注入、不开 VPN、不装证书，新增检测面极小；但手机已有 root/模块/iptables 痕迹，任何方案都不能保证绝对不被检测到 root。介意者不要开。</p>
+    <div class="btns" style="margin-top:14px">
+      <button id="btnDeepConfirm" aria-label="确认开启深度净化">确认开启</button>
+      <button id="btnDeepCancel" aria-label="取消开启深度净化">取消</button>
+    </div>
+  </div>
+</div>
 <div id="issueDialog" role="dialog" aria-label="上传问题" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
   <div style="width:100%;max-width:420px;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
     <h3 style="margin:0 0 6px">说明存在的问题</h3>
@@ -787,6 +851,7 @@ const hasBridge = () =>
   (typeof apatch !== "undefined" && !!apatch.exec);
 let state = {scope:"global", profile:"light"};
 let apps = [], appsLoaded = false, appRenderLimit = 100, busy = false, lastCheckDomain = "";
+let appsListMode = "scope"; /* scope=放行/拦截名单 deep=深度净化名单 */
 let settingsLoaded = {custom:false, sources:false};
 let editorDirty = {custom:false, sources:false, custom2:false};
 /* 编辑脏标记顶层注册（P1-4）：旧版误嵌在主题按钮 onclick 内，
@@ -804,13 +869,37 @@ function goPage(name){
   const pg = document.querySelector("#page-" + name);
   if (pg) pg.classList.add("active");
   window.scrollTo(0, 0);
-  if (name === "apps" && typeof loadApps === "function") loadApps();
-  if (name === "settings" && typeof loadSettings === "function") loadSettings();
-  if (name === "settings" && typeof loadDiag === "function" && !window.__diagLoaded){
-    window.__diagLoaded = true; loadDiag();
-  }
-  if (name === "custom" && typeof loadCustom === "function") loadCustom();
+  /* 先让导航/页面切换画出来，数据加载推迟到下一帧：
+     loadApps 里的官方 API 是同步桥调用，进页同步执行会挡住首帧，
+     真机表现为点导航迟迟不变色。 */
+  const load = () => {
+    if (name === "apps" && typeof loadApps === "function") loadApps();
+    if (name === "settings" && typeof loadSettings === "function") loadSettings();
+    if (name === "settings" && typeof loadDiag === "function" && !window.__diagLoaded){
+      window.__diagLoaded = true; loadDiag();
+    }
+    if (name === "custom" && typeof loadCustom === "function") loadCustom(true);
+  };
+  let loadDone = false;
+  const runLoad = () => { if (loadDone) return; loadDone = true; load(); };
+  if (window.requestAnimationFrame)
+    requestAnimationFrame(() => setTimeout(runLoad, 0));
+  setTimeout(runLoad, 50);  /* rAF 不触发的环境兜底 */
 }
+/* 按下瞬间反馈（pointerdown，不等 click 抬起）：所有按钮/开关
+   立即变色，抬起/取消恢复；乐观状态在 click 时同步生效。 */
+document.addEventListener("pointerdown", e => {
+  const el = e.target && e.target.closest &&
+    e.target.closest("button,label.switch");
+  if (!el || el.disabled) return;
+  el.classList.add("tap-press");
+  const clear = () => { el.classList.remove("tap-press");
+    document.removeEventListener("pointerup", clear);
+    document.removeEventListener("pointercancel", clear); };
+  document.addEventListener("pointerup", clear);
+  document.addEventListener("pointercancel", clear);
+  setTimeout(clear, 600);
+}, true);
 document.querySelectorAll("nav button").forEach(b => {
   b.disabled = false;
   b.addEventListener("click", () => goPage(b.dataset.page));
@@ -1004,7 +1093,31 @@ const fmt = n => Number(n||0).toLocaleString();
 /* 点击即生效（v1.4）：界面先乐观更新，后台执行落盘，失败回滚提示。
    不再全局禁用按钮（旧版 act 等 ctl+status 全部返回才解禁，
    真机表现为点完几秒没反应）。同一操作防重复，互不阻塞。 */
-const pending = new Set();
+/* pending 带计数：同一 key 可有运行中+排队两个乐观操作
+   （如全量同步中又点轻量），刷新保护不能被先完成者提前解除。 */
+const pending = new Map();
+function pendAdd(k){ pending.set(k, (pending.get(k) || 0) + 1); }
+function pendDel(k){ const n = (pending.get(k) || 0) - 1;
+  if (n > 0) pending.set(k, n); else pending.delete(k); }
+/* 界面风格/颜色落盘 ctl 合并：连点只发首个+最新一个，
+   不并行刷 shell、不互相覆盖配置；本地视觉与 localStorage 即时生效。 */
+const uiCtlPending = new Set(), uiCtlLatest = {};
+let uiCtlRunning = false;
+function uiCtl(kind, args){
+  if (!hasBridge()) return;
+  uiCtlLatest[kind] = args; uiCtlPending.add(kind);
+  if (uiCtlRunning) return;
+  uiCtlRunning = true;
+  (async () => {
+    while (Object.keys(uiCtlLatest).length){
+      const k = Object.keys(uiCtlLatest)[0], a = uiCtlLatest[k];
+      delete uiCtlLatest[k];
+      try { await ctl(a); } catch(e){}
+      if (!(k in uiCtlLatest)) uiCtlPending.delete(k);
+    }
+    uiCtlRunning = false;
+  })();
+}
 function setBusy(on, label){
   const syncBtns = [$("#btnSync"), $("#btnSync2")];
   syncBtns.forEach(b => { if (!b) return;
@@ -1026,10 +1139,23 @@ const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:0, whit
   queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, block_doh:1, tcp_strict:0,
   log:0, response:"zero", updated:0, profile:"light", light_black:0,
   full_black:0, allow_count:0, block_count:0, update_network:"wifi", package_bytes:0,
+  deep_mode:0, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
 let refreshInFlight = null, refreshTimer = null, refreshDirty = false;
+let refreshStartedAt = 0, lastMutationDoneAt = 0;
+/* 操作进行中/排队中时，状态刷新不得覆盖这些字段的乐观值
+   （旧版只保护 toggle/profile/scope/netmode，开关 state 被旧状态
+   覆盖，指标与后续判断闪回）。 */
+const PENDING_FIELDS = {toggle:["running","ready"], profile:["profile"],
+  scope:["scope"], netmode:["update_network"],
+  "set-autostart":["autostart"], "set-quic":["block_quic"],
+  "set-dot":["block_dot"], "set-doh":["block_doh"],
+  "set-tcp-strict":["tcp_strict"],
+  "set-mp-ad":["mp_ad","tencent_ad","wechat_ad"],
+  "set-deep":["deep_mode"], "set-log":["log"],
+  "set-response":["response"]};
 function scheduleRefresh(){
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => refresh(), 250);
@@ -1037,9 +1163,12 @@ function scheduleRefresh(){
 async function refresh(force){
   if (refreshInFlight){
     if (force){ await refreshInFlight; return refresh(); }
-    refreshDirty = true;
+    /* 在途刷新若已晚于上次操作完成启动，结果足够新，
+       不再排第二次 status ctl 跟点击抢桥。 */
+    if (refreshStartedAt < lastMutationDoneAt) refreshDirty = true;
     return refreshInFlight;
   }
+  refreshStartedAt = Date.now();
   refreshInFlight = refreshInner().finally(() => {
     refreshInFlight = null;
     if (refreshDirty){ refreshDirty = false; scheduleRefresh(); }
@@ -1057,14 +1186,14 @@ async function refreshInner(){
         new Promise((_, rej) => setTimeout(() => rej(new Error("状态读取超时")), 15000))]);
       /* v1.5：操作进行中时不让旧状态覆盖乐观界面（点完闪回旧状态
          是真机「点击延迟/没反应」感的来源之一） */
-      if (pending.has("toggle")){ fresh.running = state.running; fresh.ready = state.ready; }
-      if (pending.has("profile")) fresh.profile = state.profile;
-      if (pending.has("scope")) fresh.scope = state.scope;
-      if (pending.has("netmode")) fresh.update_network = state.update_network;
+      for (const key of pending.keys())
+        for (const f of (PENDING_FIELDS[key] || []))
+          if (state[f] !== undefined) fresh[f] = state[f];
       state = fresh;
       /* ui_style 从 ctl 配置读回（P2）：清了 localStorage 也能恢复，
          ctl 为准并回写 localStorage 供下次首屏无闪烁。 */
-      if (fresh.ui_style && typeof applyStyle === "function" &&
+      if (fresh.ui_style && !uiCtlPending.has("style") &&
+          typeof applyStyle === "function" &&
           document.documentElement.dataset.style !== fresh.ui_style){
         applyStyle(fresh.ui_style, false);
         try { localStorage.setItem("ml-style", fresh.ui_style); } catch(e){}
@@ -1073,7 +1202,8 @@ async function refreshInner(){
         toast("流量日志已开启满 24 小时，已自动关闭");
         log("流量日志开启满 24 小时，已自动关闭");
       }
-      if (fresh.ui_colors && !localStorage.getItem("ml-colors")){
+      if (fresh.ui_colors && !uiCtlPending.has("colors") &&
+          !localStorage.getItem("ml-colors")){
         const parsed = {};
         String(fresh.ui_colors).split(",").forEach(kv => {
           const m = kv.match(/^(on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6})$/);
@@ -1083,10 +1213,16 @@ async function refreshInner(){
       }
     }
     catch(e){
-      /* 管理器内 ctl 失败：显示真实错误，绝不填假守护数据 */
-      error = String(e && e.message || e);
-      state = {scope:state.scope||"global", profile:state.profile||"light"};
-      log("读取状态失败：" + error);
+      if (pending.size){
+        /* 操作进行中刷新失败：保留乐观界面，不把开关/状态全闪回，
+           只记日志，操作完成后的对账刷新会再读。 */
+        log("读取状态失败（保留当前界面）：" + (e && e.message || e));
+      } else {
+        /* 管理器内 ctl 失败：显示真实错误，绝不填假守护数据 */
+        error = String(e && e.message || e);
+        state = {scope:state.scope||"global", profile:state.profile||"light"};
+        log("读取状态失败：" + error);
+      }
     }
   }
   renderStatus(error);
@@ -1162,27 +1298,27 @@ function renderStatus(error){
   if (appsMode && state.scope_empty)
     $("#scopeDesc").textContent += " ⚠ 当前拦截名单为空，全部应用旁路、不拦截，请到应用页勾选。";
   const dohDesc = $("#dohDesc");
+  const setDohHtml = html => {
+    if (dohDesc && renderStatus._dohHtml !== html){
+      renderStatus._dohHtml = html; dohDesc.innerHTML = html; } };
   const pdnsAct = $("#pdnsActions");
   if (pdnsAct) pdnsAct.style.display =
     (state.private_dns_blocked && state.block_doh !== 0) ? "" : "none";
   if (dohDesc && state.private_dns_mode === "hostname" && state.private_dns_hostname)
-    dohDesc.innerHTML = "默认开：拦已知公共 DoH/DoT 服务商域名（49 个）。" +
+    setDohHtml("默认开：拦已知公共 DoH/DoT 服务商域名（49 个）。" +
       (state.private_dns_blocked
         ? "<b>⚠ 系统私人 DNS 主机名 " + esc(state.private_dns_hostname) +
           " 命中拦截名单</b>：私人 DNS 会被拦下失效。请选择下方一键 @@ 放行该主机名，或关掉本开关（不会静默自动放行）。"
         : "<b>检测到系统私人 DNS 主机名 " + esc(state.private_dns_hostname) +
           "</b>：不在拦截名单内，不受影响。") +
-      "硬编码 IP 仍拦不到。";
+      "硬编码 IP 仍拦不到。");
   else if (dohDesc && state.private_dns_mode === "opportunistic")
-    dohDesc.innerHTML = "默认开：拦已知公共 DoH/DoT 服务商域名（49 个）。" +
+    setDohHtml("默认开：拦已知公共 DoH/DoT 服务商域名（49 个）。" +
       "<b>检测到系统私人 DNS 为自动模式</b>：运营商下发的私人 DNS 主机名若在名单内会被拦下，" +
-      "可能解析变慢；异常时先关本开关排查。硬编码 IP 仍拦不到。";
+      "可能解析变慢；异常时先关本开关排查。硬编码 IP 仍拦不到。");
   $("#scopeRowNote").textContent = fmt(appsMode ? state.block_count : state.allow_count)
     + (appsMode ? " 个拦截" : " 个放行");
-  $("#appsTitle").textContent = appsMode ? "拦截应用" : "放行应用";
-  $("#appsDesc").textContent = appsMode
-    ? "勾选的应用进入拦截（仅直连 DNS 准，见下方归属限制）。"
-    : "勾选的应用不拦截（仅直连 DNS 准，见下方归属限制）。";
+  renderAppsHead();
   const setSwitch = (id, key, val) => {
     if (!pending.has(key)) $(id).checked = val;
   };
@@ -1194,6 +1330,21 @@ function renderStatus(error){
   setSwitch("#swTcpStrict", "set-tcp-strict", !!state.tcp_strict);
   setSwitch("#swLog", "set-log", !!state.log);
   setSwitch("#swMpAd", "set-mp-ad", (state.mp_ad !== undefined ? state.mp_ad : (state.tencent_ad !== undefined ? state.tencent_ad : state.wechat_ad)) !== 0);
+  setSwitch("#swDeep", "set-deep", !!state.deep_mode);
+  const deepStats = $("#deepStats");
+  if (deepStats){
+    if (state.deep_count !== undefined || state.deep_blocked !== undefined){
+      deepStats.style.display = "";
+      deepStats.textContent = "深度名单 " + fmt(state.deep_count) + " 个应用 · 已深度拦截 " +
+        fmt(state.deep_blocked) + " 次" +
+        ((state.sni_blocked !== undefined || state.cname_blocked !== undefined ||
+          state.doh_ip_blocked !== undefined)
+          ? "（SNI " + fmt(state.sni_blocked) + " · CNAME " + fmt(state.cname_blocked) +
+            " · DoH IP " + fmt(state.doh_ip_blocked) + "）" : "") +
+        (state.deep_mode && !state.deep_count
+          ? "。名单为空，请到应用页切换「深度净化名单」勾选应用" : "");
+    } else deepStats.style.display = "none";
+  }
   setSwitch("#swNx", "set-response", state.response === "nxdomain");
   $("#respDesc").textContent = state.response === "nxdomain"
     ? "返回 NXDOMAIN" : "返回 0.0.0.0 / ::";
@@ -1225,6 +1376,11 @@ function renderTop(){
       return i > 0 ? {domain:x.slice(0,i), count:Number(x.slice(i+1))||0} : {domain:x,count:""};
     });
   if (!Array.isArray(top)) top = [];
+  /* Top 未变不重建 DOM/不重绑按钮：renderStatus 每次乐观点击
+     与轮询都跑，innerHTML 重建是其中最贵的一步。 */
+  const topSig = JSON.stringify(top.slice(0, 10));
+  if (renderTop._sig === topSig) return;
+  renderTop._sig = topSig;
   $("#topList").innerHTML = top.length
     ? top.slice(0,10).map(t => {
         const d = typeof t === "string" ? t : (t.domain || t.name || "");
@@ -1236,12 +1392,16 @@ function renderTop(){
       }).join("")
     : '<p style="padding:12px 0">暂无拦截记录。</p>';
   document.querySelectorAll("[data-topwhite]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "加白中…";  /* 点击即反馈，不等 ctl */
     await loadCustom();
     const line = "@@" + b.dataset.topwhite + "$important";
     if (customLines.some(x => customKey(x) === customKey(line))){
-      toast("白名单里已有 " + b.dataset.topwhite); return; }
+      toast("白名单里已有 " + b.dataset.topwhite);
+      b.textContent = "已加白"; return; }
     customLines.push(line);
-    await saveCustomLines("已加白名单并生效");
+    const r = await saveCustomLines("已加白名单并生效");
+    if (r && r.ok) b.textContent = "已加白";
+    else { b.disabled = false; b.textContent = "加白"; }
   });
 }
 
@@ -1271,9 +1431,9 @@ async function refreshApps(){
   window.__appsRefreshCount++;
   if (!hasBridge()){
     appsLoaded = true; appsCacheLoaded = true;
-    apps = [{pkg:"com.android.settings",label:"设置",icon:"",allow:false,block:false,system:true},
-            {pkg:"com.android.dialer",label:"电话",icon:"",allow:false,block:false,system:true},
-            {pkg:"com.example.chat",label:"聊天应用",icon:"",allow:true,block:false,system:false}];
+    apps = [{pkg:"com.android.settings",label:"设置",icon:"",allow:false,block:false,deep:false,system:true},
+            {pkg:"com.android.dialer",label:"电话",icon:"",allow:false,block:false,deep:false,system:true},
+            {pkg:"com.example.chat",label:"聊天应用",icon:"",allow:true,block:false,deep:false,system:false}];
   } else {
     /* v1.5 主路：官方 API 取真实名称，图标 ksu://icon 直载；
        名单勾选走 ctl get-app-lists 快路径。API 不可用才退回
@@ -1281,7 +1441,8 @@ async function refreshApps(){
     const prev = new Map(apps.map(a => [a.pkg, a]));
     const keepChecks = list => list.map(a => {
       const old = prev.get(a.pkg);
-      return old ? Object.assign({}, a, {allow: old.allow, block: old.block}) : a;
+      return old ? Object.assign({}, a, {allow: old.allow, block: old.block,
+        deep: old.deep !== undefined ? old.deep : !!a.deep}) : a;
     });
     try {
       const fromApi = apiApps();
@@ -1289,8 +1450,10 @@ async function refreshApps(){
         const lists = await ctl("get-app-lists");
         const allow = new Set(lists.allow || []);
         const block = new Set(lists.block || []);
+        const deep = new Set(lists.deep || []);
         apps = keepChecks(fromApi.map(a => Object.assign({}, a, {
-          allow: allow.has(a.pkg), block: block.has(a.pkg)})));
+          allow: allow.has(a.pkg), block: block.has(a.pkg),
+          deep: deep.has(a.pkg)})));
         apps.sort((x, y) =>
           (x.system === y.system ? 0 : x.system ? 1 : -1) ||
           String(x.label || x.pkg).localeCompare(String(y.label || y.pkg), "zh"));
@@ -1318,6 +1481,7 @@ async function refreshApps(){
       toast("应用列表读取失败，已禁止保存防误清空");
     }
   }
+  apps.forEach(a => { a.deep = !!a.deep; });
   if (appsLoaded){ appsLoadedAt = Date.now(); appsVersion++; }
   appRenderLimit = Math.max(appRenderLimit, 100);
   renderApps();
@@ -1329,9 +1493,34 @@ function appMatches(a, q){
   return a._q.includes(q);
 }
 let lastAppRender = {q:null, key:null, shown:0};
+function appsKey(){
+  return appsListMode === "deep" ? "deep"
+    : (state.scope === "apps" ? "block" : "allow");
+}
+function renderAppsHead(){
+  const headSig = state.scope + "|" + appsListMode;
+  if (renderAppsHead._sig === headSig) return;
+  renderAppsHead._sig = headSig;
+  const appsMode = state.scope === "apps";
+  const deep = appsListMode === "deep";
+  const scopeBtn = $("#appsListScope"), deepBtn = $("#appsListDeep");
+  if (scopeBtn) scopeBtn.classList.toggle("active", !deep);
+  if (deepBtn) deepBtn.classList.toggle("active", deep);
+  const scopeLabel = $("#appsListScopeLabel");
+  if (scopeLabel) scopeLabel.textContent = appsMode ? "拦截名单" : "放行名单";
+  $("#appsTitle").textContent = deep ? "深度净化名单"
+    : (appsMode ? "拦截应用" : "放行应用");
+  $("#appsDesc").textContent = deep
+    ? "勾选的应用在开启首页「深度净化（模式二）」后被深度处理（SNI/DoH IP/CNAME）；没开深度净化时勾选不生效。保存后立即重载。"
+    : appsMode
+      ? "勾选的应用进入拦截（仅直连 DNS 准，见下方归属限制）。"
+      : "勾选的应用不拦截（仅直连 DNS 准，见下方归属限制）。";
+  const saveBtn = $("#btnSaveApps");
+  if (saveBtn) saveBtn.textContent = deep ? "保存深度名单" : "保存名单";
+}
 function renderApps(){
   const q = $("#appSearch").value.trim().toLowerCase();
-  const key = state.scope === "apps" ? "block" : "allow";
+  const key = appsKey();
   const matched = apps.filter(a => appMatches(a, q));
   const shown = matched.slice(0, appRenderLimit);
   const selected = apps.filter(a => a[key]).length;
@@ -1381,18 +1570,37 @@ function renderApps(){
       '<p style="color:var(--muted);padding:12px 0">无匹配应用</p>';
   }
   lastAppRender = {q:q, key:key, shown:shown.length, ver:appsVersion};
-  document.querySelectorAll("#appList input").forEach(cb => cb.onchange = () => {
-    const a = apps.find(x => x.pkg === cb.dataset.pkg);
-    if (a) a[key] = cb.checked;   /* 勾选瞬间生效，保存时落盘 */
-    renderAppsCountOnly();
-  });
+  if (!renderApps._delegated){
+    renderApps._delegated = true;
+    $("#appList").addEventListener("change", e => {
+      const cb = e.target;
+      if (!cb.dataset || !cb.dataset.pkg) return;
+      const a = apps.find(x => x.pkg === cb.dataset.pkg);
+      if (a) a[appsKey()] = cb.checked;  /* 勾选瞬间生效，保存时落盘 */
+      renderAppsCountOnly();
+    });
+  }
   observeIcons();
+}
+/* 名单切换先让卡片变色画出来，列表重建推迟一帧 */
+let appsRenderQueued = false;
+function scheduleRenderApps(){
+  if (appsRenderQueued) return;
+  appsRenderQueued = true;
+  const run = () => { if (!appsRenderQueued) return;
+    appsRenderQueued = false; renderApps(); };
+  if (window.requestAnimationFrame)
+    requestAnimationFrame(() => setTimeout(run, 0));
+  setTimeout(run, 50);
 }
 /* 图标懒加载：首屏直接取真实图标 PNG（base64），其余可见时再取 */
 let iconObserver = null;
+const iconTried = new Set(), iconObserved = new WeakSet();
 async function loadIconEl(el){
   const pkg = el.dataset.iconpkg;
-  if (!pkg || !el.dataset.hasicon || iconCache.has(pkg)) return;
+  if (!pkg || !el.dataset.hasicon || iconCache.has(pkg) ||
+      iconTried.has(pkg)) return;
+  iconTried.add(pkg);
   try {
     const r = await ctl("get-icon " + pkg);
     if (r.ok && r.icon){
@@ -1405,10 +1613,12 @@ async function loadIconEl(el){
 }
 function observeIcons(){
   if (!hasBridge()) return;
-  if (iconObserver) iconObserver.disconnect();
-  const metaEls = Array.from(document.querySelectorAll("#appList [data-hasicon]"));
+  /* 增量观察：不再每次渲染 disconnect 后全量重查重绑 */
+  const metaEls = Array.from(document.querySelectorAll("#appList [data-hasicon]"))
+    .filter(el => !iconObserved.has(el));
   metaEls.slice(0, 12).forEach(loadIconEl);
-  const ksuEls = Array.from(document.querySelectorAll("#appList img[data-src]"));
+  const ksuEls = Array.from(document.querySelectorAll("#appList img[data-src]"))
+    .filter(el => !iconObserved.has(el));
   const loadKsu = el => { if (el.dataset.src){ el.src = el.dataset.src;
     delete el.dataset.src; } };
   if (typeof IntersectionObserver === "undefined"){
@@ -1416,7 +1626,7 @@ function observeIcons(){
     ksuEls.slice(0, 40).forEach(loadKsu);
     return;
   }
-  iconObserver = new IntersectionObserver(entries => {
+  if (!iconObserver) iconObserver = new IntersectionObserver(entries => {
     entries.forEach(en => {
       if (!en.isIntersecting) return;
       iconObserver.unobserve(en.target);
@@ -1424,8 +1634,8 @@ function observeIcons(){
       else loadIconEl(en.target);
     });
   }, {rootMargin: "200px"});
-  metaEls.slice(12).forEach(el => iconObserver.observe(el));
-  ksuEls.forEach(el => iconObserver.observe(el));
+  metaEls.slice(12).forEach(el => { iconObserved.add(el); iconObserver.observe(el); });
+  ksuEls.forEach(el => { iconObserved.add(el); iconObserver.observe(el); });
 }
 function iconFallback(img){
   const sp = document.createElement("span");
@@ -1434,7 +1644,7 @@ function iconFallback(img){
   img.replaceWith(sp);
 }
 function renderAppsCountOnly(){
-  const key = state.scope === "apps" ? "block" : "allow";
+  const key = appsKey();
   const q = $("#appSearch").value.trim().toLowerCase();
   const matched = apps.filter(a => appMatches(a, q));
   const shown = Math.min(appRenderLimit, matched.length);
@@ -1486,77 +1696,162 @@ async function loadSettings(){
   updateSaveButtons();
 }
 
-async function act(args, okMsg, opts){
+/* 点击即生效 + 操作串行队列（v3.3 延迟修复）：
+   旧版 pending 守卫把进行中的第二次点击直接吞掉（点开关拨回、
+   点停止拨回都没反应，要等 ctl 返回），且 ctl 并行撞锁失败回滚。
+   新版：每次点击乐观更新立即生效；ctl 在后台串行执行（不撞锁）；
+   同 key 未开始的排队操作只保留最新一份（不重复发 ctl）；
+   运行中的同 key 再点则排队补发最终状态；失败回滚+toast，
+   但已被更新点击 supersede 的中间失败不回滚、不弹 toast。 */
+const actQueue = [];
+let actRunning = false;
+function pressBtn(btn, keepEnabled){
+  if (!btn) return;
+  if (keepEnabled){
+    /* 启停/档位/范围卡：不禁用（禁用会变灰且吃掉按下态，
+       且 pending 中还要能再点拨回），只闪按下色，
+       乐观状态本身就是进行中指示 */
+    btn._keepEnabled = true;
+    btn.classList.add("pressing");
+    clearTimeout(btn._pressT);
+    btn._pressT = setTimeout(() => btn.classList.remove("pressing"), 240);
+  } else setBtnBusy(btn, true);
+}
+function releaseBtn(btn){
+  if (!btn || btn._keepEnabled) return;
+  if (actQueue.some(j => j.btns && j.btns.has(btn))) return;
+  setBtnBusy(btn, false);
+  updateSaveButtons();
+}
+function enqueueJob(job){
+  job.started = false;
+  job.resolvers = [];
+  job.promise = new Promise(res => job.resolvers.push(res));
+  actQueue.push(job);
+  pendAdd(job.key); busy = true;
+  pumpActQueue();
+  return job.promise;
+}
+async function pumpActQueue(){
+  if (actRunning) return;
+  const job = actQueue[0];
+  if (!job) return;
+  actRunning = true; job.started = true;
+  let result = null;
+  try { result = await job.run(); }
+  catch(e){ result = null; }
+  actQueue.shift(); actRunning = false;
+  pendDel(job.key); busy = pending.size > 0;
+  lastMutationDoneAt = Date.now();
+  if (job.btns) job.btns.forEach(releaseBtn);
+  if (job.onDone) job.onDone();
+  job.resolvers.forEach(r => r(result));
+  if (actQueue.length) pumpActQueue();
+  else scheduleRefresh();  /* 队列排空才对账一次，不逐个刷 status */
+}
+function act(args, okMsg, opts){
   opts = opts || {};
   const key = opts.key || args.split(" ")[0];
-  if (pending.has(key)) return null;
-  if (!hasBridge()){ toast("预览模式，未连接引擎"); log("预览模式：未执行 " + args.split(" ")[0]); return null; }
-  pending.add(key); busy = pending.size > 0;
-  if (opts.btn) setBtnBusy(opts.btn, true);  /* 保存类按钮进行中态 */
-  if (opts.optimistic) opts.optimistic();   /* 界面瞬间响应，不等 ctl */
-  try {
-    let r = await ctl(args);
-    if (!r.ok && /另一操作进行中/.test(r.error || "")){
-      log("有操作进行中，自动重试…");
-      await new Promise(res => setTimeout(res, 1500));
-      r = await ctl(args);
-    }
-    if (r.ok && r.warning){ toast(r.warning); log(r.warning); }
-    else if (r.ok){ toast(okMsg); log(okMsg); }
-    else {
-      if (opts.rollback) opts.rollback();
-      toast("失败：" + (r.error || "未知错误"));
-      log("失败（" + args.split(" ")[0] + "）：" + (r.error || "未知错误") + "，界面已回滚");
-    }
-    return r;
-  } catch(e){
-    if (opts.rollback) opts.rollback();
-    toast("执行失败：" + (e.message||e));
-    log("执行失败（" + args.split(" ")[0] + "）：" + (e.message||e) + "，界面已回滚");
-    return null;
-  } finally {
-    pending.delete(key); busy = pending.size > 0;
-    if (opts.btn){ setBtnBusy(opts.btn, false); updateSaveButtons(); }
-    scheduleRefresh();  /* 后台对账合并防抖，不阻塞点击 */
+  if (!hasBridge()){
+    toast("预览模式，未连接引擎");
+    log("预览模式：未执行 " + args.split(" ")[0]);
+    return Promise.resolve(null);
   }
+  pressBtn(opts.btn, opts.keepEnabled);
+  if (opts.optimistic) opts.optimistic();  /* 界面瞬间响应，不等 ctl */
+  const queued = actQueue.find(j => j.key === key && !j.started && j.args);
+  if (queued){
+    /* 同操作还没开始执行又点了：只保留最新一份，不重复发 ctl */
+    queued.args = args; queued.okMsg = okMsg; queued.opts = opts;
+    if (opts.btn) queued.btns.add(opts.btn);
+    return new Promise(res => queued.resolvers.push(res));
+  }
+  const job = {key:key, args:args, okMsg:okMsg, opts:opts,
+    btns:new Set(opts.btn ? [opts.btn] : [])};
+  job.run = async () => {
+    const superseded = () =>
+      actQueue.some(j => j !== job && j.key === key);
+    try {
+      let r = await ctl(job.args);
+      if (!r.ok && /另一操作进行中/.test(r.error || "")){
+        log("有操作进行中，自动重试…");
+        await new Promise(res => setTimeout(res, 1500));
+        r = await ctl(job.args);
+      }
+      if (r.ok && r.warning){ toast(r.warning); log(r.warning); }
+      else if (r.ok){
+        if (!superseded()) toast(job.okMsg);
+        log(job.okMsg);
+      } else {
+        if (!superseded()){
+          if (job.opts.rollback) job.opts.rollback();
+          toast("失败：" + (r.error || "未知错误"));
+        }
+        log("失败（" + job.args.split(" ")[0] + "）：" +
+          (r.error || "未知错误") +
+          (superseded() ? "，已被更新操作取代" : "，界面已回滚"));
+      }
+      return r;
+    } catch(e){
+      if (!superseded()){
+        if (job.opts.rollback) job.opts.rollback();
+        toast("执行失败：" + (e.message || e));
+      }
+      log("执行失败（" + job.args.split(" ")[0] + "）：" +
+        (e.message || e) +
+        (superseded() ? "，已被更新操作取代" : "，界面已回滚"));
+      return null;
+    }
+  };
+  return enqueueJob(job);
 }
-async function doSync(targetProfile){
-  if (pending.has("sync")) return;
-  if (!hasBridge()){ toast("预览模式，未连接引擎"); return; }
-  pending.add("sync"); busy = true;
-  setBusy(true, "同步中…");
+function doSync(targetProfile){
+  if (!hasBridge()){ toast("预览模式，未连接引擎"); return Promise.resolve(null); }
+  const existing = actQueue.find(j => j.key === "sync");
+  if (existing && !(existing.started && targetProfile &&
+                    existing.syncProfile !== targetProfile)){
+    if (!existing.started && targetProfile)
+      existing.syncProfile = targetProfile;  /* 未开始：改最新目标 */
+    return existing.promise;  /* 同步已在排队/运行，不重复发 */
+  }
+  /* 运行中又要同步另一档：排队补发，不吞点击 */
   const prof = targetProfile || state.profile || "light";
   const profName = prof === "full" ? "全量" : "轻量";
+  setBusy(true, "同步中…");  /* 点击即变色，哪怕排在其它操作后面 */
   toast("正在同步" + profName + "规则…");
   log("开始同步" + profName + "规则（网络差时可能需要一会儿）");
-  try {
-    let r = await ctl(targetProfile ? "sync " + targetProfile : "sync");
-    if (!r.ok && /另一操作进行中/.test(r.error || "")){
-      log("有操作进行中，自动重试…");
-      await new Promise(res => setTimeout(res, 1500));
-      r = await ctl(targetProfile ? "sync " + targetProfile : "sync");
+  const job = {key:"sync", syncProfile:targetProfile, btns:new Set(),
+    onDone:() => { if (!actQueue.some(j => j.key === "sync"))
+      setBusy(false); }};
+  job.run = async () => {
+    const tp = job.syncProfile;
+    const pn = (tp || state.profile) === "full" ? "全量" : "轻量";
+    try {
+      let r = await ctl(tp ? "sync " + tp : "sync");
+      if (!r.ok && /另一操作进行中/.test(r.error || "")){
+        log("有操作进行中，自动重试…");
+        await new Promise(res => setTimeout(res, 1500));
+        r = await ctl(tp ? "sync " + tp : "sync");
+      }
+      let msg;
+      if (!r.ok) msg = "同步失败：" + (r.error || "未知错误");
+      else if (r.changed === false)
+        msg = pn + "已是最新规则" + (r.version ? "（版本 " + r.version + "）" : "")
+          + (r.new_black ? "，共 " + fmt(r.new_black) + " 条，无变化未下载" : "，无变化未下载");
+      else if (r.new_black !== undefined)
+        msg = pn + "同步完成：新增 " + fmt(r.added || 0) + " 条，清理失效 " + fmt(r.removed || 0)
+          + " 条，总数 " + fmt(r.old_black || 0) + " → " + fmt(r.new_black) + " 条"
+          + (r.version ? "，版本 " + (r.old_version && r.old_version !== r.version ? r.old_version + " → " : "") + r.version : "");
+      else msg = pn + "规则已同步";
+      toast(msg); log(msg);
+      return r;
+    } catch(e){
+      toast("同步失败：" + (e.message || e));
+      log("同步失败：" + (e.message || e));
+      return null;
     }
-    let msg;
-    if (!r.ok) msg = "同步失败：" + (r.error || "未知错误");
-    else if (r.changed === false)
-      msg = profName + "已是最新规则" + (r.version ? "（版本 " + r.version + "）" : "")
-        + (r.new_black ? "，共 " + fmt(r.new_black) + " 条，无变化未下载" : "，无变化未下载");
-    else if (r.new_black !== undefined)
-      msg = profName + "同步完成：新增 " + fmt(r.added || 0) + " 条，清理失效 " + fmt(r.removed || 0)
-        + " 条，总数 " + fmt(r.old_black || 0) + " → " + fmt(r.new_black) + " 条"
-        + (r.version ? "，版本 " + (r.old_version && r.old_version !== r.version ? r.old_version + " → " : "") + r.version : "");
-    else msg = profName + "规则已同步";
-    toast(msg); log(msg);
-    return r;
-  } catch(e){
-    toast("同步失败：" + (e.message||e));
-    log("同步失败：" + (e.message||e));
-    return null;
-  } finally {
-    pending.delete("sync"); busy = pending.size > 0;
-    setBusy(false);
-    scheduleRefresh();
-  }
+  };
+  return enqueueJob(job);
 }
 
 /* 深浅色三态切换：自动 -> 浅色 -> 深色 */
@@ -1596,7 +1891,7 @@ function applyStyle(name, persist){
   const sl = $("#styleLabel"); if (sl) sl.textContent = STYLE_LABELS[name];
   if (persist){
     try { localStorage.setItem("ml-style", name); } catch(e){}
-    if (hasBridge()) ctl("set-ui-style " + name).catch(() => {});
+    uiCtl("style", "set-ui-style " + name);
   }
 }
 function closeMenus(except){
@@ -1703,11 +1998,9 @@ function applyColors(persist){
   }
   if (persist){
     try { localStorage.setItem("ml-colors", JSON.stringify(uiColors)); } catch(e){}
-    if (hasBridge()){
-      const parts = ["on","off","accent","ambient","btn"]
-        .map(k => k + "=" + (uiColors[k] || "default")).join(",");
-      ctl("set-ui-colors " + parts).catch(() => {});
-    }
+    const parts = ["on","off","accent","ambient","btn"]
+      .map(k => k + "=" + (uiColors[k] || "default")).join(",");
+    uiCtl("colors", "set-ui-colors " + parts);
   }
 }
 for (const key of Object.keys(COLOR_PALETTES)){
@@ -1747,7 +2040,7 @@ applyColors(false);
 $("#btnToggle").onclick = (e) => {
   const target = !state.running;
   act(target ? "start" : "stop", target ? "已启动" : "已停止", {
-    key: "toggle", btn: e.currentTarget,
+    key: "toggle", btn: e.currentTarget, keepEnabled: true,
     optimistic: () => { state.running = target; state.ready = target; renderStatus(""); },
     rollback: () => { state.running = !target; renderStatus(""); }
   });
@@ -1758,32 +2051,50 @@ $("#btnRollbackRules").onclick = (e) => {
   act("rollback-rules", "已回退上一版规则并生效", {btn:e.currentTarget});
 };
 $("#btnRetry").onclick = () => refresh();
-$("#btnSync").onclick = doSync;
-$("#btnSync2").onclick = doSync;
+$("#btnSync").onclick = () => doSync();
+$("#btnSync2").onclick = () => doSync();
+let profileIntent = 0;
 $("#profileLight").onclick = (e) => {
+  profileIntent++;
   if (state.profile === "light"){ toast("已是轻量规则"); return; }
   act("set-profile light", "已切换轻量规则", {
-    key: "profile", btn: e.currentTarget,
+    key: "profile", btn: e.currentTarget, keepEnabled: true,
     optimistic: () => { state.profile = "light"; renderStatus(""); },
     rollback: () => { state.profile = "full"; renderStatus(""); }
   });
 };
 $("#profileFull").onclick = async (e) => {
   if (state.profile === "full"){ toast("已是全量规则"); return; }
+  const intent = ++profileIntent;
+  const btn = e.currentTarget;
   const synced = Number(state.updated || 0) > 0 &&
     Number(state.full_black || 0) > Number(state.light_black || 0);
   if (!synced){
+    /* 未同步也先乐观变色（旧版等同步+刷新+切换全跑完才变色，
+       网络差时几十秒像没点上）；同步失败回滚轻量+toast。
+       同步期间改点轻量：intent 失效，本流程放弃，轻量操作排队生效。 */
+    state.profile = "full"; renderStatus("");
+    pressBtn(btn, true);
     toast("全量规则还没同步，先同步再切换");
     log("全量未同步，自动触发同步…");
-    await doSync("full");
-    await refresh(true);
-    if (!(Number(state.full_black || 0) > Number(state.light_black || 0))){
+    pendAdd("profile");
+    let syncOk = false;
+    try {
+      const r = await doSync("full");
+      if (intent !== profileIntent) return;
+      syncOk = !!(r && r.ok);
+      if (syncOk) await refresh(true);
+    } finally { pendDel("profile"); }
+    if (intent !== profileIntent) return;
+    if (!syncOk ||
+        !(Number(state.full_black || 0) > Number(state.light_black || 0))){
+      state.profile = "light"; renderStatus("");
       toast("同步后全量仍为空，已保持轻量，请检查网络后重试");
       return;
     }
   }
   act("set-profile full", "已切换全量规则", {
-    key: "profile", btn: e.currentTarget,
+    key: "profile", btn: btn, keepEnabled: true,
     optimistic: () => { state.profile = "full"; renderStatus(""); },
     rollback: () => { state.profile = "light"; renderStatus(""); }
   });
@@ -1791,26 +2102,31 @@ $("#profileFull").onclick = async (e) => {
 $("#scopeGlobal").onclick = (e) => {
   if (state.scope === "global"){ toast("已是全局拦截"); return; }
   act("set-scope global", "已切换全局拦截", {
-    key: "scope", btn: e.currentTarget,
-    optimistic: () => { state.scope = "global"; renderStatus(""); renderApps(); },
-    rollback: () => { state.scope = "apps"; renderStatus(""); renderApps(); }
+    key: "scope", btn: e.currentTarget, keepEnabled: true,
+    optimistic: () => { state.scope = "global"; renderStatus(""); },
+    rollback: () => { state.scope = "apps"; renderStatus(""); }
   });
 };
+let scopeAppsConfirmed = false;
 $("#scopeApps").onclick = (e) => {
-  if (state.scope !== "apps" && !confirm(
+  if (state.scope !== "apps" && !scopeAppsConfirmed && !confirm(
     "切换到「按应用拦截」前请确认：\n\n" +
     "Android 多数应用的 DNS 由系统（netd）代查，引擎分不清是哪个应用查的，" +
     "按应用拦截对这类应用很可能拦不到，广告照样出；只有应用自己直连 DNS 时才准。\n\n" +
     "全局拦截最可靠。仍要切换到按应用拦截吗？")) return;
+  scopeAppsConfirmed = true;  /* 本次打开已确认过，不重复弹窗挡点击 */
   act("set-scope apps", "已切换按应用拦截", {
-    key: "scope", btn: e.currentTarget,
-    optimistic: () => { state.scope = "apps"; renderStatus(""); renderApps(); },
-    rollback: () => { state.scope = "global"; renderStatus(""); renderApps(); }
+    key: "scope", btn: e.currentTarget, keepEnabled: true,
+    /* 不重建隐藏的应用列表（进应用页时 loadApps 会按新范围渲染） */
+    optimistic: () => { state.scope = "apps"; renderStatus(""); },
+    rollback: () => { state.scope = "global"; renderStatus(""); }
   });
 };
 const NET_LABELS = {wifi:"仅 WiFi 更新", mobile:"仅流量更新", both:"WiFi+流量更新"};
 function renderNetMode(){
   const mode = NET_LABELS[state.update_network] ? state.update_network : "wifi";
+  if (renderNetMode._mode === mode) return;
+  renderNetMode._mode = mode;
   $("#netModeLabel").textContent = NET_LABELS[mode];
   document.querySelectorAll("[data-net]").forEach(b => {
     const on = b.dataset.net === mode;
@@ -1855,15 +2171,26 @@ $("#swDoh").onchange = e => switchAct(e.target,
   v => { state.block_doh = v ? 1 : 0; });
 $("#btnPdnsAllow").onclick = async e => {
   const host = state.private_dns_hostname; if (!host) return;
-  const text = unb64((await ctl("get-custom")).custom || "");
-  if (text.split(/\n/).some(l => ["@@" + host, "@@" + host + "$important", "@@||" + host + "^$important"].includes(l.trim()))) { toast("已放行 " + host); return; }
-  await act("set-custom " + b64(text.replace(/\n*$/, "\n") + "@@" + host + "\n"),
-    "已放行私人 DNS 主机名 " + host);
-  refresh();
+  const btn = e.currentTarget;
+  setBtnBusy(btn, true);
+  $("#pdnsActions").style.display = "none";  /* 点击即反馈 */
+  try {
+    const text = unb64((await ctl("get-custom")).custom || "");
+    if (text.split(/\n/).some(l => ["@@" + host, "@@" + host + "$important", "@@||" + host + "^$important"].includes(l.trim()))) { toast("已放行 " + host); return; }
+    const r = await act("set-custom " + b64(text.replace(/\n*$/, "\n") + "@@" + host + "\n"),
+      "已放行私人 DNS 主机名 " + host);
+    if (!r || !r.ok) $("#pdnsActions").style.display = "";
+  } catch(err){
+    $("#pdnsActions").style.display = "";
+    toast("执行失败：" + (err.message || err));
+  } finally { setBtnBusy(btn, false); }
 };
-$("#btnPdnsOff").onclick = async e => {
-  await act("set-doh 0", "已关掉阻止 DoH/DoT");
-  state.block_doh = 0; refresh();
+$("#btnPdnsOff").onclick = e => {
+  act("set-doh 0", "已关掉阻止 DoH/DoT", {key:"set-doh", btn:e.currentTarget,
+    optimistic: () => { state.block_doh = 0; $("#swDoh").checked = false;
+      $("#pdnsActions").style.display = "none"; },
+    rollback: () => { state.block_doh = 1; $("#swDoh").checked = true;
+      $("#pdnsActions").style.display = ""; }});
 };
 $("#swTcpStrict").onchange = e => switchAct(e.target,
   "set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存",
@@ -1871,6 +2198,39 @@ $("#swTcpStrict").onchange = e => switchAct(e.target,
 $("#swMpAd").onchange = e => switchAct(e.target,
   "set-mp-ad " + (e.target.checked?1:0), "公众号去广告加强已保存",
   v => { state.mp_ad = v ? 1 : 0; state.tencent_ad = state.mp_ad; state.wechat_ad = state.mp_ad; });
+/* 深度净化开启前先弹确认（能解决什么/可能问题/检测面），
+   确认后才开启，取消保持关闭；关闭直接生效不弹窗。 */
+$("#swDeep").onchange = e => {
+  if (!e.target.checked){
+    switchAct(e.target, "set-deep 0", "深度净化设置已保存",
+      v => { state.deep_mode = v ? 1 : 0; renderStatus(""); });
+    return;
+  }
+  e.target.checked = false;
+  $("#deepConfirmDialog").style.display = "flex";
+};
+$("#btnDeepCancel").onclick = () => {
+  $("#deepConfirmDialog").style.display = "none";
+  toast("已取消，深度净化保持关闭");
+};
+$("#deepConfirmDialog").onclick = e => {
+  if (e.target === e.currentTarget){
+    e.currentTarget.style.display = "none";
+    toast("已取消，深度净化保持关闭");
+  }
+};
+$("#btnDeepConfirm").onclick = () => {
+  $("#deepConfirmDialog").style.display = "none";
+  const sw = $("#swDeep");
+  sw.checked = true;
+  switchAct(sw, "set-deep 1", "深度净化设置已保存",
+    v => { state.deep_mode = v ? 1 : 0; renderStatus(""); });
+};
+$("#btnPickDeepApps").onclick = () => {
+  appsListMode = "deep";
+  renderAppsHead();
+  goPage("apps");  /* 列表由进页 loadApps 按深度名单渲染，不重复重建 */
+};
 $("#swLog").onchange = e => {
   if (e.target.checked) toast("日志将记录全部查询域名，只存本机，24 小时后自动关闭");
   switchAct(e.target, "set-log " + (e.target.checked?1:0), "日志设置已保存",
@@ -1881,16 +2241,38 @@ $("#swNx").onchange = e => switchAct(e.target,
   v => { state.response = v ? "nxdomain" : "zero"; renderStatus(""); });
 let searchTimer = null;
 $("#appSearch").oninput = () => { clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { appRenderLimit = 100; renderApps(); }, 150); };
+  searchTimer = setTimeout(() => { appRenderLimit = 100; renderApps(); }, 80); };
 $("#btnMoreApps").onclick = () => { appRenderLimit += 200; renderApps(); };
+$("#appsListScope").onclick = () => {
+  if (appsListMode === "scope") return;
+  appsListMode = "scope"; renderAppsHead(); scheduleRenderApps();
+};
+$("#appsListDeep").onclick = () => {
+  if (appsListMode === "deep") return;
+  appsListMode = "deep"; renderAppsHead(); scheduleRenderApps();
+};
 $("#btnSaveApps").onclick = async () => {
   if (!appsLoaded){ toast("应用列表未成功读取，已禁止保存"); return; }
-  const key = state.scope === "apps" ? "block" : "allow";
+  const key = appsKey();
   const list = apps.filter(a => a[key]).map(a => a.pkg).join("\n") + "\n";
   toast("正在保存名单…");
-  act("set-apps " + key + " " + b64(list), "名单已保存",
+  act("set-apps " + key + " " + b64(list),
+    key === "deep" ? "深度净化名单已保存" : "名单已保存",
     {key:"save-apps", btn:$("#btnSaveApps")});
 };
+/* 浏览器净化引导：复制过滤清单地址（复用 copyText+toast） */
+const BROWSER_FILTERS_URL = "https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/browser-filters.txt";
+const EASYLIST_CHINA_URL = "https://easylist-downloads.adblockplus.org/easylistchina+easylist.txt";
+async function copyGuideUrl(url, name){
+  const ok = await copyText(url);
+  toast(ok ? name + "地址已复制，粘贴到 uBlock Origin 自定义过滤列表导入"
+           : "复制失败，请长按手动复制：" + url);
+  log((ok ? "已复制" : "复制失败") + name + "地址");
+}
+$("#btnCopyBrowserFilters").onclick = () =>
+  copyGuideUrl(BROWSER_FILTERS_URL, "本模块过滤清单");
+$("#btnCopyEasylistChina").onclick = () =>
+  copyGuideUrl(EASYLIST_CHINA_URL, "EasyList China");
 function confirmSave(name, text){
   const lines = text.split("\n").filter(l => l.trim() && !l.trim().startsWith("#")).length;
   return confirm("确定保存" + name + "吗？共 " + lines + " 条有效行" +
@@ -1927,7 +2309,8 @@ $("#btnSaveSources").onclick = (e) => {
 };
 
 /* 域名测试 */
-$("#btnCheck").onclick = async () => {
+$("#btnCheck").onclick = async (e) => {
+  const checkBtn = e.currentTarget;
   const domain = $("#checkDomain").value.trim().toLowerCase()
     .replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
   const box = $("#checkResult");
@@ -1941,6 +2324,7 @@ $("#btnCheck").onclick = async () => {
     return;
   }
   box.innerHTML = "测试中…";
+  setBtnBusy(checkBtn, true);
   try {
     const r = await ctl("check-domain " + domain);
     if (!r.ok){
@@ -1960,7 +2344,7 @@ $("#btnCheck").onclick = async () => {
         (r.matched ? "（命中 " + r.matched + "）" : ""));
   } catch(e){
     box.innerHTML = '<span class="hit">测试失败</span>：' + esc(e.message || e);
-  } finally { }
+  } finally { setBtnBusy(checkBtn, false); }
 };
 $("#btnAddWhite").onclick = () => {
   if (!lastCheckDomain) return;
@@ -2019,7 +2403,10 @@ function renderCustomList(){
     if (!r || !r.ok){ customLines.push(removed); renderCustomList(); }
   });
 }
-async function loadCustom(){
+let customCacheLoaded = false;
+async function loadCustom(force){
+  if (!force && customCacheLoaded && !editorDirty.custom &&
+      !editorDirty.custom2){ renderCustomList(); return; }
   if (!hasBridge()){
     customLines = ["ads.example.com", "@@good.example.com"];
     $("#customText2").value = customLines.join("\n") + "\n";
@@ -2032,7 +2419,7 @@ async function loadCustom(){
       $("#customText2").value = text;
       $("#customText").value = text;
     }
-    settingsLoaded.custom = true;
+    settingsLoaded.custom = true; customCacheLoaded = true;
     $("#customErr2").style.display = "none";
   } catch(e){
     settingsLoaded.custom = false;
@@ -2048,6 +2435,7 @@ async function saveCustomLines(okMsg){
     customLines.join("\n") + (customLines.length ? "\n" : "");
   const r = await act("set-custom " + b64(text), okMsg || "自定义规则已保存并生效");
   if (r && r.ok){
+    customCacheLoaded = true;
     editorDirty.custom = false; editorDirty.custom2 = false;
     $("#customText2").value = text; $("#customText").value = text;
     renderCustomList();
@@ -2064,9 +2452,9 @@ async function quickAdd(white, btn){
   const line = white ? "@@" + d + "$important" : d;
   if (customLines.some(x => customKey(x) === customKey(line))){
     toast("已有这条规则：" + d); return; }
+  setBtnBusy(btn, true);
   customLines.push(line);
   renderCustomList();  /* 瞬间响应，失败回滚 */
-  setBtnBusy(btn, true);
   let r;
   try { r = await saveCustomLines(white ? "已加白名单并生效" : "已加黑名单并生效"); }
   finally { setBtnBusy(btn, false); }
@@ -2124,7 +2512,10 @@ $("#btnClearCustomSettings").onclick = e => clearCustomRules(e.currentTarget);
 
 $("#btnClearLog").onclick = (e) => {
   if (!confirm("确定清除全部流量日志（含轮转旧文件）吗？")) return;
-  act("clear-log", "日志已清除", {btn:e.currentTarget}).then(() => { $("#logView").textContent = ""; __logText = ""; });
+  act("clear-log", "日志已清除", {btn:e.currentTarget}).then(() => {
+    $("#logView").textContent = ""; __logText = "";
+    if (typeof renderAllowMarks === "function") renderAllowMarks("");
+  });
 };
 /* 日志查看与复制（v3.0 复制日志按钮：一键复制全部日志） */
 let __logText = "";
@@ -2136,19 +2527,99 @@ async function fetchLogText(){
   __logText = text;
   return { text, truncated: !!r.truncated };
 }
+/* 最近放行域名一键标记拦截（v3.3）：解析日志 ALLOW 行，去重取
+   最近 50 个；标记即写入自定义黑名单持久化记忆（后缀匹配，
+   同域名及子域名以后都被拦），复用 customLines/saveCustomLines。 */
+const markedDomains = new Set();
+function parseAllowDomains(text){
+  const seen = new Set(), out = [];
+  const lines = String(text || "").split("\n");
+  for (let i = lines.length - 1; i >= 0 && out.length < 50; i--){
+    const m = lines[i].match(/\bALLOW\s+([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)\b/i);
+    if (!m) continue;
+    const d = m[1].toLowerCase().replace(/\.$/, "");
+    if (seen.has(d)) continue;
+    seen.add(d); out.push(d);
+  }
+  return out;
+}
+function domainAlreadyBlocked(d){
+  return customLines.some(x => {
+    const k = customKey(x);
+    if (k.startsWith("@@")) return false;
+    const plain = k.replace(/^\|\|/, "").replace(/\^.*$/, "");
+    return plain === d || d.endsWith("." + plain);
+  });
+}
+function renderAllowMarks(text){
+  const el = $("#allowMarkList");
+  if (!el) return;
+  const domains = parseAllowDomains(text);
+  if (!domains.length){
+    el.innerHTML = '<p style="color:var(--muted);padding:8px 0">暂无可标记的放行域名。' +
+      '操作步骤：① 首页打开「流量日志」；② 打开出广告的应用复现一次广告；' +
+      '③ 回到这里点「查看日志」，最近放行的域名会出现在这里，逐个标记拦截。' +
+      '日志域名只存本机、不上传。</p>';
+    return;
+  }
+  el.innerHTML = domains.map(d => {
+    const done = markedDomains.has(d) || domainAlreadyBlocked(d);
+    return '<div class="app"><span class="meta"><span class="label">' + esc(d) + '</span>' +
+      '<span class="pkg">' + (done
+        ? "已记忆：以后同域名及子域名都会被拦（误标可在自定义规则删除）"
+        : "最近放行，标记后以后同域名及子域名都被拦") + '</span></span>' +
+      '<button type="button" class="mini-del" data-markblock="' + esc(d) + '"' +
+      (done ? " disabled" : "") + ' aria-label="标记拦截 ' + esc(d) + '">' +
+      (done ? "已记忆" : "标记拦截") + '</button></div>';
+  }).join("");
+  el.querySelectorAll("[data-markblock]").forEach(b =>
+    b.onclick = () => markBlockDomain(b));
+}
+async function markBlockDomain(btn){
+  const d = btn.dataset.markblock;
+  if (!d || markedDomains.has(d)) return;
+  btn.disabled = true; btn.textContent = "标记中…";  /* 点击即反馈 */
+  await loadCustom();
+  if (domainAlreadyBlocked(d)){
+    markedDomains.add(d); renderAllowMarks(__logText);
+    toast("已在自定义黑名单里（或被父域名覆盖）：" + d); return;
+  }
+  if (customLines.some(x => customKey(x) === "@@" + d)){
+    toast(d + " 在白名单里（@@" + d + "），白名单优先；先到自定义规则删掉该白名单行再标记");
+    btn.disabled = false; btn.textContent = "标记拦截";
+    return;
+  }
+  if (!settingsLoaded.custom){
+    toast("自定义规则未读取成功，已禁止保存防误清空");
+    btn.disabled = false; btn.textContent = "标记拦截";
+    return;
+  }
+  customLines.push(d);
+  const r = await saveCustomLines("已标记拦截并记忆：" + d);
+  if (r && r.ok) markedDomains.add(d);
+  else customLines = customLines.filter(x => x !== d);
+  renderAllowMarks(__logText);
+}
 $("#btnViewLog").onclick = async () => {
   const view = $("#logView");
   view.style.display = "block";
-  if (!hasBridge()){ view.textContent = "预览模式：管理器内可查看真实日志。"; return; }
+  if (!hasBridge()){
+    view.textContent = "预览模式：管理器内可查看真实日志。";
+    renderAllowMarks("");
+    return;
+  }
   view.textContent = "读取中…";
   try {
     const { text, truncated } = await fetchLogText();
     view.textContent = (truncated ? "（日志较长，只显示最后 64KB，首行可能不完整）\n" : "") +
       (text || "（日志为空：流量日志未开启或尚无记录）");
     view.scrollTop = view.scrollHeight;
+    await loadCustom();
+    renderAllowMarks(text);
     log("已读取流量日志（" + text.length + " 字符）");
   } catch(e){
     view.textContent = "读取失败：" + (e.message || e);
+    renderAllowMarks("");
   }
 };
 $("#btnCopyLog").onclick = async (e) => {

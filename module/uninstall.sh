@@ -11,21 +11,37 @@ proc_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
 # 杀进程前身份核对（启动时刻相符或 cmdline 含特征串），防 PID
 # 复用误杀无关进程（P2）。
 kill_if_identity() { # pid start feature
-    case "$1" in ''|*[!0-9]*|0|1) return 0 ;; esac
-    kill -0 "$1" 2>/dev/null || return 0
+    target="$1"
+    case "$target" in ''|*[!0-9]*|0|1) return 0 ;; esac
+    kill -0 "$target" 2>/dev/null || return 0
     if [ -n "$2" ]; then
-        cur_ps=$(proc_start "$1")
-        if [ -n "$cur_ps" ] && [ "$cur_ps" != "$2" ]; then return 0; fi
-    elif [ -n "$3" ] && [ -r "/proc/$1/cmdline" ]; then
-        p_cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
+        cur_ps=$(proc_start "$target")
+        # 启动时刻读不到就无法核对身份：宁可不杀（v3.3 收紧，
+        # 旧版读不到照杀，进程刚退出+PID 复用窗口内会误杀）
+        [ -n "$cur_ps" ] && [ "$cur_ps" = "$2" ] || return 0
+    elif [ -n "$3" ] && [ -r "/proc/$target/cmdline" ]; then
+        p_cmd=$(tr '\0' ' ' < "/proc/$target/cmdline" 2>/dev/null)
         case "$p_cmd" in *"$3"*) ;; *) return 0 ;; esac
     fi
-    # 先杀子进程（如同步循环的 sleep），再杀本体
+    # 先杀子进程（如同步循环的 sleep），再杀本体。
+    # stat 第 2 字段 comm 带括号且可含空格/括号，按空格切字段
+    # 会错位：comm 形如 "a b <目标pid> c" 的无关进程曾被误认
+    # 子进程杀掉（v3.3 已复现）。正确解析：取最后一个 ") " 之后
+    # 的字段，依次是 state、ppid。引擎本体绝不顺带杀（双 fork
+    # 后父进程是 init，正常不是同步循环子进程；再核对一道）。
     for d in /proc/[0-9]*/stat; do
-        read -r _pid _comm _state _ppid _rest < "$d" 2>/dev/null
-        [ "$_ppid" = "$1" ] && kill "$_pid" 2>/dev/null
+        line=$(cat "$d" 2>/dev/null) || continue
+        rest=${line##*) }
+        [ "$rest" = "$line" ] && continue
+        set -- $rest
+        [ "${2:-}" = "$target" ] || continue
+        cpid=${d#/proc/}; cpid=${cpid%/stat}
+        case "$cpid" in ''|*[!0-9]*|0|1) continue ;; esac
+        ccomm=$(cat "/proc/$cpid/comm" 2>/dev/null)
+        case "$ccomm" in dns_guard|young_hosts) continue ;; esac
+        kill "$cpid" 2>/dev/null
     done
-    kill "$1" 2>/dev/null
+    kill "$target" 2>/dev/null
 }
 # 先停自启 worker/后台同步循环，再停引擎清链
 : > "$DATA/.sync_loop.stop" 2>/dev/null
@@ -40,12 +56,24 @@ if [ -f "$DATA/.sync_loop.pid" ]; then
 fi
 rm -rf "$DATA/.service_worker.lock.d"
 sh "$MODDIR/ctl.sh" stop >/dev/null 2>&1
-# ctl 停不掉时兜底杀 daemon（身份校验防 pid 复用）
+# ctl 停不掉时兜底杀 daemon（身份校验防 pid 复用）。身份收紧
+# 同 ctl daemon_pid：comm 必须是 dns_guard/young_hosts 且 cmdline
+# 带 --daemon（模块目录名 young_hosts 通配会误认 ctl 进程）。
+# v3.3 引擎只认授权 TERM：先写 desired=off + 停止标记再杀，
+# 否则兜底 TERM 会被引擎当外部误杀忽略。
 epid=$(cat "$DATA/daemon.pid" 2>/dev/null | tr -d ' \r\n')
 case "$epid" in
-    ''|*[!0-9]*) ;;
-    *) ecmd=$(tr '\0' ' ' < "/proc/$epid/cmdline" 2>/dev/null)
-       case "$ecmd" in *young_hosts*|*dns_guard*) kill "$epid" 2>/dev/null ;; esac ;;
+    ''|*[!0-9]*|0|1) ;;
+    *) ecomm=$(cat "/proc/$epid/comm" 2>/dev/null)
+       ecmd=$(tr '\0' ' ' < "/proc/$epid/cmdline" 2>/dev/null)
+       case "$ecomm" in dns_guard|young_hosts)
+           case " $ecmd " in *" --daemon "*)
+               printf 'off\n' > "$DATA/.engine_desired" 2>/dev/null
+               printf '%s %s %s\n' "$$" "$(date +%s)" "$epid" \
+                   > "$DATA/.stop_requested" 2>/dev/null
+               kill "$epid" 2>/dev/null ;;
+           esac ;;
+       esac ;;
 esac
 # 隐私清理：删查询日志与图标缓存，保留配置/自定义规则
 rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"

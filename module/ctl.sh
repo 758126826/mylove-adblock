@@ -9,6 +9,15 @@ export PATH
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 ENGINE="$MODDIR/young_hosts"
 CHAIN="NET_DNS_Q"
+CHAIN_IN="NET_DNS_Q_IN"
+# v3.3 深度净化（模式二，默认关、手动开、按应用）：SNI 只看 TCP 443
+# 连接头几包（connbytes），DoH 只封已知 DoH 专用 IP 的 443，CNAME
+# 靠 CONNMARK 标记深度应用的 DNS 查询、INPUT 链按 connmark 把应答
+# 送同一 NFQUEUE。深度规则全部软失败（模块不支持只丢该项能力，
+# 绝不拖垮 DNS 拦截主链）。
+DEEP_MARK="0x4d4c"
+DOH_IPS4="8.8.8.8 8.8.4.4 1.1.1.1 1.0.0.1 9.9.9.9 149.112.112.112 94.140.14.14 94.140.15.15 208.67.222.222 208.67.220.220 223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53"
+DOH_IPS6="2001:4860:4860::8888 2001:4860:4860::8844 2606:4700:4700::1111 2606:4700:4700::1001 2620:fe::fe 2620:fe::9 2a10:50c0::ad1:ff 2a10:50c0::ad2:ff"
 IPT="${ML_IPTABLES:-iptables}"
 IP6T="${ML_IP6TABLES:-ip6tables}"
 PACKAGES_LIST="${ML_PACKAGES_LIST:-/data/system/packages.list}"
@@ -233,10 +242,18 @@ daemon_pid() {
     kill -0 "$pid" 2>/dev/null || { echo ""; return; }
     if [ -r "/proc/$pid/cmdline" ]; then
         cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
-        case "$cmd" in *young_hosts*|*dns_guard*) echo "$pid"; return ;; esac
         comm=$(cat "/proc/$pid/comm" 2>/dev/null)
-        case "$comm" in dns_guard|young_hosts*) echo "$pid"; return ;; esac
-        echo ""; return
+        # 身份收紧（v3.3）：模块目录名就是 young_hosts，旧版
+        # *young_hosts* 通配会把 ctl.sh/service.sh/update_rules.sh
+        # 进程误认引擎——daemon.pid 陈旧且 PID 被 ctl 进程复用时，
+        # status 的 SIGUSR1 能杀掉无关 ctl 进程（已复现），start
+        # 会误判引擎已在跑而不拉起（已暂停假象）。真引擎特征：
+        # comm=dns_guard（prctl 改名后）或 young_hosts（改名前），
+        # 且 cmdline 带 --daemon 参数。僵尸进程 cmdline 为空，
+        # 不再误认存活（flock 已随退出释放，可正常重新拉起）。
+        case "$comm" in dns_guard|young_hosts) ;; *) echo ""; return ;; esac
+        case " $cmd " in *" --daemon "*) echo "$pid" ;; *) echo "" ;; esac
+        return
     fi
     # 无 /proc 可读时退回 kill -0（Android 正常有 /proc）
     echo "$pid"
@@ -247,13 +264,33 @@ daemon_pid() {
 # 升级时清掉 v1.6 遗留看护进程，避免旧看护继续轮询拉起。
 desired_get() { cat "$DATA/.engine_desired" 2>/dev/null | tr -d ' \r\n'; }
 desired_set() { printf '%s\n' "$1" > "$DATA/.engine_desired" 2>/dev/null; }
+# v3.3 停止授权标记：引擎只认授权 SIGTERM（desired=off 或本标记
+# 匹配），仓外进程误发的 TERM 被忽略并留痕，不再自动关闭。
+# 内容 "<ctl pid> <epoch> <引擎 pid>"，引擎校验发送者=ctl pid、
+# 目标=自身 pid、120 秒内有效。stop 前写、start 时清、引擎启动
+# 时也清陈旧标记。kill 若是外部程序发送者对不上，desired=off
+# 仍放行；最坏 ctl stop 5 秒后 kill -9 兜底，不会停不掉。
+stop_marker_write() { # engine_pid
+    printf '%s %s %s\n' "$$" "$(date +%s)" "$1" \
+        > "$DATA/.stop_requested.tmp.$$" 2>/dev/null \
+        && mv -f "$DATA/.stop_requested.tmp.$$" "$DATA/.stop_requested" 2>/dev/null
+    rm -f "$DATA/.stop_requested.tmp.$$" 2>/dev/null
+}
+stop_marker_clear() { rm -f "$DATA/.stop_requested" 2>/dev/null; }
 watchdog_pid() { echo ""; }
 kill_legacy_watchdog() {
     wpid=$(cat "$DATA/watchdog.pid" 2>/dev/null | tr -d ' \r\n')
     case "$wpid" in ''|*[!0-9]*|0|1) ;;
         *) if [ -r "/proc/$wpid/cmdline" ]; then
                cmd=$(tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null)
-               case "$cmd" in *ctl.sh*watchdog*) kill "$wpid" 2>/dev/null ;; esac
+               comm=$(cat "/proc/$wpid/comm" 2>/dev/null)
+               # 收紧（v3.3）：只认 "ctl.sh watchdog" 相邻参数且
+               # 本体是 shell；旧 *ctl.sh*watchdog* 通配下，cmdline
+               # 里同时出现两词的无关进程（PID 复用）会被误杀。
+               # 引擎 cmdline 不含 ctl.sh，永远不会命中这里。
+               case "$cmd" in *"ctl.sh watchdog"|*"ctl.sh watchdog "*)
+                   case "$comm" in sh|bash|mksh|ash|'') kill "$wpid" 2>/dev/null ;; esac ;;
+               esac
            fi ;;
     esac
     rm -f "$DATA/watchdog.pid" 2>/dev/null
@@ -301,6 +338,19 @@ stack_active() {
     "$1" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null || return 1
     "$1" -w 5 -t mangle -S "$CHAIN" 2>/dev/null | grep -q 'NFQUEUE'
 }
+# 清理深度 CNAME 的 INPUT 跳转与链（软清理：失败不改主链判定，
+# status 的 stack_active 只看 OUTPUT 主链，不受影响）
+remove_input_chain() { # cmd
+    command -v "$1" >/dev/null 2>&1 || return 0
+    i=0
+    while "$1" -w 5 -t mangle -C INPUT -j "$CHAIN_IN" 2>/dev/null; do
+        "$1" -w 5 -t mangle -D INPUT -j "$CHAIN_IN" 2>/dev/null || break
+        i=$((i+1)); [ $i -ge 10 ] && break
+    done
+    "$1" -w 5 -t mangle -F "$CHAIN_IN" 2>/dev/null
+    "$1" -w 5 -t mangle -X "$CHAIN_IN" 2>/dev/null
+    return 0
+}
 ipt_remove() {
     rm -f "$DATA/.quic_cache" 2>/dev/null
     rc=0
@@ -314,26 +364,123 @@ ipt_remove() {
         "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null
         "$cmd" -w 5 -t mangle -X "$CHAIN" 2>/dev/null
         if "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; then rc=1; fi
+        remove_input_chain "$cmd"
     done
     return $rc
 }
-# rule_op op cmd proto dport uid target extra(已校验的固定字符串)
+# rule_op op cmd proto dport uid target extra [chain] [dst] [prematch]
+# v3.3 扩展 chain/dst/prematch（旧调用不传即主链、无目的地址、无额外
+# match，完全兼容）。参数严格校验：chain 只许两条自有链；dst 只许
+# 固定 DoH IP 名单；prematch 只许固定 connbytes/connmark 串；extra
+# 只许 --queue-num N --queue-bypass 或 --set-mark $DEEP_MARK；
+# uid/dport 只许纯数字。任一不合规直接拒绝，绝不拼进 iptables。
 rule_op() {
     op="$1"; cmd="$2"; proto="$3"; dport="$4"; uid="$5"; target="$6"; extra="$7"
-    set -- -w 5 -t mangle "$op" "$CHAIN"
+    chain="${8:-$CHAIN}"; dst="${9:-}"; prematch="${10:-}"
+    case "$op" in -A|-C) ;; *) return 1 ;; esac
+    case "$chain" in "$CHAIN"|"$CHAIN_IN") ;; *) return 1 ;; esac
+    case "$proto" in ''|udp|tcp) ;; *) return 1 ;; esac
+    if [ -n "$proto" ]; then
+        case "$dport" in ''|*[!0-9]*) return 1 ;; esac
+    fi
+    case "$uid" in *[!0-9]*) return 1 ;; esac
+    case "$target" in NFQUEUE|DROP|RETURN|CONNMARK) ;; *) return 1 ;; esac
+    case "$extra" in
+        ''|"--set-mark $DEEP_MARK") ;;
+        --queue-num\ *\ --queue-bypass)
+            qn=${extra#--queue-num }; qn=${qn%% *}
+            case "$qn" in ''|*[!0-9]*) return 1 ;; esac
+            [ "$extra" = "--queue-num $qn --queue-bypass" ] || return 1 ;;
+        *) return 1 ;;
+    esac
+    if [ -n "$dst" ]; then
+        case " $DOH_IPS4 $DOH_IPS6 " in *" $dst "*) ;; *) return 1 ;; esac
+    fi
+    case "$prematch" in
+        ''|"-m connbytes --connbytes 0:8 --connbytes-dir original --connbytes-mode packets"|"-p udp --sport 53 -m connmark --mark $DEEP_MARK"|"-p tcp --sport 53 -m connmark --mark $DEEP_MARK") ;;
+        *) return 1 ;;
+    esac
+    set -- -w 5 -t mangle "$op" "$chain"
     [ -n "$proto" ] && set -- "$@" -p "$proto" --dport "$dport"
+    # shellcheck disable=SC2086
+    [ -n "$prematch" ] && set -- "$@" $prematch
+    [ -n "$dst" ] && set -- "$@" -d "$dst"
     [ -n "$uid" ] && set -- "$@" -m owner --uid-owner "$uid"
     # shellcheck disable=SC2086
     set -- "$@" -j "$target" $extra
     "$cmd" "$@" 2>/dev/null
 }
-add_rule() { # cmd proto dport uid target extra；下发后 -C 复查
+add_rule() { # cmd proto dport uid target extra [chain dst prematch]；下发后 -C 复查
     if rule_op -A "$@" && rule_op -C "$@"; then return 0; fi
     STACK_OK=0
     return 1
 }
-apply_stack() { # cmd -> 0 全条校验通过
-    cmd="$1"
+# 深度规则软失败版：connbytes/connmark 模块不可用只丢该项深度能力，
+# 不置 STACK_OK=0、不触发整链回滚，DNS 拦截照常生效。
+add_rule_soft() { rule_op -A "$@" && rule_op -C "$@"; }
+# v3.3 深度净化规则下发（仅 deep_mode=1 且深度名单非空；逐 uid 含
+# 双开/工作资料变体）。顺序（在主链内）：全局模式放行 RETURN 已在
+# 本函数之前下发，放行应用先退出链、永不进深度处理（这里再按 uid
+# 过滤一层防名单重叠）；深度段在通用 DNS NFQUEUE 之前，CONNMARK
+# 先标记查询、再进 DNS 队列，引擎放行后应答带 connmark 进 INPUT
+# 链查 CNAME。按应用模式深度名单独立：不在拦截名单的深度应用，
+# 查询不进 DNS 队列但仍打标，应答照样查 CNAME。
+apply_deep_rules() { # cmd family(4|6) scope nfq
+    cmd="$1"; family="$2"; scope="$3"; nfq="$4"
+    if [ "$(cfg_bool deep_mode 0)" != "1" ]; then
+        remove_input_chain "$cmd"; return 0
+    fi
+    deep_uids=$(expand_uids "$DATA/deep_apps.txt")
+    if [ -z "$deep_uids" ]; then
+        remove_input_chain "$cmd"; return 0
+    fi
+    if [ "$scope" = "global" ]; then
+        allow_uids=" $(expand_uids "$DATA/allow_apps.txt" | tr '\n' ' ')"
+        filtered=""
+        for uid in $deep_uids; do
+            case "$allow_uids" in *" $uid "*) ;; *) filtered="$filtered $uid" ;; esac
+        done
+        deep_uids="$filtered"
+        if [ -z "$deep_uids" ]; then
+            remove_input_chain "$cmd"; return 0
+        fi
+    fi
+    if [ "$family" = "6" ]; then doh_ips="$DOH_IPS6"; else doh_ips="$DOH_IPS4"; fi
+    # CNAME：INPUT 链（sport 53 + connmark -> 同一 NFQUEUE 队列）。
+    # owner match 只在 OUTPUT 有效，INPUT 侧靠 connmark 归属。
+    if "$cmd" -w 5 -t mangle -N "$CHAIN_IN" 2>/dev/null || \
+       "$cmd" -w 5 -t mangle -F "$CHAIN_IN" 2>/dev/null; then
+        add_rule_soft "$cmd" "" "" "" NFQUEUE "$nfq" "$CHAIN_IN" "" \
+            "-p udp --sport 53 -m connmark --mark $DEEP_MARK"
+        add_rule_soft "$cmd" "" "" "" NFQUEUE "$nfq" "$CHAIN_IN" "" \
+            "-p tcp --sport 53 -m connmark --mark $DEEP_MARK"
+        if ! "$cmd" -w 5 -t mangle -S INPUT 2>/dev/null | grep -q -- "-j $CHAIN_IN"; then
+            "$cmd" -w 5 -t mangle -A INPUT -j "$CHAIN_IN" 2>/dev/null
+        fi
+    fi
+    for uid in $deep_uids; do
+        case "$uid" in ''|*[!0-9]*) continue ;; esac
+        # CNAME 打标（CONNMARK 非终止目标，打标后继续走 DNS 队列）
+        add_rule_soft "$cmd" udp 53 "$uid" CONNMARK "--set-mark $DEEP_MARK"
+        add_rule_soft "$cmd" tcp 53 "$uid" CONNMARK "--set-mark $DEEP_MARK"
+        # SNI：只看连接头 8 包（ClientHello 在头几包），绝不全流量
+        # 进用户态；--queue-bypass 保证引擎不在时 fail-open 不断网。
+        # 必须在 DoH IP DROP 之前：头几包先经引擎判定（命中 DoH IP
+        # 时引擎计数 doh_ip_blocked 并 RST），否则 DROP 先行引擎
+        # 看不到包、不计数也无 RST。
+        add_rule_soft "$cmd" tcp 443 "$uid" NFQUEUE "$nfq" "$CHAIN" "" \
+            "-m connbytes --connbytes 0:8 --connbytes-dir original --connbytes-mode packets"
+        # DoH IP：只封已知 DoH 专用 IP 的 TCP 443；连接头几包已被
+        # 上面队列看过，后续包（connbytes 超出范围）由 DROP 兜底，
+        # 引擎不在时 queue-bypass 放行头几包、DROP 仍封住后续。
+        for ip in $doh_ips; do
+            add_rule_soft "$cmd" tcp 443 "$uid" DROP "" "$CHAIN" "$ip"
+        done
+    done
+    return 0
+}
+apply_stack() { # cmd family(4|6) -> 0 全条校验通过（深度规则软失败不计）
+    cmd="$1"; family="${2:-4}"
     command -v "$cmd" >/dev/null 2>&1 || return 1
     scope=$(cfg_enum scope global global apps)
     quic=$(cfg_bool block_quic 1)
@@ -342,6 +489,17 @@ apply_stack() { # cmd -> 0 全条校验通过
     nfq="--queue-num $q --queue-bypass"
     "$cmd" -w 5 -t mangle -N "$CHAIN" 2>/dev/null || "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null || return 1
     STACK_OK=1
+    # 全局模式放行 RETURN 先行：放行应用退出链，深度段在其后，
+    # 放行应用永不被深度处理（apply_deep_rules 内再过滤一层）。
+    if [ "$scope" != "apps" ]; then
+        for uid in $(expand_uids "$DATA/allow_apps.txt"); do
+            case "$uid" in ''|*[!0-9]*) continue ;; esac
+            add_rule "$cmd" "" "" "$uid" RETURN ""
+        done
+    fi
+    # 深度段在 DNS NFQUEUE 之前（CONNMARK 先打标再进队列）；
+    # 未开启/名单空时顺带清理残留 INPUT 链。全部软失败。
+    apply_deep_rules "$cmd" "$family" "$scope" "$nfq"
     if [ "$scope" = "apps" ]; then
         for uid in $(expand_uids "$DATA/block_apps.txt"); do
             case "$uid" in ''|*[!0-9]*) continue ;; esac
@@ -354,10 +512,6 @@ apply_stack() { # cmd -> 0 全条校验通过
             add_rule "$cmd" tcp 53 "$uid" NFQUEUE "$nfq"
         done
     else
-        for uid in $(expand_uids "$DATA/allow_apps.txt"); do
-            case "$uid" in ''|*[!0-9]*) continue ;; esac
-            add_rule "$cmd" "" "" "$uid" RETURN ""
-        done
         [ "$quic" = "1" ] && add_rule "$cmd" udp 443 "" DROP ""
         if [ "$dot" = "1" ]; then
             add_rule "$cmd" udp 853 "" DROP ""
@@ -379,6 +533,7 @@ apply_stack() { # cmd -> 0 全条校验通过
         done
         "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null
         "$cmd" -w 5 -t mangle -X "$CHAIN" 2>/dev/null
+        remove_input_chain "$cmd"
         return 1
     fi
     return 0
@@ -391,14 +546,21 @@ ipt_apply() {
     # 毫秒级；旧版 remove 后双栈重建空窗大得多。重建后清理
     # 历史重复 OUTPUT 跳转（只留一条）。
     IPT4_OK=0; IPT6_OK=0
-    apply_stack "$IPT" && IPT4_OK=1
-    apply_stack "$IP6T" && IPT6_OK=1
+    apply_stack "$IPT" 4 && IPT4_OK=1
+    apply_stack "$IP6T" 6 && IPT6_OK=1
     for cmd in "$IPT" "$IP6T"; do
         command -v "$cmd" >/dev/null 2>&1 || continue
         jumps=$("$cmd" -w 5 -t mangle -S OUTPUT 2>/dev/null | grep -c -- "-j $CHAIN")
         case "$jumps" in ''|*[!0-9]*) jumps=0 ;; esac
         while [ "$jumps" -gt 1 ]; do
             "$cmd" -w 5 -t mangle -D OUTPUT -j "$CHAIN" 2>/dev/null || break
+            jumps=$((jumps - 1))
+        done
+        # 深度 INPUT 跳转同样去重（只留一条，防应答重复进队列）
+        jumps=$("$cmd" -w 5 -t mangle -S INPUT 2>/dev/null | grep -c -- "-j $CHAIN_IN")
+        case "$jumps" in ''|*[!0-9]*) jumps=0 ;; esac
+        while [ "$jumps" -gt 1 ]; do
+            "$cmd" -w 5 -t mangle -D INPUT -j "$CHAIN_IN" 2>/dev/null || break
             jumps=$((jumps - 1))
         done
     done
@@ -506,7 +668,7 @@ ensure_defaults_inner() {
     fresh=0
     if [ ! -f "$DATA/config.conf" ]; then
         fresh=1
-        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\nblock_doh=1\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
+        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\nblock_doh=1\ntcp_strict=0\nautostart=1\ndeep_mode=0\n' > "$DATA/config.conf"
     fi
     if [ -f "$MODDIR/seed_rules.txt" ]; then
         # v2.2：轻量云规则已同步过（有 manifest-light.state）就保留云版，
@@ -540,6 +702,7 @@ ensure_defaults_inner() {
     ensure_key block_dot 0
     ensure_key block_doh 1
     ensure_key tcp_strict 0
+    ensure_key deep_mode 0
     # v2.6 改名迁移：公众号去广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
     if ! grep -qE '^mp_ad=' "$DATA/config.conf" 2>/dev/null; then
         echo "mp_ad=$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" >> "$DATA/config.conf"
@@ -549,6 +712,7 @@ ensure_defaults_inner() {
     [ -f "$DATA/custom_rules.txt" ] || printf '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n' > "$DATA/custom_rules.txt"
     [ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
     [ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt"
+    [ -f "$DATA/deep_apps.txt" ] || : > "$DATA/deep_apps.txt"
     [ -f "$DATA/sources.conf" ] || cp -f "$MODDIR/sources.conf" "$DATA/sources.conf" 2>/dev/null
     # v2.2 迁移：旧 sources.conf 缺轻量云源则补一行（不覆盖用户改动）
     if [ -f "$DATA/sources.conf" ] && ! grep -q '|manifest-light' "$DATA/sources.conf" 2>/dev/null; then
@@ -568,8 +732,9 @@ ensure_defaults() {
        [ -f "$DATA/rules.txt" ] && [ -f "$DATA/rules_light.txt" ] && \
        [ -f "$DATA/rules_full.txt" ] && [ -f "$DATA/custom_rules.txt" ] && \
        [ -f "$DATA/allow_apps.txt" ] && [ -f "$DATA/block_apps.txt" ] && \
+       [ -f "$DATA/deep_apps.txt" ] && \
        [ -f "$DATA/sources.conf" ] && \
-       [ "$(grep -cE '^(update_network|autostart|profile|mp_ad)=' "$DATA/config.conf" 2>/dev/null)" -ge 4 ]; then
+       [ "$(grep -cE '^(update_network|autostart|profile|mp_ad|deep_mode)=' "$DATA/config.conf" 2>/dev/null)" -ge 5 ]; then
         return 0
     fi
     ensure_defaults_inner
@@ -935,7 +1100,8 @@ status_fields() {
              "$DATA/rules_stats_light.txt" "$DATA/rules_stats.txt" \
              "$DATA/manifest-light.state" "$DATA/manifest.state" \
              "$MODDIR/module.prop" "$DATA/allow_apps.txt" \
-             "$DATA/block_apps.txt" "$DATA/sync_status.txt"; do
+             "$DATA/block_apps.txt" "$DATA/deep_apps.txt" \
+             "$DATA/sync_status.txt"; do
         [ -f "$f" ] && files="$files $f"
     done
     [ -n "$files" ] || return 0
@@ -956,15 +1122,16 @@ status_fields() {
         function put(k, v) { val[k] = clean(v) }
         FILENAME ~ /allow_apps\.txt$/ { if ($0 ~ /./) na++; next }
         FILENAME ~ /block_apps\.txt$/ { if ($0 ~ /./) nb++; next }
+        FILENAME ~ /deep_apps\.txt$/ { if ($0 ~ /./) nd++; next }
         {
             eq = index($0, "="); if (!eq) next
             key = substr($0, 1, eq - 1); v = substr($0, eq + 1)
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
             if (FILENAME ~ /config\.conf$/) {
-                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|mp_ad|tencent_ad|wechat_ad|queue)$/)
+                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|deep_mode|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|mp_ad|tencent_ad|wechat_ad|queue)$/)
                     put("cfg_" key, v)
             } else if (FILENAME ~ /runtime\.state$/) {
-                if (key ~ /^(pid|black|white|queries|blocked|allowed|errors|enobufs|verdict_errors|forge_ok|forge4|forge6|load_error|top|queue|started)$/)
+                if (key ~ /^(pid|black|white|queries|blocked|allowed|errors|enobufs|verdict_errors|forge_ok|forge4|forge6|load_error|top|queue|started|deep_mode|deep_blocked|sni_blocked|cname_blocked|doh_ip_blocked)$/)
                     put("rt_" key, v)
             } else if (FILENAME ~ /rules_stats_light\.txt$/) {
                 if (key ~ /^(updated|package_bytes)$/) put("sl_" key, v)
@@ -983,7 +1150,7 @@ status_fields() {
         }
         END {
             for (k in val) { printf "%s=%s%s%s", k, q, val[k], q; print "" }
-            printf "allow_count=%d\nblock_count=%d\n", na + 0, nb + 0
+            printf "allow_count=%d\nblock_count=%d\ndeep_count=%d\n", na + 0, nb + 0, nd + 0
         }' $files 2>/dev/null
 }
 num_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
@@ -1006,12 +1173,14 @@ cmd_status() {
         [ -n "$pid" ] || running=false
     fi
     cfg_scope=""; cfg_block_quic=""; cfg_block_dot=""; cfg_block_doh=""
-    cfg_tcp_strict=""; cfg_log=""; cfg_log_since=""; cfg_response=""
+    cfg_tcp_strict=""; cfg_deep_mode=""; cfg_log=""; cfg_log_since=""; cfg_response=""
     cfg_profile=""; cfg_update_network=""; cfg_wifi_only=""; cfg_autostart=""
     cfg_ui_style=""; cfg_ui_colors=""; cfg_mp_ad=""; cfg_tencent_ad=""
     cfg_wechat_ad=""; rt_black=""; rt_white=""; rt_queries=""; rt_blocked=""
     rt_allowed=""; rt_errors=""; rt_enobufs=""; rt_verdict_errors=""
     rt_forge_ok=""; rt_forge4=""; rt_forge6=""; rt_load_error=""; rt_top=""; rt_pid=""
+    rt_deep_mode=""; rt_deep_blocked=""; rt_sni_blocked=""
+    rt_cname_blocked=""; rt_doh_ip_blocked=""; deep_count=0
     sl_updated=""; sl_package_bytes=""; sf_updated=""; sf_package_bytes=""
     ml_version=""; mf_version=""; prop_version=""; allow_count=0; block_count=0
     ss_degraded=""; ss_reason=""; ss_unsigned_sources=""; ss_checked_at=""
@@ -1130,7 +1299,7 @@ cmd_status() {
     fi
     prev_avail=false; prev_available && prev_avail=true
     rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
@@ -1147,7 +1316,10 @@ cmd_status() {
         "$(json_escape "$rules_version")" "$prev_avail" "$rolled_back" \
         "$sync_degraded" "$(json_escape "$(printf '%s' "$ss_reason" | head -c 200)")" \
         "$(num_or "$ss_unsigned_sources" 0)" "$pdns_mode" \
-        "$(json_escape "$pdns_host")" "$pdns_blocked" "$scope_empty"
+        "$(json_escape "$pdns_host")" "$pdns_blocked" "$scope_empty" \
+        "$(bool_or "$cfg_deep_mode" 0)" "$(num_or "$deep_count" 0)" \
+        "$(num_or "$rt_deep_blocked" 0)" "$(num_or "$rt_sni_blocked" 0)" \
+        "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -1161,7 +1333,7 @@ launch_engine() {
         tail -c 4096 "$DATA/engine.log" > "$DATA/engine.log.tmp" 2>/dev/null \
             && mv -f "$DATA/engine.log.tmp" "$DATA/engine.log" 2>/dev/null
     fi
-    "$ENGINE" --daemon --data-dir "$DATA" --daemonize 8>&- 9>&- \
+    "$ENGINE" --daemon --data-dir "$DATA" --moddir "$MODDIR" --daemonize 8>&- 9>&- \
         >> "$DATA/engine.log" 2>&1
 }
 wait_ready() { # timeout_s -> 0 ready（严格判定见 engine_ready）
@@ -1176,6 +1348,7 @@ cmd_start() {
     ensure_defaults
     kill_legacy_watchdog
     desired_set on
+    stop_marker_clear
     chmod 755 "$ENGINE" 2>/dev/null
     pid=$(daemon_pid)
     # v1.7：引擎活着但未 ready 时绝不杀（它在进程内退避重试绑定
@@ -1210,6 +1383,7 @@ cmd_stop() {
     ipt_remove
     pid=$(daemon_pid)
     if [ -n "$pid" ]; then
+        stop_marker_write "$pid"
         kill "$pid" 2>/dev/null
         timeout_s="${ML_STOP_TIMEOUT:-5}"
         case "$timeout_s" in ''|*[!0-9]*) timeout_s=5 ;; esac
@@ -1230,6 +1404,7 @@ cmd_stop() {
             echo '{"ok":false,"error":"引擎未能退出"}'; return 1
         fi
     fi
+    stop_marker_clear
     rm -f "$DATA/daemon.ready" "$DATA/daemon.pid"
     # 复查链已清
     if ! ipt_remove; then
@@ -1656,6 +1831,21 @@ case "$1" in
     set-tcp-strict)
         case "$2" in 0|1) ensure_defaults; cfg_set tcp_strict "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
+    set-deep)
+        case "$2" in
+            1) ensure_defaults; cfg_set deep_mode 1
+               out=$(cmd_reload)
+               case "$out" in
+                   *'"ok":true'*)
+                       if [ "$(grep -c . "$DATA/deep_apps.txt" 2>/dev/null)" = "0" ]; then
+                           echo '{"ok":true,"saved":true,"warning":"深度净化已开启，但深度名单为空：当前不会处理任何应用，请到应用页切换到「深度净化名单」勾选要净化的应用并保存"}'
+                       else printf '%s\n' "$out"; fi ;;
+                   *) echo '{"ok":true,"saved":true,"warning":"已保存，但立即生效失败，重启引擎后生效"}' ;;
+               esac ;;
+            0) ensure_defaults; cfg_set deep_mode 0; reload_or_warn ;;
+            *) echo '{"ok":false}'; exit 1 ;;
+        esac
+        ;;
     set-log)
         case "$2" in
             1) ensure_defaults; cfg_set log 1; cfg_set log_since "$(date +%s)"; reload_or_warn ;;
@@ -1673,18 +1863,21 @@ case "$1" in
         pid=$(daemon_pid); [ -n "$pid" ] && kill -USR2 "$pid" 2>/dev/null
         echo '{"ok":true}' ;;
     get-app-lists)
-        # 只返回放行/拦截名单（快）：应用名/图标由 WebUI 原生 API 取
+        # 只返回放行/拦截/深度名单（快）：应用名/图标由 WebUI 原生 API 取
         ensure_defaults
         awk '
-          FNR==NR { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) allow[++na]=$0; next }
-          { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) block[++nb]=$0 }
+          FILENAME==ARGV[1] { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) allow[++na]=$0; next }
+          FILENAME==ARGV[2] { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) block[++nb]=$0; next }
+          { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) deep[++nd]=$0 }
           END {
             printf "{\"allow\":["
             for (i=1;i<=na;i++) printf "%s\"%s\"", (i>1?",":""), allow[i]
             printf "],\"block\":["
             for (i=1;i<=nb;i++) printf "%s\"%s\"", (i>1?",":""), block[i]
+            printf "],\"deep\":["
+            for (i=1;i<=nd;i++) printf "%s\"%s\"", (i>1?",":""), deep[i]
             printf "]}\n"
-          }' "$DATA/allow_apps.txt" "$DATA/block_apps.txt"
+          }' "$DATA/allow_apps.txt" "$DATA/block_apps.txt" "$DATA/deep_apps.txt"
         ;;
     get-apps)
         ensure_defaults
@@ -1700,7 +1893,8 @@ case "$1" in
         cache="$DATA/apps_cache.json"
         cache_key="$DATA/apps_cache.key"
         key=$(stat -c '%Y-%s' "$PACKAGES_LIST" "$DATA/allow_apps.txt" \
-            "$DATA/block_apps.txt" "$META_DIR/apps_meta.tsv" 2>/dev/null | tr '\n' ' ')
+            "$DATA/block_apps.txt" "$DATA/deep_apps.txt" \
+            "$META_DIR/apps_meta.tsv" 2>/dev/null | tr '\n' ' ')
         key="$key|$mstate"
         if [ -f "$cache" ] && [ "$(cat "$cache_key" 2>/dev/null)" = "$key" ]; then
             cat "$cache"
@@ -1726,6 +1920,7 @@ case "$1" in
           FILENAME==ARGV[3] { user[$0]=1; have_user=1; next }
           FILENAME==ARGV[4] { allow[$0]=1; next }
           FILENAME==ARGV[5] { block[$0]=1; next }
+          FILENAME==ARGV[6] { deep[$0]=1; next }
           {
             p=$0
             if (p !~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) next
@@ -1735,18 +1930,20 @@ case "$1" in
             lb = (p in label) ? label[p] : ""
             gsub(/\\/, "\\\\", lb); gsub(/"/, "\\\"", lb)
             gsub(/[\000-\010\013\014\016-\037\177]/, "", lb)
-            printf "%s{\"pkg\":\"%s\",\"label\":\"%s\",\"icon\":\"%s\",\"allow\":%s,\"block\":%s,\"system\":%s}",
+            printf "%s{\"pkg\":\"%s\",\"label\":\"%s\",\"icon\":\"%s\",\"allow\":%s,\"block\":%s,\"deep\":%s,\"system\":%s}",
               (n++ ? "," : "{\"apps\":["), p, lb,
               (p in icon) ? "meta" : "",
               (p in allow) ? "true" : "false",
-              (p in block) ? "true" : "false", sys
+              (p in block) ? "true" : "false",
+              (p in deep) ? "true" : "false", sys
           }
           END {
             if (n) printf "],\"meta_state\":\"%s\"}\n", mstate
             else printf "{\"apps\":[],\"meta_state\":\"%s\"}\n", mstate
           }
         ' "$meta_file" "$icons_file" "$user_file" \
-          "$DATA/allow_apps.txt" "$DATA/block_apps.txt" "$pkgs_file")
+          "$DATA/allow_apps.txt" "$DATA/block_apps.txt" \
+          "$DATA/deep_apps.txt" "$pkgs_file")
         rm -f "$pkgs_file" "$user_file" "$icons_file"
         printf '%s\n' "$out" > "$cache.tmp.$$" && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
         printf '%s' "$key" > "$cache_key" 2>/dev/null
@@ -1793,7 +1990,7 @@ case "$1" in
         ;;
     set-apps)
         ensure_defaults
-        case "$2" in allow) target="$DATA/allow_apps.txt" ;; block) target="$DATA/block_apps.txt" ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in allow) target="$DATA/allow_apps.txt" ;; block) target="$DATA/block_apps.txt" ;; deep) target="$DATA/deep_apps.txt" ;; *) echo '{"ok":false}'; exit 1 ;; esac
         tmp="$DATA/apps.tmp.$$"
         decode_limited "$3" "$tmp"; rc=$?
         if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大或解码失败"}'; exit 1; fi

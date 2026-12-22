@@ -483,19 +483,67 @@ setTimeout(async () => {
   const glassChoice = document.querySelector('.choice.active');
   out.push('choiceOldStyleRestored=' + (glassChoice &&
     getComputedStyle(glassChoice, ':after').content === 'none'));
+  // v3.3 点击延迟修复：pending 中拨回不吞点击、按钮不禁用、
+  // 全量未同步先乐观变色、风格连点 ctl 合并
+  document.querySelector('[data-page="home"]').click(); await sleep(200);
+  window.__slowAct = true;
+  const swq2 = document.querySelector('#swQuic');
+  const qBefore = swq2.checked;
+  const quicCallsBefore = window.__calls.filter(c => c.includes('set-quic')).length;
+  swq2.checked = !qBefore; swq2.dispatchEvent(new Event('change'));
+  swq2.checked = qBefore; swq2.dispatchEvent(new Event('change'));
+  out.push('switchFlipBackSync=' + (swq2.checked === qBefore));
+  window.__slowAct = false;
+  await sleep(6000);
+  out.push('switchFlipBackFinal=' + (swq2.checked === qBefore));
+  out.push('switchFlipBackCtl=' +
+    (window.__calls.filter(c => c.includes('set-quic')).length - quicCallsBefore === 2));
+  const tg = document.querySelector('#btnToggle');
+  const tgBefore = tg.textContent;
+  tg.click(); const tgMid = tg.textContent; tg.click();
+  out.push('toggleBackSync=' + (tg.textContent === tgBefore && tgMid !== tgBefore));
+  out.push('toggleNotDisabledPending=' + !tg.disabled);
+  await sleep(1500);
+  out.push('toggleBackFinal=' + (tg.textContent === tgBefore));
+  window.__slowAct = true;
+  document.querySelector('#scopeApps').click();
+  out.push('scopeOptimisticSync=' + document.querySelector('#scopeApps').classList.contains('active'));
+  out.push('scopeNotDisabledPending=' + !document.querySelector('#scopeApps').disabled);
+  document.querySelector('#scopeGlobal').click();
+  out.push('scopeBackSync=' + document.querySelector('#scopeGlobal').classList.contains('active'));
+  window.__slowAct = false;
+  await sleep(6000);
+  out.push('scopeBackFinal=' + (window.__scope === 'global'));
+  window.__updated = 0; state.updated = 0;
+  state.full_black = state.light_black; state.profile = 'light';
+  renderStatus('');
+  document.querySelector('#profileFull').click();
+  out.push('profileFullOptimisticSync=' +
+    document.querySelector('#profileFull').classList.contains('active'));
+  await waitFor(() => window.__profile === 'full');
+  out.push('profileFullAfterSync=' + (window.__profile === 'full'));
+  document.querySelector('#profileLight').click();
+  await waitFor(() => window.__profile === 'light');
+  const styleCallsBefore = window.__calls.filter(c => c.includes('set-ui-style')).length;
+  for (const st of ['jade','material','miuix','aurora','glass'])
+    document.querySelector('[data-style-opt="' + st + '"]').click();
+  out.push('styleRapidVisualSync=' + (document.documentElement.dataset.style === 'glass'));
+  await sleep(800);
+  out.push('styleRapidCtlCoalesced=' +
+    (window.__calls.filter(c => c.includes('set-ui-style')).length - styleCallsBefore <= 2));
   document.title = 'RESULT ' + out.join(' ');
 }, 100);
 </script></body>'''
 s = s.replace('</body>', test)
 open(sys.argv[2], 'w').write(s)
 PYEOF
-out=$("$CHROME" --no-sandbox --disable-gpu --virtual-time-budget=60000 \
+out=$("$CHROME" --no-sandbox --disable-gpu --virtual-time-budget=180000 \
   --dump-dom "file://$T/webui_test.html" 2>/dev/null | grep -o '<title>[^<]*</title>')
 echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'style_terminal=true' 'style_newspaper=true' 'style_hud=true' 'style_amp=true' 'style_bento=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorNavOnly=true' 'choiceAmbientBadge=true' 'choiceOldStyleRestored=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'style_terminal=true' 'style_newspaper=true' 'style_hud=true' 'style_amp=true' 'style_bento=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorNavOnly=true' 'choiceAmbientBadge=true' 'choiceOldStyleRestored=true' 'switchFlipBackSync=true' 'switchFlipBackFinal=true' 'switchFlipBackCtl=true' 'toggleBackSync=true' 'toggleNotDisabledPending=true' 'toggleBackFinal=true' 'scopeOptimisticSync=true' 'scopeNotDisabledPending=true' 'scopeBackSync=true' 'scopeBackFinal=true' 'profileFullOptimisticSync=true' 'profileFullAfterSync=true' 'styleRapidVisualSync=true' 'styleRapidCtlCoalesced=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.2"
+ui_print "       My Love 去广告 v3.3"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -139,7 +139,8 @@ case "$epid" in
     ''|*[!0-9]*) ;;
     *) if kill -0 "$epid" 2>/dev/null; then
            ecmd=$(tr '\0' ' ' < "/proc/$epid/cmdline" 2>/dev/null)
-           case "$ecmd" in *young_hosts*|*dns_guard*) engine_running=1 ;; esac
+           ecomm=$(cat "/proc/$epid/comm" 2>/dev/null)
+           case "$ecomm" in dns_guard|young_hosts) case "$ecmd" in *--daemon*) engine_running=1 ;; esac ;; esac
        fi ;;
 esac
 if [ "$engine_running" = "0" ]; then

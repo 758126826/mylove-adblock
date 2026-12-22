@@ -3,7 +3,11 @@
  * (NFQUEUE, raw netlink). Single translation unit, no
  * libnetfilter_queue dependency; Ed25519 manifest verification is
  * vendored under src/vendor/ and included below.
- * Only DNS packets (udp/tcp 53, queued by iptables) reach userspace.
+ * DNS packets (udp/tcp 53, queued by iptables) reach userspace;
+ * with deep_mode=1 ctl also queues TCP 443 first packets and
+ * connmarked DNS responses for the v3.3 deep layer (TLS SNI /
+ * known DoH IP / CNAME target checks, all fail-open on parse
+ * failure and fully inert when deep_mode=0).
  * Fail-open everywhere: iptables uses --queue-bypass and queue flag
  * FAIL_OPEN, and any internal failure (forge, parse, verdict) lets
  * the original packet through instead of breaking the network.
@@ -313,6 +317,13 @@ int rules_match(const Rules *r, const char *domain, char *matched, size_t msz) {
 int rules_is_blocked(const Rules *r, const char *domain) {
     return rules_match(r, domain, NULL, 0);
 }
+/* 1 if any whitelist entry (normal or $important) suffix-covers
+ * domain. Used by the CNAME deep check: a whitelisted qname keeps
+ * its whole resolution chain, even through a blocked target. */
+int rules_is_whitelisted(const Rules *r, const char *domain) {
+    return set_suffix_match(&r->white_imp, domain) ||
+           set_suffix_match(&r->white, domain);
+}
 
 /* ---------------- rule line parsing ---------------- */
 typedef struct {
@@ -612,11 +623,17 @@ typedef struct {
                               0 (default): let it through (no stream
                               reassembly; strict can break legit
                               large-EDNS TCP queries, hence opt-in) */
+    int deep_mode;         /* v3.3 deep purification, 0 (default) = off:
+                              TCP 443 SNI / DoH-IP and DNS-response
+                              CNAME checks for deep_apps.txt apps only.
+                              Off = every deep packet accepted uncounted,
+                              exactly the pre-v3.3 behaviour. */
 } Config;
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
     c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
     c->block_dot = 0; c->tcp_strict = 0; c->mp_ad = 1; c->block_doh = 1;
+    c->deep_mode = 0;
 }
 int config_load(Config *c, const char *path) {
     config_defaults(c);
@@ -639,6 +656,7 @@ int config_load(Config *c, const char *path) {
         else if (strcmp(k, "block_dot") == 0) c->block_dot = atoi(v) != 0;
         else if (strcmp(k, "tcp_strict") == 0) c->tcp_strict = atoi(v) != 0;
         else if (strcmp(k, "block_doh") == 0) c->block_doh = atoi(v) != 0;
+        else if (strcmp(k, "deep_mode") == 0) c->deep_mode = atoi(v) != 0;
         else if (strcmp(k, "mp_ad") == 0 || strcmp(k, "tencent_ad") == 0 || strcmp(k, "wechat_ad") == 0) c->mp_ad = atoi(v) != 0;
         /* unknown keys are tolerated (script layer owns e.g. wifi_only) */
     }
@@ -818,7 +836,8 @@ int dns_query_is_standard(const uint8_t *buf, size_t len, uint16_t qclass) {
 }
 /* v3.1 P2: qname bytes come straight off the wire and may contain
  * newlines/control characters; writing them raw to dns.log lets a
- * crafted query forge log lines. Keep [a-z0-9._-], replace the
+ * crafted query forge log lines. Keep [a-z0-9._:-] (colon so a
+ * deep-mode DoH IPv6 literal stays readable), replace the
  * rest with '?'. Returns out. */
 char *sanitize_log_domain(const char *in, char *out, size_t outsz) {
     if (!out || outsz == 0) return out;
@@ -828,7 +847,7 @@ char *sanitize_log_domain(const char *in, char *out, size_t outsz) {
             unsigned char c = (unsigned char)in[i];
             out[i] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                       (c >= '0' && c <= '9') ||
-                      c == '.' || c == '_' || c == '-') ? (char)c : '?';
+                      c == '.' || c == '_' || c == '-' || c == ':') ? (char)c : '?';
         }
     }
     out[i] = 0;
@@ -1168,6 +1187,291 @@ size_t build_tcp_rst_v6(const PacketInfo *pi, uint8_t *out, size_t outsz) {
     return 20;
 }
 
+/* ---------------- v3.3 deep purification parsers ----------------
+ * Three fail-open checks for deep-listed apps only (ctl queues the
+ * packets; the daemon handlers below gate on deep_mode + deep UID
+ * list). Every parser is strict-bounds: truncated, segmented,
+ * malformed or unrecognised input is let through uncounted --
+ * 宁可漏拦，不断网。No stream reassembly anywhere. */
+
+/* Parse a TLS ClientHello (single record, as carried in one TCP
+ * segment) and extract the SNI host_name, normalised (lowercase,
+ * trailing dot stripped) into out.
+ * Returns 1 = SNI found, 0 = well-formed ClientHello without a
+ * usable SNI (no server_name extension, no host_name entry, or
+ * ECH present -- the outer SNI of an ECH hello is a cover name
+ * and must not be judged), -1 = not a ClientHello / truncated /
+ * segmented / malformed. Callers let 0 and -1 through. */
+int tls_parse_sni(const uint8_t *buf, size_t len, char *out, size_t outsz) {
+    if (out && outsz) out[0] = 0;
+    if (!buf || !out || outsz < 4) return -1;
+    if (len < 5) return -1;
+    if (buf[0] != 22 || buf[1] != 3 || buf[2] > 4) return -1; /* handshake record */
+    size_t rec_len = ((size_t)buf[3] << 8) | buf[4];
+    if (rec_len < 4 || rec_len > len - 5) return -1; /* fragmented/truncated */
+    const uint8_t *hs = buf + 5;
+    if (hs[0] != 1) return -1; /* not ClientHello */
+    size_t hs_len = ((size_t)hs[1] << 16) | ((size_t)hs[2] << 8) | hs[3];
+    if (hs_len > rec_len - 4) return -1;
+    const uint8_t *p = hs + 4;
+    const uint8_t *end = p + hs_len;
+    if (end - p < 34) return -1;          /* legacy version + random */
+    p += 34;
+    if (end - p < 1) return -1;
+    size_t sid_len = p[0]; p++;
+    if (sid_len > 32 || (size_t)(end - p) < sid_len) return -1;
+    p += sid_len;
+    if (end - p < 2) return -1;
+    size_t cs_len = ((size_t)p[0] << 8) | p[1]; p += 2;
+    if (cs_len < 2 || (cs_len & 1) || (size_t)(end - p) < cs_len) return -1;
+    p += cs_len;
+    if (end - p < 1) return -1;
+    size_t comp_len = p[0]; p++;
+    if (comp_len < 1 || (size_t)(end - p) < comp_len) return -1;
+    p += comp_len;
+    if (p == end) return 0;               /* no extensions: no SNI */
+    if (end - p < 2) return -1;
+    size_t ext_total = ((size_t)p[0] << 8) | p[1]; p += 2;
+    if (ext_total != (size_t)(end - p)) return -1;
+    int seen_sni = 0, seen_ech = 0;
+    char sni[MAX_DOMAIN + 1] = "";
+    while (p < end) {
+        if (end - p < 4) return -1;
+        unsigned type = ((unsigned)p[0] << 8) | p[1];
+        size_t elen = ((size_t)p[2] << 8) | p[3];
+        p += 4;
+        if ((size_t)(end - p) < elen) return -1;
+        const uint8_t *edata = p;
+        p += elen;
+        if (type == 0xfe0d) {             /* encrypted_client_hello */
+            seen_ech = 1;
+        } else if (type == 0) {           /* server_name */
+            if (seen_sni) return -1;      /* duplicate extension */
+            seen_sni = 1;
+            if (elen < 2) return -1;
+            size_t list_len = ((size_t)edata[0] << 8) | edata[1];
+            if (list_len != elen - 2) return -1;
+            const uint8_t *q = edata + 2;
+            const uint8_t *qend = edata + elen;
+            int seen_host = 0;
+            while (q < qend) {
+                if (qend - q < 3) return -1;
+                unsigned ntype = q[0];
+                size_t nlen = ((size_t)q[1] << 8) | q[2];
+                q += 3;
+                if ((size_t)(qend - q) < nlen) return -1;
+                if (ntype == 0) {         /* host_name */
+                    if (seen_host) return -1;
+                    seen_host = 1;
+                    if (nlen == 0 || nlen > MAX_DOMAIN) return -1;
+                    if (memchr(q, 0, nlen)) return -1;
+                    char raw[MAX_DOMAIN + 1];
+                    memcpy(raw, q, nlen); raw[nlen] = 0;
+                    if (!normalize_domain(raw, sni, sizeof(sni))) return -1;
+                }
+                q += nlen;
+            }
+        }
+    }
+    if (seen_ech) return 0;               /* ECH: never judge outer SNI */
+    if (!seen_sni || !sni[0]) return 0;
+    if (strlen(sni) >= outsz) return -1;
+    strcpy(out, sni);
+    return 1;
+}
+/* SNI deep decision: 1 if the ClientHello SNI hits the rule set
+ * (including the mp/DoH built-in domains, which live in the same
+ * Rules). sni/matched (if given) receive the parsed name and the
+ * winning rule. No SNI / ECH / malformed -> 0 (let through). */
+int deep_sni_blocked(const Rules *r, const uint8_t *payload, size_t len,
+                     char *sni, size_t sni_sz, char *matched, size_t msz) {
+    if (sni && sni_sz) sni[0] = 0;
+    if (matched && msz) matched[0] = 0;
+    char name[MAX_DOMAIN + 1];
+    if (tls_parse_sni(payload, len, name, sizeof(name)) != 1) return 0;
+    if (sni && sni_sz) snprintf(sni, sni_sz, "%s", name);
+    return rules_match(r, name, matched, msz);
+}
+
+/* Known public DoH providers' dedicated anycast IPs. TCP 443 to
+ * one of these from a deep-listed app is a hardcoded-IP DoH
+ * bypass (the hostname list cannot see it). Only these dedicated
+ * DNS IPs are listed -- never shared CDN addresses -- so blocking
+ * them cannot take out ordinary HTTPS content. The same IPs also
+ * serve plain DNS on 53; only the 443 path is judged here. */
+static const char *const DOH_IPS_V4[] = {
+    "8.8.8.8", "8.8.4.4",                 /* Google */
+    "1.1.1.1", "1.0.0.1",                 /* Cloudflare */
+    "9.9.9.9", "149.112.112.112",         /* Quad9 */
+    "94.140.14.14", "94.140.15.15",       /* AdGuard */
+    "208.67.222.222", "208.67.220.220",   /* OpenDNS */
+    "223.5.5.5", "223.6.6.6",             /* AliDNS */
+    "1.12.12.12", "120.53.53.53",         /* DNSPod */
+};
+static const char *const DOH_IPS_V6[] = {
+    "2001:4860:4860::8888", "2001:4860:4860::8844",   /* Google */
+    "2606:4700:4700::1111", "2606:4700:4700::1001",   /* Cloudflare */
+    "2620:fe::fe", "2620:fe::fe:9",                   /* Quad9 */
+    "2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff",         /* AdGuard */
+};
+/* 1 if the packet's destination is a known DoH IP above. */
+int doh_ip_match(const PacketInfo *pi) {
+    if (!pi) return 0;
+    if (pi->version == 4) {
+        for (size_t i = 0; i < sizeof(DOH_IPS_V4) / sizeof(*DOH_IPS_V4); i++) {
+            struct in_addr a;
+            if (inet_pton(AF_INET, DOH_IPS_V4[i], &a) == 1 &&
+                memcmp(&a, &pi->dst4, 4) == 0) return 1;
+        }
+        return 0;
+    }
+    if (pi->version == 6) {
+        for (size_t i = 0; i < sizeof(DOH_IPS_V6) / sizeof(*DOH_IPS_V6); i++) {
+            struct in6_addr a;
+            if (inet_pton(AF_INET6, DOH_IPS_V6[i], &a) == 1 &&
+                memcmp(&a, &pi->dst6, 16) == 0) return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* Parse one DNS name at pos, following compression pointers.
+ * Sequential bytes (before the first pointer) must stay inside
+ * [pos, wire_limit); pointer targets may land anywhere in the
+ * message. Output is lowercased, dot-joined, no trailing dot
+ * (root name -> ""). *next receives the offset just past the
+ * name's wire form at pos. Strict bounds, reserved label types
+ * rejected, pointer loops capped by jump count + output length.
+ * Returns 1 on success, 0 on any malformation. */
+static int dns_name_parse(const uint8_t *buf, size_t len, size_t pos,
+                          size_t wire_limit, char *out, size_t outsz,
+                          size_t *next) {
+    if (!buf || !out || outsz < 2 || wire_limit > len || pos >= wire_limit)
+        return 0;
+    size_t out_len = 0, cur = pos, limit = wire_limit, after = 0;
+    int jumped = 0, jumps = 0;
+    out[0] = 0;
+    while (1) {
+        if (cur >= limit) return 0;
+        uint8_t lab = buf[cur];
+        if (lab == 0) {
+            if (!jumped) after = cur + 1;
+            break;
+        }
+        if ((lab & 0xc0) == 0xc0) {       /* compression pointer */
+            if (cur + 2 > limit) return 0;
+            size_t target = ((size_t)(lab & 0x3f) << 8) | buf[cur + 1];
+            if (!jumped) { after = cur + 2; jumped = 1; }
+            if (target >= len) return 0;
+            if (++jumps > 16) return 0;   /* pointer loop */
+            cur = target;
+            limit = len;
+            continue;
+        }
+        if (lab & 0xc0) return 0;         /* reserved label type */
+        if (cur + 1 + lab > limit) return 0;
+        if (out_len > 0) {
+            if (out_len + 1 >= outsz) return 0;
+            out[out_len++] = '.';
+        }
+        if (out_len + lab >= outsz) return 0;
+        for (int i = 0; i < lab; i++)
+            out[out_len++] = (char)tolower(buf[cur + 1 + i]);
+        if (out_len > MAX_DOMAIN) return 0;
+        cur += 1 + lab;
+    }
+    out[out_len] = 0;
+    if (next) *next = after;
+    return 1;
+}
+#define DNS_CNAME_MAX_TARGETS 32
+typedef struct {
+    char qname[MAX_DOMAIN + 1];           /* first question, "" if none/root */
+    char targets[DNS_CNAME_MAX_TARGETS][MAX_DOMAIN + 1];
+    int target_count;                     /* stored targets (<= MAX) */
+} DnsCnameInfo;
+/* Extract the question name and every answer-section CNAME target
+ * from a DNS response (QR=1, opcode QUERY). Authority/additional
+ * sections are not judged and not required to parse. Returns the
+ * number of stored targets (>= 0; further CNAMEs past the cap are
+ * still bounds-checked but not stored), or -1 if the message is
+ * not a response or anything in the question/answer sections is
+ * malformed -- callers let -1 through untouched. */
+int dns_response_cname_targets(const uint8_t *buf, size_t len,
+                               DnsCnameInfo *info) {
+    if (!buf || !info) return -1;
+    memset(info, 0, sizeof(*info));
+    if (len < 12) return -1;
+    uint16_t flags = ((uint16_t)buf[2] << 8) | buf[3];
+    if (!(flags & 0x8000)) return -1;             /* QR: query, not response */
+    if ((flags >> 11) & 0x0f) return -1;          /* opcode != QUERY */
+    uint16_t qd = ((uint16_t)buf[4] << 8) | buf[5];
+    uint16_t an = ((uint16_t)buf[6] << 8) | buf[7];
+    size_t pos = 12;
+    for (int i = 0; i < qd; i++) {
+        char name[MAX_DOMAIN + 1];
+        size_t next;
+        if (!dns_name_parse(buf, len, pos, len, name, sizeof(name), &next))
+            return -1;
+        if (i == 0) snprintf(info->qname, sizeof(info->qname), "%s", name);
+        if (next + 4 > len) return -1;
+        pos = next + 4;                           /* qtype + qclass */
+    }
+    for (int i = 0; i < an; i++) {
+        char owner[MAX_DOMAIN + 1];
+        size_t next;
+        if (!dns_name_parse(buf, len, pos, len, owner, sizeof(owner), &next))
+            return -1;
+        pos = next;
+        if (pos + 10 > len) return -1;
+        uint16_t type = ((uint16_t)buf[pos] << 8) | buf[pos + 1];
+        uint16_t rdlen = ((uint16_t)buf[pos + 8] << 8) | buf[pos + 9];
+        size_t rdata = pos + 10;
+        if (rdlen > len - rdata) return -1;
+        if (type == 5) {                          /* CNAME */
+            if (rdlen == 0) return -1;
+            char target[MAX_DOMAIN + 1];
+            size_t tnext;
+            if (!dns_name_parse(buf, len, rdata, rdata + rdlen,
+                                target, sizeof(target), &tnext))
+                return -1;
+            if (tnext != rdata + rdlen) return -1; /* rdata is exactly the name */
+            if (target[0] && info->target_count < DNS_CNAME_MAX_TARGETS) {
+                snprintf(info->targets[info->target_count],
+                         sizeof(info->targets[0]), "%s", target);
+                info->target_count++;
+            }
+        }
+        pos = rdata + rdlen;
+    }
+    return info->target_count;
+}
+/* CNAME deep decision: 1 if any answer CNAME target hits the rule
+ * set and the qname is not whitelist-covered (a whitelisted qname
+ * keeps its whole chain). target/matched (if given) receive the
+ * first blocked target and the winning rule. Malformed response
+ * or no CNAME -> 0 (let through). */
+int deep_cname_blocked(const Rules *r, const uint8_t *dns, size_t len,
+                       char *target, size_t tsz, char *matched, size_t msz) {
+    if (target && tsz) target[0] = 0;
+    if (matched && msz) matched[0] = 0;
+    /* ~8.6KB: BSS, not stack (v1.9 stack lesson); packet path is
+     * single-threaded. */
+    static DnsCnameInfo info;
+    int n = dns_response_cname_targets(dns, len, &info);
+    if (n <= 0) return 0;
+    if (info.qname[0] && rules_is_whitelisted(r, info.qname)) return 0;
+    for (int i = 0; i < n; i++) {
+        if (rules_match(r, info.targets[i], matched, msz)) {
+            if (target && tsz) snprintf(target, tsz, "%s", info.targets[i]);
+            return 1;
+        }
+    }
+    if (matched && msz) matched[0] = 0;
+    return 0;
+}
+
 /* ---------------- daemon ---------------- */
 /* Top blocked-rule counter (bounded hash table, no deletions) */
 #define TOP_CAP 4096
@@ -1239,10 +1543,13 @@ typedef struct {
     int load_error;          /* last load/reload failed (old kept) */
     int bound_queue;         /* queue actually bound at startup */
     UidList allow_uids, block_uids;
+    UidList deep_uids;       /* v3.3 deep_apps.txt (package/UID per line) */
     Cache cache;
     TopTable top;
     int nl_sock, raw4, raw6, raw6tcp; /* raw6tcp: forged TCP RST over IPv6 */
     long stat_queries, stat_blocked, stat_allowed, stat_errors;
+    long stat_deep_blocked, stat_sni_blocked, stat_cname_blocked,
+         stat_doh_ip_blocked; /* v3.3 deep counters (deep = sum of the three) */
     long stat_enobufs, stat_verdict_errors;
     int verdict_fail_streak; /* consecutive verdict send failures */
     int nl_broken;           /* verdicts keep failing: main loop rebuilds
@@ -1261,6 +1568,59 @@ typedef struct {
 
 static volatile sig_atomic_t g_reload = 0, g_stop = 0, g_stats = 0;
 static volatile sig_atomic_t g_stop_sig = 0;
+/* v3.3 SIGTERM 来源鉴别（真机 v3.1 引擎自动关闭根因修复）：
+ * 证据：engine.exit reason=signal-stop SIGTERM、desired=on、无看护，
+ * 两次 start 后又被 TERM 杀掉。仓内所有 kill 引擎路径（ctl stop 先写
+ * desired=off、kill_legacy_watchdog 只认 ctl.sh watchdog、uninstall、
+ * update_rules 只杀下载子进程）都解释不了 desired=on 时的 SIGTERM，
+ * 发送者只能是仓外进程（系统/管理器进程组回收、电池管理、其它 root
+ * 工具误杀等），且旧 handler 不记发送者，无据可查。Young 拒绝看护
+ * 拉起（耗电），故引擎自证+自愈：SA_SIGINFO 记录 si_pid/si_uid/
+ * si_code；daemonize 后只认「授权停止」——desired=off（ctl stop 先
+ * 写）、.stop_requested 标记（ctl/uninstall 写，含发送者 pid+时刻+
+ * 目标引擎 pid，120 秒内有效）、模块 disable/remove 存在、发送者
+ * 为 init/内核（关机）、或 120 秒内连发 3 次（人/系统坚持停止）。
+ * 未授权 TERM 忽略并留痕（stderr 立即一行 + engine.signal.log 含
+ * 发送者 comm/cmdline + runtime.state 计数），引擎继续运行不靠
+ * 轮询拉起。救砖不受影响：kill -9 永远有效、安全模式禁用模块后
+ * 引擎根本不启动、连发 3 次 TERM 放行、ctl stop 正常放行。
+ * 前台（非 daemonize，测试/调试）不鉴别，Ctrl-C 照常停。 */
+static volatile sig_atomic_t g_daemonized = 0;
+static volatile sig_atomic_t g_term_sender_pid = 0;
+static volatile sig_atomic_t g_term_sender_uid = -1;
+static volatile sig_atomic_t g_term_sender_code = 0;
+static volatile sig_atomic_t g_term_ignored = 0;
+static volatile sig_atomic_t g_term_ignored_pending = 0;
+static volatile sig_atomic_t g_last_ignored_pid = 0;
+static volatile sig_atomic_t g_last_ignored_uid = -1;
+static volatile sig_atomic_t g_last_ignored_code = 0;
+static volatile sig_atomic_t g_last_ignored_sig = 0;
+static volatile long g_last_ignored_at = 0;
+static volatile sig_atomic_t g_unauth_count = 0;
+static volatile long g_unauth_first_at = 0;
+static char g_desired_path[640] = "";
+static char g_stop_marker_path[640] = "";
+static char g_disable_path[640] = "";
+static char g_remove_path[640] = "";
+/* 纯判定（可单测）：返回 1 放行退出、0 忽略。未授权计数窗口
+ * 120 秒内累计 3 次放行；窗口过期重新计数，周期性误杀（如每
+ * 十几分钟一次）永远凑不满，不会被误杀源磨死。 */
+static int term_stop_authorized(int daemonized, long sender_pid,
+                                int desired_off, int marker_match,
+                                int module_disabled, long now,
+                                int *unauth_count, long *unauth_first_at) {
+    if (!daemonized) return 1;
+    if (sender_pid <= 1) return 1; /* init 关机 / 内核发送 */
+    if (desired_off || marker_match || module_disabled) return 1;
+    if (*unauth_count == 0 || now < *unauth_first_at ||
+        now - *unauth_first_at > 120) {
+        *unauth_count = 1;
+        *unauth_first_at = now;
+    } else {
+        (*unauth_count)++;
+    }
+    return *unauth_count >= 3;
+}
 static char g_data_dir[512] = "";
 static time_t g_started_at = 0;
 static char g_exit_reason[256] = "";
@@ -1384,7 +1744,7 @@ static void write_engine_exit_ex(const char *reason, int sig,
         cpath[cn] = 0;
         crash_count = bump_crash_count_file(cpath);
     }
-    char buf[1024]; size_t n = 0;
+    char buf[1536]; size_t n = 0;
     n += fmt_str(buf + n, "pid="); n += fmt_long(buf + n, (long long)getpid());
     n += fmt_str(buf + n, "\nstarted="); n += fmt_long(buf + n, (long long)g_started_at);
     n += fmt_str(buf + n, "\nreason="); n += fmt_str(buf + n, reason ? reason : "?");
@@ -1404,6 +1764,15 @@ static void write_engine_exit_ex(const char *reason, int sig,
     n += fmt_str(buf + n, "\nblocked="); n += fmt_long(buf + n, g_pkt_blocked);
     n += fmt_str(buf + n, "\nallowed="); n += fmt_long(buf + n, g_pkt_allowed);
     n += fmt_str(buf + n, "\ncrash_count="); n += fmt_long(buf + n, crash_count);
+    /* v3.3：停止信号发送者自证（siginfo），未授权 TERM 忽略计数。
+     * 下次再被外部杀，诊断区直接能看到是谁发的。 */
+    n += fmt_str(buf + n, "\nterm_sender_pid="); n += fmt_long(buf + n, (int)g_term_sender_pid);
+    n += fmt_str(buf + n, "\nterm_sender_uid="); n += fmt_long(buf + n, (int)g_term_sender_uid);
+    n += fmt_str(buf + n, "\nterm_sender_code="); n += fmt_long(buf + n, (int)g_term_sender_code);
+    n += fmt_str(buf + n, "\nterm_ignored_count="); n += fmt_long(buf + n, (int)g_term_ignored);
+    n += fmt_str(buf + n, "\nlast_ignored_pid="); n += fmt_long(buf + n, (int)g_last_ignored_pid);
+    n += fmt_str(buf + n, "\nlast_ignored_uid="); n += fmt_long(buf + n, (int)g_last_ignored_uid);
+    n += fmt_str(buf + n, "\nlast_ignored_at="); n += fmt_long(buf + n, g_last_ignored_at);
     n += fmt_str(buf + n, "\n");
     if (n > sizeof(buf)) n = sizeof(buf);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -1428,10 +1797,106 @@ static void on_crash_signal(int sig, siginfo_t *info, void *uctx) {
  * 5s 超时兜底，功能不降级。 */
 static volatile sig_atomic_t g_sigpipe_w = -1;
 static int g_sigpipe_r = -1;
-static void on_signal(int sig) {
+/* handler 内只用 async-signal-safe 调用（open/read/close/access/
+ * time/write/getpid 均在 POSIX 名单内）；单线程无锁，被打断代码
+ * 不持有这些文件状态。判定在 handler 内完成，未授权 TERM 根本
+ * 不置 g_stop，所有既有退出/重试路径无需改动。 */
+static int sig_read_small(const char *path, char *buf, size_t cap) {
+    if (!path || !path[0] || cap < 2) return -1;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, buf, cap - 1);
+    close(fd);
+    if (n < 0) return -1;
+    buf[n] = 0;
+    return (int)n;
+}
+static int sig_desired_is_off(void) {
+    char buf[32];
+    if (sig_read_small(g_desired_path, buf, sizeof(buf)) < 0) return 0;
+    return buf[0] == 'o' && buf[1] == 'f' && buf[2] == 'f' &&
+           (buf[3] == 0 || buf[3] == '\n' || buf[3] == '\r' ||
+            buf[3] == ' ' || buf[3] == '\t');
+}
+static long sig_parse_long(const char *s, size_t len, size_t *pos) {
+    size_t i = *pos;
+    while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' ||
+                       s[i] == '\r')) i++;
+    long v = 0; int any = 0, neg = 0;
+    if (i < len && s[i] == '-') { neg = 1; i++; }
+    while (i < len && s[i] >= '0' && s[i] <= '9') {
+        v = v * 10 + (s[i] - '0'); any = 1; i++;
+    }
+    *pos = i;
+    return any ? (neg ? -v : v) : -1;
+}
+/* .stop_requested 内容："<发送者pid> <epoch秒> <目标引擎pid>"。
+ * 三者全对且 120 秒内才算数：陈旧标记、上一实例标记、PID 复用
+ * 都冒充不了。ctl 的 kill 是 shell 内建时发送者=ctl pid；若是
+ * 外部 kill 程序发送者对不上，desired=off 仍放行（双保险）。 */
+static int sig_stop_marker_matches(long sender_pid, long now) {
+    char buf[96];
+    int n = sig_read_small(g_stop_marker_path, buf, sizeof(buf));
+    if (n <= 0) return 0;
+    size_t pos = 0;
+    long ctl_pid = sig_parse_long(buf, (size_t)n, &pos);
+    long epoch = sig_parse_long(buf, (size_t)n, &pos);
+    long engine_pid = sig_parse_long(buf, (size_t)n, &pos);
+    if (ctl_pid <= 1 || epoch <= 0 || engine_pid <= 1) return 0;
+    if (ctl_pid != sender_pid) return 0;
+    if (engine_pid != (long)getpid()) return 0;
+    return now >= epoch && now - epoch <= 120;
+}
+static int sig_module_disabled(void) {
+    if (g_disable_path[0] && access(g_disable_path, F_OK) == 0) return 1;
+    if (g_remove_path[0] && access(g_remove_path, F_OK) == 0) return 1;
+    return 0;
+}
+static void on_signal_info(int sig, siginfo_t *info, void *uctx) {
+    (void)uctx;
     if (sig == SIGUSR2) g_reload = 1;
     else if (sig == SIGUSR1) g_stats = 1;
-    else { g_stop_sig = sig; g_stop = 1; }
+    else { /* SIGTERM / SIGINT：先鉴别来源，未授权忽略并留痕 */
+        long spid = info ? (long)info->si_pid : 0;
+        long suid = info ? (long)info->si_uid : -1;
+        int scode = info ? info->si_code : 0;
+        long now = (long)time(NULL);
+        int uc = (int)g_unauth_count;
+        long uf = g_unauth_first_at;
+        int auth = term_stop_authorized((int)g_daemonized, spid,
+                                        sig_desired_is_off(),
+                                        sig_stop_marker_matches(spid, now),
+                                        sig_module_disabled(), now,
+                                        &uc, &uf);
+        g_unauth_count = uc;
+        g_unauth_first_at = uf;
+        if (auth) {
+            g_term_sender_pid = (sig_atomic_t)spid;
+            g_term_sender_uid = (sig_atomic_t)suid;
+            g_term_sender_code = scode;
+            g_stop_sig = sig;
+            g_stop = 1;
+        } else {
+            g_term_ignored++;
+            g_term_ignored_pending = 1;
+            g_last_ignored_pid = (sig_atomic_t)spid;
+            g_last_ignored_uid = (sig_atomic_t)suid;
+            g_last_ignored_code = scode;
+            g_last_ignored_sig = sig;
+            g_last_ignored_at = now;
+            /* stderr 立即留痕（ctl 重定向到 engine.log）：主循环
+             * 稍后补写含发送者 comm/cmdline 的 engine.signal.log */
+            char buf[224]; size_t n = 0;
+            n += fmt_str(buf + n, "young_hosts: ignored unauthorized ");
+            n += fmt_str(buf + n, sig_name(sig));
+            n += fmt_str(buf + n, " from pid="); n += fmt_long(buf + n, spid);
+            n += fmt_str(buf + n, " uid="); n += fmt_long(buf + n, suid);
+            n += fmt_str(buf + n, " code="); n += fmt_long(buf + n, scode);
+            n += fmt_str(buf + n, " count="); n += fmt_long(buf + n, (int)g_term_ignored);
+            n += fmt_str(buf + n, " (desired=on, no stop marker; engine keeps running)\n");
+            if (write(STDERR_FILENO, buf, n) < 0) {}
+        }
+    }
     if (g_sigpipe_w >= 0) {
         char b = (char)sig;
         ssize_t r = write((int)g_sigpipe_w, &b, 1);
@@ -1480,7 +1945,10 @@ static void daemon_write_state(Daemon *d) {
     fprintf(f, "pid=%ld\nstarted=%lld\nversion=%s\nblack=%zu\nwhite=%zu\nqueries=%ld\n"
                "blocked=%ld\nallowed=%ld\nerrors=%ld\nscope=%s\nblock_quic=%d\nlog=%d\n"
                "profile=%s\nblock_dot=%d\ntcp_strict=%d\nforge_ok=%d\nforge4=%d\nforge6=%d\nqueue=%d\nload_error=%d\n"
-               "enobufs=%ld\nverdict_errors=%ld\ncrash_count=%ld\ntop=%s\n",
+               "enobufs=%ld\nverdict_errors=%ld\ncrash_count=%ld\n"
+               "deep_mode=%d\ndeep_blocked=%ld\nsni_blocked=%ld\n"
+               "cname_blocked=%ld\ndoh_ip_blocked=%ld\n"
+               "term_ignored=%ld\nlast_term_pid=%ld\ntop=%s\n",
             (long)getpid(), (long long)d->started, ML_VERSION,
             rules_black_count(&d->rules), rules_white_count(&d->rules),
             d->stat_queries, d->stat_blocked, d->stat_allowed, d->stat_errors,
@@ -1489,7 +1957,10 @@ static void daemon_write_state(Daemon *d) {
             d->cfg.block_dot, d->cfg.tcp_strict,
             daemon_forge_ok(d), d->raw4 >= 0, d->raw6 >= 0, d->bound_queue, d->load_error,
             d->stat_enobufs, d->stat_verdict_errors,
-            read_crash_count_file(cpath), top);
+            read_crash_count_file(cpath),
+            d->cfg.deep_mode, d->stat_deep_blocked, d->stat_sni_blocked,
+            d->stat_cname_blocked, d->stat_doh_ip_blocked,
+            (long)g_term_ignored, (long)g_last_ignored_pid, top);
     atomic_finish_ex(f, tmp, path, 0); /* status: no fsync (see atomic_finish_ex) */
     d->last_state_write = time(NULL);
     if (d->logf) fflush(d->logf);
@@ -1499,6 +1970,72 @@ static int daemon_write_state_throttled(Daemon *d, int min_interval) {
         return 0;
     daemon_write_state(d);
     return 1;
+}
+/* v3.3 未授权 TERM 详细留痕（主循环/退避睡眠醒来时调用，非
+ * handler）：发送者 comm/cmdline 还活着就一并记下，诊断区复制
+ * engine.signal.log 即可定因。文件封顶 16KB 保留尾部，罕见事件
+ * 才写，不耗电不磨闪存。 */
+static Daemon *g_daemon_for_log = NULL;
+static void service_ignored_term_log(void) {
+    if (!g_term_ignored_pending) return;
+    g_term_ignored_pending = 0;
+    Daemon *d = g_daemon_for_log;
+    if (!d || !d->data_dir[0]) return;
+    long spid = (long)g_last_ignored_pid;
+    char comm[64] = "?", cmdline[320] = "?";
+    if (spid > 1) {
+        char p[96];
+        snprintf(p, sizeof(p), "/proc/%ld/comm", spid);
+        FILE *f = fopen(p, "r");
+        if (f) {
+            if (fgets(comm, sizeof(comm), f)) {
+                size_t l = strlen(comm);
+                while (l && (comm[l-1] == '\n' || comm[l-1] == '\r'))
+                    comm[--l] = 0;
+                if (!l) snprintf(comm, sizeof(comm), "?");
+            }
+            fclose(f);
+        }
+        snprintf(p, sizeof(p), "/proc/%ld/cmdline", spid);
+        f = fopen(p, "rb");
+        if (f) {
+            size_t n = fread(cmdline, 1, sizeof(cmdline) - 1, f);
+            fclose(f);
+            if (n) {
+                cmdline[n] = 0;
+                for (size_t i = 0; i < n; i++)
+                    if ((unsigned char)cmdline[i] < 0x20)
+                        cmdline[i] = ' ';
+            } else snprintf(cmdline, sizeof(cmdline), "?");
+        }
+    }
+    char path[640];
+    path_join(path, sizeof(path), d->data_dir, "engine.signal.log");
+    struct stat st;
+    if (stat(path, &st) == 0 && st.st_size > 16384) {
+        /* 保留尾部 8KB，防无限增长 */
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            static char tail[8192];
+            if (fseek(f, -8192, SEEK_END) == 0) {
+                size_t n = fread(tail, 1, sizeof(tail), f);
+                fclose(f);
+                f = fopen(path, "wb");
+                if (f) { if (fwrite(tail, 1, n, f) < n) {} fclose(f); }
+            } else fclose(f);
+        }
+    }
+    FILE *f = fopen(path, "a");
+    if (f) {
+        fprintf(f, "[%lld] ignored %s pid=%ld uid=%ld code=%ld count=%ld "
+                   "comm=%s cmdline=%s\n",
+                (long long)g_last_ignored_at,
+                sig_name((int)g_last_ignored_sig), spid,
+                (long)g_last_ignored_uid, (long)g_last_ignored_code,
+                (long)g_term_ignored, comm, cmdline);
+        fclose(f);
+    }
+    daemon_write_state(d); /* runtime.state 同步 term_ignored 计数 */
 }
 static long clamp_counter(const char *v) {
     long n = atol(v);
@@ -1525,6 +2062,11 @@ static void daemon_restore_stats(Daemon *d) {
         else if (strcmp(k, "errors") == 0) d->stat_errors = clamp_counter(v);
         else if (strcmp(k, "enobufs") == 0) d->stat_enobufs = clamp_counter(v);
         else if (strcmp(k, "verdict_errors") == 0) d->stat_verdict_errors = clamp_counter(v);
+        else if (strcmp(k, "deep_blocked") == 0) d->stat_deep_blocked = clamp_counter(v);
+        else if (strcmp(k, "sni_blocked") == 0) d->stat_sni_blocked = clamp_counter(v);
+        else if (strcmp(k, "cname_blocked") == 0) d->stat_cname_blocked = clamp_counter(v);
+        else if (strcmp(k, "doh_ip_blocked") == 0) d->stat_doh_ip_blocked = clamp_counter(v);
+        /* deep_mode itself comes from config.conf, never restored */
         else if (strcmp(k, "top") == 0) {
             char buf[1024];
             snprintf(buf, sizeof(buf), "%s", v);
@@ -1706,12 +2248,14 @@ static int daemon_load_all(Daemon *d) {
             }
         }
     }
-    free(d->allow_uids.v); free(d->block_uids.v);
+    free(d->allow_uids.v); free(d->block_uids.v); free(d->deep_uids.v);
     char apps[640];
     path_join(apps, sizeof(apps), d->data_dir, "allow_apps.txt");
     uidlist_load(&d->allow_uids, apps, "/data/system/packages.list");
     path_join(apps, sizeof(apps), d->data_dir, "block_apps.txt");
     uidlist_load(&d->block_uids, apps, "/data/system/packages.list");
+    path_join(apps, sizeof(apps), d->data_dir, "deep_apps.txt");
+    uidlist_load(&d->deep_uids, apps, "/data/system/packages.list");
     if (d->logf) { fclose(d->logf); d->logf = NULL; }
     if (d->cfg.log_enabled) {
         path_join(d->log_path, sizeof(d->log_path), d->data_dir, "dns.log");
@@ -1912,7 +2456,11 @@ static int nfq_setup(Daemon *d) {
     }
     struct nfqnl_msg_config_params params;
     memset(&params, 0, sizeof(params));
-    params.copy_range = htonl(2048); /* DNS packets are small (P2-1) */
+    /* DNS packets are small (P2-1); 4096 also covers a whole TLS
+     * ClientHello (incl. post-quantum key shares) in one queued
+     * TCP 443 packet for the v3.3 deep SNI check. The kernel copies
+     * min(packet, range), so small DNS packets cost no more. */
+    params.copy_range = htonl(4096);
     params.copy_mode = NFQNL_COPY_PACKET;
     if (nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &params, sizeof(params), NFQA_CFG_PARAMS) < 0)
         fprintf(stderr, "young_hosts: NFQUEUE params: %s\n", strerror(errno));
@@ -2188,6 +2736,115 @@ static void settle_decisions(Daemon *d, DnsDecision *decs, int ndec,
     sync_pkt_globals(d);
 }
 
+/* ---- v3.3 deep handlers ----
+ * ctl queues, for deep-listed apps only: TCP 443 first packets
+ * (connbytes), TCP 443 to known DoH IPs, and DNS responses on
+ * connmarked connections. The engine re-checks deep_mode on every
+ * packet, so turning it off (config reload) instantly restores
+ * pre-v3.3 behaviour even if stale iptables rules still queue:
+ * every deep packet is accepted and nothing is counted.
+ * Deep blocks are DROP (plus a best-effort forged RST on TCP so
+ * the app fails fast); unlike UDP DNS there is no forge-or-accept
+ * fallback, because dropping the segment/response is itself the
+ * block. Deep counters are separate from queries/blocked/allowed
+ * so the DNS invariant queries = blocked + allowed is untouched. */
+static void handle_deep_tcp443(Daemon *d, uint32_t packet_id,
+                               const PacketInfo *pi,
+                               uint32_t uid, int uid_known,
+                               uint32_t scope) {
+    uint32_t verdict = NF_ACCEPT;
+    /* UID gate: a known UID outside the deep list is let through
+     * (stale rule / shared queue safety). An unknown UID was
+     * already selected by ctl's per-UID rule, so judge it. */
+    if (d->cfg.deep_mode &&
+        (!uid_known || uidlist_contains(&d->deep_uids, uid))) {
+        char sni[MAX_DOMAIN + 1], matched[MAX_DOMAIN + 1];
+        g_stage = STAGE_RULE_MATCH;
+        if (deep_sni_blocked(&d->rules, pi->payload, pi->payload_len,
+                             sni, sizeof(sni), matched, sizeof(matched))) {
+            verdict = NF_DROP;
+            d->stat_sni_blocked++;
+            d->stat_deep_blocked++;
+            g_stage = STAGE_CACHE_TOP;
+            top_add(&d->top, matched[0] ? matched : sni, 1);
+            g_stage = STAGE_LOG_WRITE;
+            daemon_log(d, sni, 1, uid_known ? uid : 0);
+            g_stage = STAGE_FORGE;
+            forge_tcp_rst(d, pi, scope); /* best-effort fast fail */
+        } else if (doh_ip_match(pi)) {
+            /* Checked after SNI so a named DoH hello counts as SNI;
+             * SYNs, fragmented hellos and cover-SNI hellos to a
+             * dedicated DoH IP still land here. A SYN has no ACK,
+             * so forge_tcp_rst cannot RST it -- DROP alone, the
+             * retransmitted SYNs are dropped the same way. */
+            verdict = NF_DROP;
+            d->stat_doh_ip_blocked++;
+            d->stat_deep_blocked++;
+            char ip[INET6_ADDRSTRLEN] = "?";
+            if (pi->version == 4)
+                inet_ntop(AF_INET, &pi->dst4, ip, sizeof(ip));
+            else
+                inet_ntop(AF_INET6, &pi->dst6, ip, sizeof(ip));
+            g_stage = STAGE_LOG_WRITE;
+            daemon_log(d, ip, 1, uid_known ? uid : 0);
+            g_stage = STAGE_FORGE;
+            forge_tcp_rst(d, pi, scope);
+        }
+    }
+    g_stage = STAGE_VERDICT;
+    nfq_verdict(d, packet_id, verdict);
+}
+/* DNS response (sport 53) on a connmarked deep connection: drop
+ * the response when a CNAME target is rule-blocked and the qname
+ * is not whitelist-covered. No UID gate here -- the connmark is
+ * the authority (INPUT responses carry no reliable owner UID, and
+ * ctl only marks connections from deep-listed apps). TCP
+ * responses are length-prefixed, possibly several messages per
+ * segment; a segment starting mid-message or carrying only a
+ * partial message cannot be judged and is let through. */
+static void handle_deep_dns_response(Daemon *d, uint32_t packet_id,
+                                     const PacketInfo *pi,
+                                     uint32_t uid, int uid_known) {
+    uint32_t verdict = NF_ACCEPT;
+    if (d->cfg.deep_mode) {
+        char target[MAX_DOMAIN + 1], matched[MAX_DOMAIN + 1];
+        int blocked = 0;
+        g_stage = STAGE_RULE_MATCH;
+        if (pi->proto == IPPROTO_UDP) {
+            blocked = deep_cname_blocked(&d->rules, pi->payload,
+                                         pi->payload_len,
+                                         target, sizeof(target),
+                                         matched, sizeof(matched));
+        } else {
+            size_t off = 0;
+            while (pi->payload_len - off >= 2) {
+                size_t mlen = ((size_t)pi->payload[off] << 8) |
+                              pi->payload[off + 1];
+                if (mlen == 0 || mlen > pi->payload_len - off - 2)
+                    break; /* partial message: fail-open */
+                if (deep_cname_blocked(&d->rules, pi->payload + off + 2,
+                                       mlen, target, sizeof(target),
+                                       matched, sizeof(matched))) {
+                    blocked = 1;
+                    break;
+                }
+                off += 2 + mlen;
+            }
+        }
+        if (blocked) {
+            verdict = NF_DROP;
+            d->stat_cname_blocked++;
+            d->stat_deep_blocked++;
+            g_stage = STAGE_CACHE_TOP;
+            top_add(&d->top, target, 1);
+            g_stage = STAGE_LOG_WRITE;
+            daemon_log(d, target, 1, uid_known ? uid : 0);
+        }
+    }
+    g_stage = STAGE_VERDICT;
+    nfq_verdict(d, packet_id, verdict);
+}
+
 static void handle_packet_ex(Daemon *d, uint32_t packet_id,
                              const uint8_t *payload, size_t len,
                              uint32_t uid, int uid_known,
@@ -2197,12 +2854,28 @@ static void handle_packet_ex(Daemon *d, uint32_t packet_id,
     g_last_plen = (int)len;
     g_last_uid = uid_known ? (int)uid : -1;
     PacketInfo pi;
-    if (!packet_parse(payload, len, &pi) || pi.dport != 53) {
+    if (!packet_parse(payload, len, &pi)) {
         nfq_verdict(d, packet_id, NF_ACCEPT);
         return;
     }
     g_last_proto = pi.proto; g_last_version = pi.version;
     uint32_t scope = forge_scope_ifindex(&pi, indev, outdev);
+    /* v3.3 deep routing. Everything else keeps the pre-v3.3 path:
+     * DNS queries (dport 53) below, anything unrecognised accepted.
+     * A sport-53/dport-53 packet stays on the query path. */
+    if (pi.proto == IPPROTO_TCP && pi.dport == 443) {
+        handle_deep_tcp443(d, packet_id, &pi, uid, uid_known, scope);
+        return;
+    }
+    if (pi.sport == 53 && pi.dport != 53 &&
+        (pi.proto == IPPROTO_UDP || pi.proto == IPPROTO_TCP)) {
+        handle_deep_dns_response(d, packet_id, &pi, uid, uid_known);
+        return;
+    }
+    if (pi.dport != 53) {
+        nfq_verdict(d, packet_id, NF_ACCEPT);
+        return;
+    }
     if (pi.proto == IPPROTO_UDP) {
         DnsDecision dec;
         evaluate_dns_message(d, pi.payload, pi.payload_len,
@@ -2237,9 +2910,9 @@ static void handle_packet_ex(Daemon *d, uint32_t packet_id,
         nfq_verdict(d, packet_id, NF_ACCEPT);
         return;
     }
-    /* copy_range caps the payload at 2048 bytes, so at most ~100
-     * minimal messages fit; 128 decisions cover every case and a
-     * longer tail is treated as incomplete. */
+    /* copy_range caps the payload at 4096 bytes; 128 decisions
+     * cover realistic pipelining and a longer tail is treated as
+     * incomplete. */
     static DnsDecision decs[128]; /* BSS, not stack (v1.9 stack lesson);
                                      single-threaded packet path */
     int ndec = 0, any_blocked = 0, incomplete = 0;
@@ -2383,7 +3056,12 @@ static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
  * 重试，绝不因 epoll/recv/NFQUEUE/iptables 临时失败退出。 */
 static void immortal_sleep(int sec) {
     struct timespec ts = { sec, 0 };
-    while (nanosleep(&ts, &ts) < 0 && errno == EINTR && !g_stop) {}
+    /* g_stop 先查：授权停止到达后不许再睡满退避（ctl stop 只等
+     * 5 秒就 kill -9，虽能停但不干净）。未授权 TERM 打断睡眠时
+     * 立即补写发送者日志再继续睡满剩余时间。 */
+    while (!g_stop && nanosleep(&ts, &ts) < 0 && errno == EINTR) {
+        service_ignored_term_log();
+    }
 }
 static int make_epoll(Daemon *d) {
     int ep = epoll_create1(0);
@@ -2431,7 +3109,8 @@ static void maybe_reopen_raw(Daemon *d, time_t now) {
     d->last_raw_retry = now;
     reopen_raw(d);
 }
-static int run_daemon(const char *data_dir, int daemonize) {
+static int __attribute__((unused)) run_daemon(const char *data_dir, int daemonize,
+                                              const char *moddir) {
     /* Daemon 内含 8192 条缓存 + 4096 条 Top，约 262KB。放栈上在
      * service/ksud 栈上限未知时是真机栈压力嫌疑（v1.9 改 BSS）。 */
     static Daemon d_storage;
@@ -2440,6 +3119,30 @@ static int run_daemon(const char *data_dir, int daemonize) {
 #define d (*dp)
     snprintf(d.data_dir, sizeof(d.data_dir), "%s", data_dir);
     snprintf(g_data_dir, sizeof(g_data_dir), "%s", data_dir);
+    g_daemonized = daemonize ? 1 : 0;
+    g_daemon_for_log = dp;
+    /* v3.3 TERM 鉴别路径（handler 内只读这些预计算路径） */
+    path_join(g_desired_path, sizeof(g_desired_path), data_dir,
+              ".engine_desired");
+    path_join(g_stop_marker_path, sizeof(g_stop_marker_path), data_dir,
+              ".stop_requested");
+    if (moddir && moddir[0]) {
+        path_join(g_disable_path, sizeof(g_disable_path), moddir, "disable");
+        path_join(g_remove_path, sizeof(g_remove_path), moddir, "remove");
+    } else {
+        /* 无 --moddir（旧 ctl/手动启动）：按数据目录推导模块目录
+         * /data/adb/young_hosts -> /data/adb/modules/young_hosts */
+        char parent[512];
+        snprintf(parent, sizeof(parent), "%s", data_dir);
+        char *slash = strrchr(parent, '/');
+        if (slash && slash != parent) {
+            *slash = 0;
+            snprintf(g_disable_path, sizeof(g_disable_path),
+                     "%s/modules/young_hosts/disable", parent);
+            snprintf(g_remove_path, sizeof(g_remove_path),
+                     "%s/modules/young_hosts/remove", parent);
+        }
+    }
     d.nl_sock = d.raw4 = d.raw6 = d.raw6tcp = -1;
     d.started = time(NULL);
     g_started_at = d.started;
@@ -2488,6 +3191,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
     char readypath[640];
     path_join(readypath, sizeof(readypath), data_dir, "daemon.ready");
     unlink(readypath); /* stale ready from a previous run */
+    unlink(g_stop_marker_path); /* 上一实例的停止标记不许杀本实例 */
     /* neutral process name, no module identifier */
     prctl(PR_SET_NAME, "dns_guard", 0, 0, 0);
     {   /* 信号自管道（在装 handler 前建好，handler 才能写） */
@@ -2497,7 +3201,13 @@ static int run_daemon(const char *data_dir, int daemonize) {
         }
     }
     struct sigaction sa; memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = on_signal; /* no SA_RESTART: recvmsg wakes on signal */
+    sa.sa_sigaction = on_signal_info; /* SA_SIGINFO 记发送者 */
+    sa.sa_flags = SA_SIGINFO; /* no SA_RESTART: recvmsg wakes on signal */
+    sigemptyset(&sa.sa_mask);
+    sigaddset(&sa.sa_mask, SIGTERM);
+    sigaddset(&sa.sa_mask, SIGINT);
+    sigaddset(&sa.sa_mask, SIGUSR1);
+    sigaddset(&sa.sa_mask, SIGUSR2);
     signal(SIGHUP, SIG_IGN); /* v1.6：HUP 不再杀/重载引擎，重载走 USR2 */
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
@@ -2540,7 +3250,11 @@ static int run_daemon(const char *data_dir, int daemonize) {
         immortal_sleep(backoff);
         backoff = backoff_next(backoff);
     }
-    if (g_stop) { unlink(readypath); unlink(pidpath); close(pidfd); return 0; }
+    if (g_stop) { /* 启动期被授权停止也要留 engine.exit（含发送者） */
+        service_ignored_term_log();
+        write_engine_exit("signal-stop", (int)g_stop_sig);
+        unlink(readypath); unlink(pidpath); close(pidfd); return 0;
+    }
     reopen_raw(&d);
     int ep = -1; backoff = 1;
     while ((ep = make_epoll(&d)) < 0 && !g_stop) {
@@ -2549,7 +3263,11 @@ static int run_daemon(const char *data_dir, int daemonize) {
         immortal_sleep(backoff);
         backoff = backoff_next(backoff);
     }
-    if (g_stop) { unlink(readypath); unlink(pidpath); close(pidfd); return 0; }
+    if (g_stop) {
+        service_ignored_term_log();
+        write_engine_exit("signal-stop", (int)g_stop_sig);
+        unlink(readypath); unlink(pidpath); close(pidfd); return 0;
+    }
     daemon_write_state(&d);
     /* Ready flag only after queue bound + sockets up: ctl waits for
      * this file instead of trusting the pidfile (P1-9). */
@@ -2565,6 +3283,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
 
     static uint8_t buf[262144];
     while (!g_stop) {
+        service_ignored_term_log();
         if (g_reload) { g_reload = 0; daemon_load_all(&d); }
         if (g_stats) { g_stats = 0; daemon_write_state(&d); }
         if (g_reload || g_stats) continue; /* 重载期间到的信号不吞 */
@@ -2665,6 +3384,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
             }
         }
     }
+    service_ignored_term_log();
     daemon_write_state(&d);
     if (g_exit_reason[0]) write_engine_exit(g_exit_reason, 0);
     else write_engine_exit(g_stop_sig ? "signal-stop" : "loop-exit", (int)g_stop_sig);
@@ -2802,7 +3522,7 @@ int verify_manifest_files(const char *manifest_path, const char *sig_path) {
 static void usage(void) {
     fprintf(stderr,
         "young_hosts %s\n"
-        "  --daemon [--data-dir DIR] [--daemonize]\n"
+        "  --daemon [--data-dir DIR] [--moddir DIR] [--daemonize]\n"
         "  --merge-rules --out FILE [--stats FILE] INPUT...\n"
         "  --check-domain DOMAIN [--data-dir DIR]\n"
         "  --verify-manifest MANIFEST_FILE SIG_FILE\n"
@@ -2911,11 +3631,13 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "--daemon") == 0) {
         int daemonize = 0;
+        const char *moddir = NULL;
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--daemonize") == 0) daemonize = 1;
             else if (strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) data_dir = argv[++i];
+            else if (strcmp(argv[i], "--moddir") == 0 && i + 1 < argc) moddir = argv[++i];
         }
-        return run_daemon(data_dir, daemonize);
+        return run_daemon(data_dir, daemonize, moddir);
     }
     usage();
     return 1;
