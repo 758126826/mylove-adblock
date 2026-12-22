@@ -16,16 +16,16 @@ try{ var _t = localStorage.getItem("ml-theme");
 <style>
 :root{
   --bg:#fdf8f3; --orb:#fbe3ea; --card:rgba(255,255,255,.88); --card2:#fff8f9;
-  --soft:#fdf0f2; --text:#3d2c31; --muted:#9a7d84; --line:rgba(231,84,128,.13);
+  --soft:#fdf0f2; --text:#3d2c31; --muted:#6b4a54; --line:rgba(231,84,128,.13);
   --pink:#e75480; --pink2:#f7a8b8; --pink-soft:rgba(247,168,184,.20);
-  --green:#2e9e6b; --green-soft:rgba(46,158,107,.13);
+  --green:#14713f; --green-soft:rgba(46,158,107,.13);
   --red:#d6455a; --red-soft:rgba(214,69,90,.11);
   --amber:#b97a12; --amber-soft:rgba(217,164,65,.16);
   --shadow:0 8px 24px rgba(231,84,128,.10);
 }
 :root[data-theme="dark"]{
   --bg:#1b1317; --orb:#3a2129; --card:rgba(44,31,37,.92); --card2:#31232a;
-  --soft:#2e2128; --text:#f9eef1; --muted:#d3adb6; --line:rgba(247,168,184,.16);
+  --soft:#2e2128; --text:#f9eef1; --muted:#e8c3cc; --line:rgba(247,168,184,.16);
   --pink:#f27d9d; --pink2:#f7a8b8; --pink-soft:rgba(247,168,184,.15);
   --green:#5fd69b; --green-soft:rgba(76,195,138,.15);
   --red:#ff8792; --red-soft:rgba(255,135,146,.13);
@@ -35,7 +35,7 @@ try{ var _t = localStorage.getItem("ml-theme");
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     --bg:#1b1317; --orb:#3a2129; --card:rgba(44,31,37,.92); --card2:#31232a;
-    --soft:#2e2128; --text:#f9eef1; --muted:#d3adb6; --line:rgba(247,168,184,.16);
+    --soft:#2e2128; --text:#f9eef1; --muted:#e8c3cc; --line:rgba(247,168,184,.16);
     --pink:#f27d9d; --pink2:#f7a8b8; --pink-soft:rgba(247,168,184,.15);
     --green:#5fd69b; --green-soft:rgba(76,195,138,.15);
     --red:#ff8792; --red-soft:rgba(255,135,146,.13);
@@ -78,7 +78,7 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px}
 .metric{background:var(--soft);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
 .metric b{display:block;font-size:16px;font-weight:800}
-.metric span{font-size:11px;color:var(--muted)}
+.metric span{display:block;font-size:11px;color:var(--muted);line-height:1.35}
 /* 三按钮 */
 .actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:14px 0 22px}
 .actions button{padding:14px 0;border-radius:16px;font-size:14px;border:1px solid var(--line)}
@@ -194,50 +194,75 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 /* ===== 界面风格（v1.6 五套）①jade 白玉嫩粉 ②material ③miuix ④aurora 极光 ⑤glass 透明反光玻璃（默认） ===== */
 :root{--radius:20px;--on-accent:#fff}
 .hero,.card{border-radius:var(--radius)}
-:root[data-style="material"]{--bg:#f6f2fa;--orb:#e9defc;--card:#ffffff;--card2:#f1ebfa;--soft:#efe9f8;--text:#1d1b20;--muted:#5f5a68;--line:rgba(103,80,164,.16);--pink:#6750a4;--pink2:#9a82db;--pink-soft:rgba(103,80,164,.12);--shadow:0 1px 3px rgba(29,27,32,.10),0 4px 14px rgba(29,27,32,.06);--radius:24px}
-:root[data-style="material"][data-theme="dark"]{--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#b8b0c8;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}
-@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]){--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#b8b0c8;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}}
-:root[data-style="miuix"]{--bg:#f2f2f7;--orb:#ffe3ec;--card:#ffffff;--card2:#f7f7fa;--soft:#f4f4f8;--text:#1c1c1e;--muted:#6e6e78;--line:rgba(0,0,0,.06);--pink:#ff5c8a;--pink2:#ff9eb8;--pink-soft:rgba(255,92,138,.12);--shadow:0 10px 30px rgba(0,0,0,.07);--radius:28px}
-:root[data-style="miuix"][data-theme="dark"]{--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#a7a7b0;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}
-@media (prefers-color-scheme:dark){:root[data-style="miuix"]:not([data-theme="light"]){--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#a7a7b0;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}}
+:root[data-style="material"]{--bg:#f6f2fa;--orb:#e9defc;--card:#ffffff;--card2:#f1ebfa;--soft:#efe9f8;--text:#1d1b20;--muted:#4f4a5a;--line:rgba(103,80,164,.16);--pink:#6750a4;--pink2:#9a82db;--pink-soft:rgba(103,80,164,.12);--shadow:0 1px 3px rgba(29,27,32,.10),0 4px 14px rgba(29,27,32,.06);--radius:24px}
+:root[data-style="material"][data-theme="dark"]{--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#c9c0da;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]){--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#c9c0da;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}}
+:root[data-style="miuix"]{--bg:#f2f2f7;--orb:#ffe3ec;--card:#ffffff;--card2:#f7f7fa;--soft:#f4f4f8;--text:#1c1c1e;--muted:#55555e;--line:rgba(0,0,0,.06);--pink:#ff5c8a;--pink2:#ff9eb8;--pink-soft:rgba(255,92,138,.12);--shadow:0 10px 30px rgba(0,0,0,.07);--radius:28px}
+:root[data-style="miuix"][data-theme="dark"]{--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#c7c7cc;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}
+@media (prefers-color-scheme:dark){:root[data-style="miuix"]:not([data-theme="light"]){--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#c7c7cc;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}}
 :root[data-style="miuix"] .choice,:root[data-style="miuix"] .metric{border-radius:22px}
 :root[data-style="miuix"] .actions button{border-radius:20px}
-:root[data-style="aurora"]{--bg:#f3eafd;--orb:#ffc7dd;--card:rgba(255,255,255,.72);--card2:rgba(255,255,255,.85);--soft:rgba(255,255,255,.55);--text:#33244d;--muted:#6d5b8f;--line:rgba(147,100,220,.25);--pink:#c2439e;--pink2:#7b5cff;--pink-soft:rgba(194,67,158,.14);--shadow:0 12px 32px rgba(123,92,255,.22);--radius:24px}
-:root[data-style="aurora"][data-theme="dark"]{--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,30,66,.78);--card2:rgba(48,38,80,.9);--soft:rgba(56,44,94,.7);--text:#f2ecff;--muted:#c4b5e8;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}
-@media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]){--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,30,66,.78);--card2:rgba(48,38,80,.9);--soft:rgba(56,44,94,.7);--text:#f2ecff;--muted:#c4b5e8;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}}
+:root[data-style="aurora"]{--bg:#f3eafd;--orb:#ffc7dd;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(243,234,253,.92);--text:#33244d;--muted:#57447a;--line:rgba(147,100,220,.25);--pink:#a61e7e;--pink2:#7b5cff;--pink-soft:rgba(194,67,158,.14);--shadow:0 12px 32px rgba(123,92,255,.22);--radius:24px}
+:root[data-style="aurora"][data-theme="dark"]{--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,32,66,.94);--card2:#302a52;--soft:rgba(52,44,88,.92);--text:#f2ecff;--muted:#d6c9f5;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}
+@media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]){--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,32,66,.94);--card2:#302a52;--soft:rgba(52,44,88,.92);--text:#f2ecff;--muted:#d6c9f5;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}}
 :root[data-style="aurora"] body{background:linear-gradient(150deg,#ffd6e8 0%,#d9c8ff 38%,#b8ecff 72%,#ffe9f4 100%) fixed}
 :root[data-style="aurora"][data-theme="dark"] body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%) fixed}
 @media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]) body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%) fixed}}
-/* glass v2（v1.7.1）：逐项复刻 My Love 图标光泽——
-   图标构成：①白色凸面穹顶（中心近纯白、向边缘灰色晕影）②右上沿边锐利镜面弧光带（平行于圆角边缘的亮白弯带）
-   ③顶部灰色渐变带 ④底部柔和反光+外投影 ⑤橙红爱心（#ff3100）饱和发光。
-   CSS 对应：多层 radial 弧光带+穹顶高光+边缘晕影、::before 镜面弧、inset 内阴影凸面、backdrop 模糊透出极光背景。 */
-:root[data-style="glass"]{--bg:#fdf2f8;--orb:#ffc9d9;--card:rgba(255,255,255,.30);--card2:rgba(255,255,255,.46);--soft:rgba(255,255,255,.30);--text:#2e1065;--muted:#5b21b6;--line:rgba(255,255,255,.9);--pink:#e75480;--pink2:#a78bfa;--pink-soft:rgba(231,84,128,.16);--shadow:0 22px 44px rgba(109,40,217,.28),0 4px 14px rgba(109,40,217,.16),inset 0 2px 2px rgba(255,255,255,1),inset 2px 0 3px rgba(255,255,255,.65),inset -2px 0 3px rgba(148,163,184,.35),inset 0 -18px 28px rgba(167,139,250,.22),inset 0 18px 28px rgba(255,255,255,.55);--radius:34px}
-:root[data-style="glass"][data-theme="dark"]{--on-accent:#fff;--bg:#1a0b2e;--orb:#7c3aed;--card:rgba(255,244,250,.08);--card2:rgba(255,244,250,.14);--soft:rgba(255,244,250,.08);--text:#fdf4ff;--muted:#e9d5ff;--line:rgba(255,255,255,.5);--pink:#ff8fab;--pink2:#a78bfa;--pink-soft:rgba(255,143,171,.20);--shadow:0 22px 48px rgba(0,0,0,.6),0 4px 16px rgba(0,0,0,.4),inset 0 2px 2px rgba(255,255,255,.75),inset 2px 0 3px rgba(255,255,255,.35),inset -2px 0 3px rgba(34,211,238,.28),inset 0 -18px 30px rgba(34,211,238,.16),inset 0 18px 30px rgba(255,255,255,.14)}
-@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#fff;--bg:#1a0b2e;--orb:#7c3aed;--card:rgba(255,244,250,.08);--card2:rgba(255,244,250,.14);--soft:rgba(255,244,250,.08);--text:#fdf4ff;--muted:#e9d5ff;--line:rgba(255,255,255,.5);--pink:#ff8fab;--pink2:#a78bfa;--pink-soft:rgba(255,143,171,.20);--shadow:0 22px 48px rgba(0,0,0,.6),0 4px 16px rgba(0,0,0,.4),inset 0 2px 2px rgba(255,255,255,.75),inset 2px 0 3px rgba(255,255,255,.35),inset -2px 0 3px rgba(34,211,238,.28),inset 0 -18px 30px rgba(34,211,238,.16),inset 0 18px 30px rgba(255,255,255,.14)}}
-:root[data-style="glass"] body{background:radial-gradient(640px 440px at -14% -12%,rgba(255,92,140,.95),transparent 62%),radial-gradient(580px 420px at 114% -6%,rgba(34,211,238,.75),transparent 60%),radial-gradient(760px 560px at 50% 114%,rgba(167,139,250,.85),transparent 66%),radial-gradient(420px 300px at 88% 62%,rgba(255,170,60,.45),transparent 62%),linear-gradient(155deg,#fff1f6 0%,#f5d0fe 40%,#c4b5fd 70%,#a5f3fc 100%) fixed}
-:root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(640px 440px at -14% -12%,rgba(255,64,120,.65),transparent 62%),radial-gradient(580px 420px at 114% -6%,rgba(34,211,238,.5),transparent 60%),radial-gradient(800px 600px at 50% 114%,rgba(124,58,237,.7),transparent 66%),radial-gradient(420px 300px at 88% 62%,rgba(255,120,40,.32),transparent 62%),linear-gradient(155deg,#2b0f3a 0%,#1a0b2e 42%,#0b1233 72%,#062a33 100%) fixed}
-@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(640px 440px at -14% -12%,rgba(255,64,120,.65),transparent 62%),radial-gradient(580px 420px at 114% -6%,rgba(34,211,238,.5),transparent 60%),radial-gradient(800px 600px at 50% 114%,rgba(124,58,237,.7),transparent 66%),radial-gradient(420px 300px at 88% 62%,rgba(255,120,40,.32),transparent 62%),linear-gradient(155deg,#2b0f3a 0%,#1a0b2e 42%,#0b1233 72%,#062a33 100%) fixed}}
-/* 卡片/导航/胶囊：凸面穹顶+右上镜面弧带+左上柔光+底部反光，多层叠加，背景极光透出 */
-:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice,:root[data-style="glass"] .metric,:root[data-style="glass"] nav,:root[data-style="glass"] .live,:root[data-style="glass"] #btnTheme{position:relative;border-radius:34px;background-image:radial-gradient(150% 110% at 88% -55%,transparent 52%,rgba(255,255,255,.95) 60%,rgba(255,255,255,.25) 66%,transparent 74%),radial-gradient(130% 95% at 50% -38%,rgba(255,255,255,.92) 0%,rgba(255,255,255,.34) 34%,transparent 60%),radial-gradient(120% 120% at 50% 118%,rgba(255,255,255,.26) 0%,transparent 46%),linear-gradient(118deg,rgba(255,255,255,.55) 0%,rgba(255,255,255,.10) 30%,transparent 48%,rgba(255,255,255,.28) 78%,transparent 100%),linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,.05) 42%,rgba(148,163,184,.14) 100%);backdrop-filter:blur(24px) saturate(1.9) brightness(1.07);-webkit-backdrop-filter:blur(24px) saturate(1.9) brightness(1.07)}
-:root[data-style="glass"] .metric{border-radius:26px}:root[data-style="glass"] .live,:root[data-style="glass"] #btnTheme{border-radius:999px}
-/* 镜面弧伪元素：图标右上那条平行边缘的锐利亮弯带 + 顶部灰带，盖在玻璃表面 */
-:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{overflow:hidden}
-:root[data-style="glass"] .hero:before,:root[data-style="glass"] .card:before,:root[data-style="glass"] .choice:before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(135% 105% at 92% -62%,transparent 55%,rgba(255,255,255,.98) 61.5%,rgba(255,255,255,.35) 65%,transparent 71%),linear-gradient(180deg,rgba(100,116,139,.20),transparent 17%),linear-gradient(115deg,rgba(255,255,255,.5) 0%,transparent 26%)}
+/* glass v3（v1.8 重设计）：可读性第一。v1.7.1 真机教训：卡片过透+
+   高光盖字+粉字压紫底=看不到字。改法：卡片近不透明（浅 .94/深 .90），
+   镜面弧只留右上边缘点缀不进文字区，背景极光压暗衬字，
+   正文/辅文对比度实测 ≥8.9（WCAG AAA），按钮爱心橙红保留。 */
+:root[data-style="glass"]{--bg:#f7eef7;--orb:#ffc9d9;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(250,240,250,.94);--text:#241536;--muted:#55406e;--line:rgba(109,40,217,.16);--pink:#c2185b;--pink2:#7c3aed;--pink-soft:rgba(194,24,91,.10);--shadow:0 14px 34px rgba(76,29,149,.16),inset 0 1px 0 rgba(255,255,255,.95);--radius:26px}
+:root[data-style="glass"][data-theme="dark"]{--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}}
+:root[data-style="glass"] body{background:radial-gradient(560px 380px at -12% -10%,rgba(255,92,140,.55),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%) fixed}
+:root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(560px 380px at -12% -10%,rgba(255,64,120,.38),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(560px 380px at -12% -10%,rgba(255,64,120,.38),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}}
+/* 玻璃面：近不透明底 + 顶部 1px 亮边 + 右上边缘镜面弧（不盖文字） */
+:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice,:root[data-style="glass"] nav{position:relative;overflow:hidden;border-radius:26px;backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35)}
+:root[data-style="glass"] .hero:before,:root[data-style="glass"] .card:before,:root[data-style="glass"] .choice:before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.55) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.20),transparent 22%)}
+:root[data-style="glass"][data-theme="dark"] .hero:before,:root[data-style="glass"][data-theme="dark"] .card:before,:root[data-style="glass"][data-theme="dark"] .choice:before{background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.32) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.10),transparent 22%)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .hero:before,:root[data-style="glass"]:not([data-theme="light"]) .card:before,:root[data-style="glass"]:not([data-theme="light"]) .choice:before{background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.32) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.10),transparent 22%)}}
 :root[data-style="glass"] .hero>*,:root[data-style="glass"] .card>*,:root[data-style="glass"] .choice>*{position:relative}
-/* 按钮：同款玻璃穹顶；主按钮同步=图标爱心橙红渐变+镜面弧 */
-:root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button,:root[data-style="glass"] .netpick,:root[data-style="glass"] .netopt{position:relative;overflow:hidden;border-radius:999px;background-image:radial-gradient(150% 160% at 88% -80%,transparent 50%,rgba(255,255,255,.95) 59%,rgba(255,255,255,.2) 66%,transparent 74%),radial-gradient(115% 150% at 50% -55%,rgba(255,255,255,.95) 0%,rgba(255,255,255,.28) 40%,transparent 66%),linear-gradient(118deg,rgba(255,255,255,.5),rgba(255,255,255,.06) 42%,transparent 70%),linear-gradient(180deg,rgba(255,255,255,.32),rgba(148,163,184,.12));box-shadow:inset 0 2px 2px rgba(255,255,255,.95),inset 0 -12px 20px rgba(124,58,237,.18),0 12px 26px rgba(109,40,217,.26);backdrop-filter:blur(18px) saturate(1.8) brightness(1.06);-webkit-backdrop-filter:blur(18px) saturate(1.8) brightness(1.06)}
-:root[data-style="glass"] #btnSync,:root[data-style="glass"] .btns button.primary,:root[data-style="glass"] nav button.active{background-image:radial-gradient(150% 160% at 88% -80%,transparent 50%,rgba(255,255,255,.95) 59%,rgba(255,255,255,.25) 66%,transparent 74%),radial-gradient(115% 150% at 50% -55%,rgba(255,255,255,.85) 0%,rgba(255,255,255,.18) 42%,transparent 68%),linear-gradient(135deg,#ff7a18 0%,#ff3100 46%,#f43f5e 100%);color:#fff;box-shadow:inset 0 2px 2px rgba(255,255,255,.9),inset 0 -12px 20px rgba(159,18,57,.38),0 12px 28px rgba(255,49,0,.4)}
-:root[data-style="glass"] .choice.active,:root[data-style="glass"] .netopt.active{border-color:rgba(255,255,255,.95);box-shadow:0 18px 40px rgba(255,49,0,.22),inset 0 2px 2px rgba(255,255,255,1),inset 0 -16px 26px rgba(255,122,24,.20),inset 0 16px 26px rgba(255,255,255,.5)}
-/* 开关：玻璃凹槽 + 白色凸面圆钮（图标小爱心同款白穹顶） */
-:root[data-style="glass"] .switch i{border-radius:999px;background-image:linear-gradient(180deg,rgba(100,116,139,.28),rgba(255,255,255,.22));box-shadow:inset 0 3px 7px rgba(30,27,75,.35),inset 0 -2px 2px rgba(255,255,255,.85),inset 0 10px 14px rgba(255,255,255,.22);backdrop-filter:blur(10px) saturate(1.6);-webkit-backdrop-filter:blur(10px) saturate(1.6)}
-:root[data-style="glass"] .switch input:checked + i{background-image:radial-gradient(130% 170% at 85% -70%,transparent 52%,rgba(255,255,255,.9) 62%,transparent 72%),linear-gradient(135deg,#ff7a18,#ff3100 55%,#f43f5e)}
-:root[data-style="glass"] .switch i:before{border-radius:50%;background:radial-gradient(95% 95% at 30% 20%,#ffffff 0%,#fff7f8 42%,#ffd9e2 78%,#f9a8c0 100%);box-shadow:0 5px 12px rgba(0,0,0,.3),inset 0 2px 2px #fff,inset -3px -5px 8px rgba(231,84,128,.32)}
-/* 输入框/控制台：凹面玻璃 */
-:root[data-style="glass"] textarea,:root[data-style="glass"] input[type=search],:root[data-style="glass"] input[type=text],:root[data-style="glass"] .console{background-image:linear-gradient(180deg,rgba(100,116,139,.16),rgba(255,255,255,.14) 30%,rgba(255,255,255,.05));box-shadow:inset 0 3px 9px rgba(30,27,75,.22),inset 0 -2px 2px rgba(255,255,255,.8);backdrop-filter:blur(16px) saturate(1.6);-webkit-backdrop-filter:blur(16px) saturate(1.6)}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice,:root[data-style="glass"] nav{background-color:rgba(255,255,255,.62)}:root[data-style="glass"][data-theme="dark"] .hero,:root[data-style="glass"][data-theme="dark"] .card,:root[data-style="glass"][data-theme="dark"] .choice,:root[data-style="glass"][data-theme="dark"] nav{background-color:rgba(43,16,64,.72)}}
-:root[data-style="aurora"] .hero,:root[data-style="aurora"] .card,:root[data-style="aurora"] .choice,:root[data-style="aurora"] nav{backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3)}
-.styleopts{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+:root[data-style="glass"] .metric{border-radius:20px}
+:root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button{border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 8px 20px rgba(76,29,149,.18)}
+:root[data-style="glass"] #btnSync,:root[data-style="glass"] .btns button.primary,:root[data-style="glass"] nav button.active{background:linear-gradient(135deg,#e65100 0%,#d63a00 48%,#c2185b 100%);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 10px 24px rgba(214,58,0,.35)}
+:root[data-style="glass"] .choice.active{border-color:var(--pink)}
+:root[data-style="glass"] .switch input:checked + i{background:linear-gradient(135deg,#e65100,#d63a00 55%,#c2185b)}
+:root[data-style="glass"] .switch i:before{background:radial-gradient(95% 95% at 32% 22%,#ffffff 0%,#fff7f8 55%,#ffd9e2 100%)}
+
+/* ===== v1.8 紧凑设置行 + 下拉菜单（照 SukiSU Nova 设置页形态） ===== */
+.setrow{display:flex;align-items:center;gap:13px;padding:15px 0;border-bottom:1px solid var(--line)}
+.setrow:last-child{border-bottom:0}
+.chip{width:40px;height:40px;border-radius:13px;flex:none;display:flex;align-items:center;
+  justify-content:center;font-size:18px;font-weight:800;background:var(--pink-soft);color:var(--pink)}
+.setrow .grow{flex:1;min-width:0}
+.setrow .t{font-weight:700;font-size:14.5px}
+.setrow .d{color:var(--muted);font-size:12px;margin-top:1px}
+.pickwrap{position:relative;flex:none;z-index:70}
+.card:has(.pickmenu.open){overflow:visible;z-index:65}
+.pickbtn{display:flex;align-items:center;gap:7px;padding:9px 13px;border-radius:12px;
+  background:var(--soft);border:1px solid var(--line);font-size:13px;font-weight:700;max-width:46vw}
+.pickbtn .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickbtn .caret{color:var(--muted);font-size:11px;flex:none}
+.pickmenu{position:absolute;right:0;top:calc(100% + 8px);z-index:60;min-width:216px;
+  padding:6px;border-radius:18px;background:var(--card2);border:1px solid var(--line);
+  box-shadow:0 18px 44px rgba(0,0,0,.35);display:none;opacity:1}
+.pickmenu.open{display:block}
+:root[data-theme="dark"] .pickmenu{background:#2d1b47}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .pickmenu{background:#2d1b47}}
+.pickopt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+  padding:11px 12px;border-radius:13px;background:transparent;font-size:13.5px}
+.pickopt small{display:block;color:var(--muted);font-size:11.5px;font-weight:500;margin-top:1px}
+.pickopt .tick{margin-left:auto;color:var(--pink);font-weight:900;visibility:hidden;flex:none}
+.pickopt.active{background:var(--pink-soft)}
+.pickopt.active .tick{visibility:visible}
+.row .grow{flex:1;min-width:0}
+#scopeRowNote{white-space:nowrap;flex:none}
+.wrap{padding-top:18px}
+.hero{padding:22px}
+.sec-head{margin:22px 2px 10px}
+.card{margin:12px 0}
 </style>
 </head>
 <body>
@@ -395,39 +420,47 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="btns"><button class="primary" id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button></div>
     </div>
     <div class="card">
-      <div class="row"><div><div class="t">开机自启</div>
-        <div class="d">默认开：重启后自动启动引擎（轻量规则）。关掉后升级也不会强行打开。</div></div>
+      <div class="setrow"><span class="chip" aria-hidden="true">⏻</span>
+        <div class="grow"><div class="t">开机自启</div>
+        <div class="d">重启后自动启动引擎（轻量规则）。关掉后升级也不会强行打开。</div></div>
         <label class="switch"><input type="checkbox" id="swAutostart" data-act aria-label="开机自启"><i></i></label></div>
-    </div>
-    <div class="card pad">
-      <h2>界面风格</h2>
-      <p>点击瞬间切换全界面，选择会记住。深浅色在右上角切换，每套风格都适配。</p>
-      <div class="styleopts" role="radiogroup" aria-label="界面风格选项">
-        <button type="button" class="netopt" data-style-opt="glass" role="radio" aria-checked="false"><span><b>透明反光玻璃</b><small>图标同款玻璃光泽：半透明、高光斜纹、边缘亮线（推荐）</small></span><span class="tick">✓</span></button>
-        <button type="button" class="netopt" data-style-opt="jade" role="radio" aria-checked="false"><span><b>白玉嫩粉</b><small>原风格精修：白玉底、嫩粉强调、柔和阴影</small></span><span class="tick">✓</span></button>
-        <button type="button" class="netopt" data-style-opt="material" role="radio" aria-checked="false"><span><b>Material</b><small>淡紫强调、扁平卡片，参考 SukiSU Nova 设置页</small></span><span class="tick">✓</span></button>
-        <button type="button" class="netopt" data-style-opt="miuix" role="radio" aria-checked="false"><span><b>Miuix</b><small>小米式大圆角、柔和阴影、简洁层级</small></span><span class="tick">✓</span></button>
-        <button type="button" class="netopt" data-style-opt="aurora" role="radio" aria-checked="false"><span><b>极光渐变</b><small>紫粉青渐变背景、半透明卡片、辉光，最华丽</small></span><span class="tick">✓</span></button>
-      </div>
+      <div class="setrow"><span class="chip" aria-hidden="true">◧</span>
+        <div class="grow"><div class="t">界面风格</div>
+        <div class="d">选择应用的界面风格，深浅色在右上角切换</div></div>
+        <div class="pickwrap">
+          <button type="button" class="pickbtn" id="btnStylePick" aria-haspopup="true"
+            aria-expanded="false" aria-label="选择界面风格">
+            <span class="cur" id="styleLabel">透明反光玻璃</span><span class="caret" aria-hidden="true">▾</span></button>
+          <div class="pickmenu" id="styleMenu" role="radiogroup" aria-label="界面风格选项">
+            <button type="button" class="pickopt" data-style-opt="glass" role="radio" aria-checked="false"><span><b>透明反光玻璃</b><small>图标同款光泽，克制保字（推荐）</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-style-opt="jade" role="radio" aria-checked="false"><span><b>白玉嫩粉</b><small>白玉底、嫩粉强调、柔和阴影</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-style-opt="material" role="radio" aria-checked="false"><span><b>Material</b><small>淡紫强调、扁平卡片</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-style-opt="miuix" role="radio" aria-checked="false"><span><b>Miuix</b><small>大圆角、柔和阴影、简洁层级</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-style-opt="aurora" role="radio" aria-checked="false"><span><b>极光渐变</b><small>紫粉青渐变、辉光，最华丽</small></span><span class="tick">✓</span></button>
+          </div>
+        </div></div>
     </div>
     <div class="card pad">
       <h2>规则更新源</h2>
       <p>格式：名称|地址|类型。同步只更新全量规则，轻量规则离线内置、零流量。
         自有服务器清单带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用；
         上游公共源为 HTTPS 回退。</p>
-      <div class="row"><div><div class="t">自动更新网络</div>
+      <div class="setrow"><span class="chip" aria-hidden="true">↻</span>
+        <div class="grow"><div class="t">自动更新网络</div>
         <div class="d">自动更新在所选网络下进行；手动点同步不受限。全量包约 1.8MB，先拉几百字节清单比对，无变化不下载。</div></div>
-        <button type="button" class="netpick" id="btnNetMode" data-act
-          aria-haspopup="true" aria-expanded="false"
-          aria-label="选择自动更新网络"><span id="netModeLabel">仅 WiFi 更新</span><span aria-hidden="true">▾</span></button></div>
-      <div class="netopts" id="netOptions" role="radiogroup" aria-label="自动更新网络选项">
-        <button type="button" class="netopt" data-net="wifi" data-act role="radio" aria-checked="true">
-          <span><b>仅 WiFi 更新</b><small>连 WiFi 时才自动更新，不耗流量（默认）</small></span><span class="tick">✓</span></button>
-        <button type="button" class="netopt" data-net="mobile" data-act role="radio" aria-checked="false">
-          <span><b>仅流量更新</b><small>只用移动数据自动更新，连 WiFi 时不自动更新</small></span><span class="tick">✓</span></button>
-        <button type="button" class="netopt" data-net="both" data-act role="radio" aria-checked="false">
-          <span><b>WiFi+流量更新</b><small>任意网络都自动更新</small></span><span class="tick">✓</span></button>
-      </div>
+        <div class="pickwrap">
+          <button type="button" class="pickbtn" id="btnNetMode" data-act
+            aria-haspopup="true" aria-expanded="false"
+            aria-label="选择自动更新网络"><span class="cur" id="netModeLabel">仅 WiFi 更新</span><span class="caret" aria-hidden="true">▾</span></button>
+          <div class="pickmenu" id="netOptions" role="radiogroup" aria-label="自动更新网络选项">
+            <button type="button" class="pickopt" data-net="wifi" data-act role="radio" aria-checked="true">
+              <span><b>仅 WiFi 更新</b><small>连 WiFi 时才自动更新，不耗流量（默认）</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-net="mobile" data-act role="radio" aria-checked="false">
+              <span><b>仅流量更新</b><small>只用移动数据自动更新</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-net="both" data-act role="radio" aria-checked="false">
+              <span><b>WiFi+流量更新</b><small>任意网络都自动更新</small></span><span class="tick">✓</span></button>
+          </div>
+        </div></div>
       <p id="syncInfo" style="margin-top:10px">上次同步：-</p>
       <div class="errbox" id="sourcesErr" style="display:none"></div>
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
@@ -1138,6 +1171,8 @@ themeLabel();
 
 /* 界面风格五套：点击瞬间切换，localStorage + ctl config 双持久化 */
 const UI_STYLES = ["jade","material","miuix","aurora","glass"];
+const STYLE_LABELS = {glass:"透明反光玻璃", jade:"白玉嫩粉", material:"Material",
+  miuix:"Miuix", aurora:"极光渐变"};
 function applyStyle(name, persist){
   if (UI_STYLES.indexOf(name) < 0) name = "glass";
   document.documentElement.dataset.style = name;
@@ -1146,13 +1181,31 @@ function applyStyle(name, persist){
     b.classList.toggle("active", on);
     b.setAttribute("aria-checked", on ? "true" : "false");
   });
+  const sl = $("#styleLabel"); if (sl) sl.textContent = STYLE_LABELS[name];
   if (persist){
     try { localStorage.setItem("ml-style", name); } catch(e){}
     if (hasBridge()) ctl("set-ui-style " + name).catch(() => {});
   }
 }
+function closeMenus(except){
+  document.querySelectorAll(".pickmenu.open").forEach(m => {
+    if (m !== except) m.classList.remove("open"); });
+  document.querySelectorAll(".pickbtn").forEach(b =>
+    b.setAttribute("aria-expanded",
+      b.parentElement.querySelector(".pickmenu.open") ? "true" : "false"));
+}
+function toggleMenu(btnId, menuId){
+  const menu = $(menuId), willOpen = !menu.classList.contains("open");
+  closeMenus();
+  if (willOpen) menu.classList.add("open");
+  $(btnId).setAttribute("aria-expanded", willOpen ? "true" : "false");
+}
+$("#btnStylePick").onclick = e => { e.stopPropagation();
+  toggleMenu("#btnStylePick", "#styleMenu"); };
+document.addEventListener("click", e => {
+  if (!e.target.closest(".pickwrap")) closeMenus(); });
 document.querySelectorAll("[data-style-opt]").forEach(b => {
-  b.onclick = () => { applyStyle(b.dataset.styleOpt, true);
+  b.onclick = () => { applyStyle(b.dataset.styleOpt, true); closeMenus();
     toast("已切换界面风格"); log("界面风格: " + b.dataset.styleOpt); };
 });
 applyStyle(document.documentElement.dataset.style || "glass", false);
@@ -1221,21 +1274,17 @@ const NET_LABELS = {wifi:"仅 WiFi 更新", mobile:"仅流量更新", both:"WiFi
 function renderNetMode(){
   const mode = NET_LABELS[state.update_network] ? state.update_network : "wifi";
   $("#netModeLabel").textContent = NET_LABELS[mode];
-  document.querySelectorAll(".netopt[data-net]").forEach(b => {
+  document.querySelectorAll("[data-net]").forEach(b => {
     const on = b.dataset.net === mode;
     b.classList.toggle("active", on);
     b.setAttribute("aria-checked", on ? "true" : "false");
   });
 }
-$("#btnNetMode").onclick = () => {
-  const box = $("#netOptions");
-  const open = box.classList.toggle("open");
-  $("#btnNetMode").setAttribute("aria-expanded", open ? "true" : "false");
-};
-document.querySelectorAll(".netopt[data-net]").forEach(b => b.onclick = async () => {
+$("#btnNetMode").onclick = e => { e.stopPropagation();
+  toggleMenu("#btnNetMode", "#netOptions"); };
+document.querySelectorAll("[data-net]").forEach(b => b.onclick = async () => {
   const mode = b.dataset.net;
-  $("#netOptions").classList.remove("open");
-  $("#btnNetMode").setAttribute("aria-expanded", "false");
+  closeMenus();
   if (mode === state.update_network){ renderNetMode(); return; }
   const prev = state.update_network;
   act("set-update-network " + mode, NET_LABELS[mode] + "已保存", {
