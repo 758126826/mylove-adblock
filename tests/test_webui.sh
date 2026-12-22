@@ -22,9 +22,9 @@ window.ksu = {exec: async cmd => {
   const slow = window.__slowStatus && cmd.includes(' status');
   await new Promise(r => setTimeout(r, slow ? 4000 : 60));
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
-    running:false, ready:false, version:"v1.3", black:13209, white:0, queries:0,
+    running:false, ready:false, version:"v1.3.1", black:13209, white:0, queries:0,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
-    allow_count:0, block_count:0, wifi_only:1, block_quic:1, block_dot:0,
+    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0,
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
     {allow:["com.example.chat"], block:[]})};
@@ -36,6 +36,8 @@ window.ksu = {exec: async cmd => {
   if (cmd.includes(' set-profile light')) window.__profile='light';
   if (cmd.includes(' set-scope apps')) window.__scope='apps';
   if (cmd.includes(' set-scope global')) window.__scope='global';
+  const nm = cmd.match(/set-update-network (wifi|mobile|both)/);
+  if (nm) window.__net = nm[1];
   if (cmd.includes(' get-sources')) return {errno:0, stdout: JSON.stringify(
     {sources:btoa("x|https://example.com/manifest.json|manifest\\n")})};
   if (cmd.includes(' sync')) { await new Promise(r=>setTimeout(r,800));
@@ -129,6 +131,23 @@ setTimeout(async () => {
   const topHtml = document.querySelector('#topList').innerHTML;
   out.push('topShown=' + (topHtml.includes('ads.example.com') && topHtml.includes('30')));
   out.push('topOrder=' + (topHtml.indexOf('ads.example.com') < topHtml.indexOf('tracker.example.net')));
+  // 自动更新网络三选一：展开、选仅流量、再选WiFi+流量，标签与调用回显
+  document.querySelector('[data-page="settings"]').click(); await sleep(300);
+  out.push('netDefaultLabel=' + (document.querySelector('#netModeLabel').textContent === '仅 WiFi 更新'));
+  document.querySelector('#btnNetMode').click(); await sleep(200);
+  out.push('netOptionsOpen=' + document.querySelector('#netOptions').classList.contains('open'));
+  document.querySelector('[data-net="mobile"]').click();
+  await waitFor(() => window.__net === 'mobile');
+  out.push('netMobileCall=' + window.__calls.some(c => c.includes('set-update-network mobile')));
+  await sleep(600);
+  out.push('netMobileLabel=' + (document.querySelector('#netModeLabel').textContent === '仅流量更新'));
+  out.push('netMobileActive=' + document.querySelector('[data-net="mobile"]').classList.contains('active'));
+  document.querySelector('#btnNetMode').click(); await sleep(200);
+  document.querySelector('[data-net="both"]').click();
+  await waitFor(() => window.__net === 'both');
+  await sleep(600);
+  out.push('netBothLabel=' + (document.querySelector('#netModeLabel').textContent === 'WiFi+流量更新'));
+  document.querySelector('[data-page="home"]').click(); await sleep(200);
   // 慢状态请求期间导航立即切换
   window.__slowStatus = true;
   document.querySelector('#btnRetry').click(); await sleep(200);
@@ -146,7 +165,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

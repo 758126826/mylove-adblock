@@ -21,6 +21,6 @@ DATA="${ML_DATA:-/data/adb/young_hosts}"
 autostart=$(grep -E '^autostart=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
 [ "$autostart" = "0" ] || sh "$MODDIR/ctl.sh" start >/dev/null 2>&1
 # 自动同步全量规则：后台延迟执行，不阻塞开机；
-# 仅WiFi开关与24小时间隔在 ctl sync-auto 内判断，清单验签后无变化不下载规则包。
+# 自动更新网络模式（仅WiFi/仅流量/WiFi+流量）与24小时间隔在 ctl sync-auto 内判断，清单验签后无变化不下载规则包。
 ( sleep 20; i=0; while [ $i -lt 4 ]; do sh "$MODDIR/ctl.sh" sync-auto && break; i=$((i+1)); sleep 900; done ) >/dev/null 2>&1 </dev/null &
 exit 0

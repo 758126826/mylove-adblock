@@ -116,6 +116,21 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 .switch input:checked + i{background:linear-gradient(135deg,var(--pink),var(--pink2))}
 .switch input:checked + i:before{transform:translateX(21px)}
 .switch input:disabled + i{opacity:.45;cursor:not-allowed}
+.netpick{flex:none;display:flex;align-items:center;gap:6px;padding:9px 14px;
+  border-radius:99px;background:var(--pink-soft);color:var(--pink);
+  font-weight:700;font-size:13px}
+.netpick:disabled{opacity:.45}
+.netopts{display:none;flex-direction:column;gap:8px;padding:0 0 14px}
+.netopts.open{display:flex}
+.netopt{display:flex;justify-content:space-between;align-items:center;
+  text-align:left;padding:12px 14px;border-radius:14px;background:var(--card2);
+  border:1.5px solid var(--line);font-size:13.5px}
+.netopt small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.netopt .tick{color:var(--pink);font-weight:800;visibility:hidden}
+.netopt.active{border-color:var(--pink);
+  background:linear-gradient(150deg,var(--pink-soft),var(--card) 70%)}
+.netopt.active .tick{visibility:visible}
+.netopt:disabled{opacity:.45}
 .console{font:12px/1.75 ui-monospace,Menlo,monospace;color:var(--muted);
   white-space:pre-wrap;word-break:break-all;background:var(--soft);
   border:1px solid var(--line);border-radius:14px;padding:12px 14px;min-height:64px;
@@ -329,9 +344,19 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <p>格式：名称|地址|类型。同步只更新全量规则，轻量规则离线内置、零流量。
         自有服务器清单带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用；
         上游公共源为 HTTPS 回退。</p>
-      <div class="row"><div><div class="t">仅 WiFi 更新</div>
-        <div class="d">自动更新只在 WiFi 下进行；手动点同步不受限。全量包约 1.8MB，先拉几百字节清单比对，无变化不下载。</div></div>
-        <label class="switch"><input type="checkbox" id="swWifi" data-act aria-label="仅 WiFi 更新"><i></i></label></div>
+      <div class="row"><div><div class="t">自动更新网络</div>
+        <div class="d">自动更新在所选网络下进行；手动点同步不受限。全量包约 1.8MB，先拉几百字节清单比对，无变化不下载。</div></div>
+        <button type="button" class="netpick" id="btnNetMode" data-act
+          aria-haspopup="true" aria-expanded="false"
+          aria-label="选择自动更新网络"><span id="netModeLabel">仅 WiFi 更新</span><span aria-hidden="true">▾</span></button></div>
+      <div class="netopts" id="netOptions" role="radiogroup" aria-label="自动更新网络选项">
+        <button type="button" class="netopt" data-net="wifi" data-act role="radio" aria-checked="true">
+          <span><b>仅 WiFi 更新</b><small>连 WiFi 时才自动更新，不耗流量（默认）</small></span><span class="tick">✓</span></button>
+        <button type="button" class="netopt" data-net="mobile" data-act role="radio" aria-checked="false">
+          <span><b>仅流量更新</b><small>只用移动数据自动更新，连 WiFi 时不自动更新</small></span><span class="tick">✓</span></button>
+        <button type="button" class="netopt" data-net="both" data-act role="radio" aria-checked="false">
+          <span><b>WiFi+流量更新</b><small>任意网络都自动更新</small></span><span class="tick">✓</span></button>
+      </div>
       <p id="syncInfo" style="margin-top:10px">上次同步：-</p>
       <div class="errbox" id="sourcesErr" style="display:none"></div>
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
@@ -458,7 +483,7 @@ function updateSaveButtons(){
 const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:13209, white:0,
   queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, tcp_strict:0,
   log:0, response:"zero", updated:0, profile:"light", light_black:13209,
-  full_black:237297, allow_count:0, block_count:0, wifi_only:1, package_bytes:1887436,
+  full_black:237297, allow_count:0, block_count:0, update_network:"wifi", package_bytes:1887436,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
@@ -565,7 +590,7 @@ function renderStatus(error){
     ? "返回 NXDOMAIN" : "返回 0.0.0.0 / ::";
   $("#statsNote").textContent = error ? ""
     : "查询 " + fmt(state.queries) + " · 已拦截 " + fmt(state.blocked);
-  $("#swWifi").checked = !!state.wifi_only;
+  renderNetMode();
   const mb = state.package_bytes ? (state.package_bytes/1048576).toFixed(2) + " MB" : "-";
   $("#syncInfo").textContent = "上次同步：" +
     (state.updated ? new Date(state.updated*1000).toLocaleString() : "尚未同步（全量为内置占位）")
@@ -846,7 +871,30 @@ $("#scopeApps").onclick = () => {
     if (r && r.ok) state.scope = "apps";
   });
 };
-$("#swWifi").onchange = e => act("set-wifi-only " + (e.target.checked?1:0), "仅WiFi更新已保存");
+const NET_LABELS = {wifi:"仅 WiFi 更新", mobile:"仅流量更新", both:"WiFi+流量更新"};
+function renderNetMode(){
+  const mode = NET_LABELS[state.update_network] ? state.update_network : "wifi";
+  $("#netModeLabel").textContent = NET_LABELS[mode];
+  document.querySelectorAll(".netopt").forEach(b => {
+    const on = b.dataset.net === mode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+$("#btnNetMode").onclick = () => {
+  const box = $("#netOptions");
+  const open = box.classList.toggle("open");
+  $("#btnNetMode").setAttribute("aria-expanded", open ? "true" : "false");
+};
+document.querySelectorAll(".netopt").forEach(b => b.onclick = async () => {
+  const mode = b.dataset.net;
+  $("#netOptions").classList.remove("open");
+  $("#btnNetMode").setAttribute("aria-expanded", "false");
+  if (mode === state.update_network){ renderNetMode(); return; }
+  const r = await act("set-update-network " + mode, NET_LABELS[mode] + "已保存");
+  if (r && r.ok) state.update_network = mode;
+  renderNetMode();
+});
 $("#swQuic").onchange = e => act("set-quic " + (e.target.checked?1:0), "QUIC 设置已保存");
 $("#swDot").onchange = e => {
   if (e.target.checked && !confirm(

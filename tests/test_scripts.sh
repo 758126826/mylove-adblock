@@ -122,7 +122,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v1.3' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v1.3.1' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -241,18 +241,51 @@ cmp -s "$DATA/rules.txt" "$T/active.before" || fail "sync changed light active"
 if timeout 10 sh "$MOD/ctl.sh" set-profile bogus | grep -q '"ok":true'; then fail "bad profile"; fi
 ok "双档切换与同步隔离保持"
 
-# ---- 仅WiFi自动更新保持 ----
+# ---- 自动更新网络三选一（v1.3.1）----
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
-pycheck "$out" "d['wifi_only']==1 and d['package_bytes']>0"
-out=$(ML_WIFI=0 timeout 10 sh "$MOD/ctl.sh" sync-auto)
-echo "$out" | grep -q '"skipped":"wifi"' || fail "sync-auto wifi skip: $out"
-out=$(ML_WIFI=1 timeout 10 sh "$MOD/ctl.sh" sync-auto)
-echo "$out" | grep -q '"skipped":"recent"' || fail "sync-auto recent: $out"
+pycheck "$out" "d['update_network']=='wifi' and d['wifi_only']==1 and d['package_bytes']>0"
+# wifi 模式：无WiFi（只有流量）跳过；有WiFi放行到24h判断
+out=$(ML_WIFI=0 ML_MOBILE=1 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"network"' || fail "sync-auto wifi-mode skip: $out"
+out=$(ML_WIFI=1 ML_MOBILE=0 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"recent"' || fail "sync-auto wifi-mode allow: $out"
+# mobile 模式：WiFi连着不放行；只有流量放行
+timeout 10 sh "$MOD/ctl.sh" set-update-network mobile | grep -q '"ok":true' || fail "set mobile"
+grep -qx 'update_network=mobile' "$DATA/config.conf" || fail "mobile persisted"
+out=$(ML_WIFI=1 ML_MOBILE=1 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"network"' || fail "sync-auto mobile-mode wifi skip: $out"
+out=$(ML_WIFI=0 ML_MOBILE=1 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"recent"' || fail "sync-auto mobile-mode allow: $out"
+out=$(ML_WIFI=0 ML_MOBILE=0 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"network"' || fail "sync-auto mobile-mode offline skip: $out"
+# both 模式：任意网络放行（识别不到也放行，沿用旧关开关语义）
+timeout 10 sh "$MOD/ctl.sh" set-update-network both | grep -q '"ok":true' || fail "set both"
+out=$(ML_WIFI=0 ML_MOBILE=0 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"recent"' || fail "sync-auto both-mode allow: $out"
+# 非法值拒绝；旧 set-wifi-only 兼容映射
+if timeout 10 sh "$MOD/ctl.sh" set-update-network bogus | grep -q '"ok":true'; then fail "bad network mode"; fi
+timeout 10 sh "$MOD/ctl.sh" set-wifi-only 1 >/dev/null || fail "legacy set-wifi-only 1"
+grep -qx 'update_network=wifi' "$DATA/config.conf" || fail "legacy wifi mapping"
+timeout 10 sh "$MOD/ctl.sh" set-wifi-only 0 >/dev/null || fail "legacy set-wifi-only 0"
+grep -qx 'update_network=both' "$DATA/config.conf" || fail "legacy both mapping"
+timeout 10 sh "$MOD/ctl.sh" set-update-network wifi >/dev/null || fail "restore wifi mode"
+# 旧配置迁移：wifi_only 开->wifi，关->both（无新键时）
+grep -v '^update_network=' "$DATA/config.conf" > "$T/cfg.tmp" && mv "$T/cfg.tmp" "$DATA/config.conf"
+grep -v '^wifi_only=' "$DATA/config.conf" > "$T/cfg.tmp" && mv "$T/cfg.tmp" "$DATA/config.conf"
+echo 'wifi_only=0' >> "$DATA/config.conf"
+timeout 10 sh "$MOD/ctl.sh" status >/dev/null || fail "status migrate both"
+grep -qx 'update_network=both' "$DATA/config.conf" || fail "migrate wifi_only=0 -> both"
+grep -v '^update_network=' "$DATA/config.conf" > "$T/cfg.tmp" && mv "$T/cfg.tmp" "$DATA/config.conf"
+grep -v '^wifi_only=' "$DATA/config.conf" > "$T/cfg.tmp" && mv "$T/cfg.tmp" "$DATA/config.conf"
+echo 'wifi_only=1' >> "$DATA/config.conf"
+timeout 10 sh "$MOD/ctl.sh" status >/dev/null || fail "status migrate wifi"
+grep -qx 'update_network=wifi' "$DATA/config.conf" || fail "migrate wifi_only=1 -> wifi"
+# 手动同步不受网络模式限制
 printf '||manual.example.com^\n' > "$T/raw3.txt"
 printf 'raw|file://%s/raw3.txt|raw\n' "$T" > "$DATA/sources.conf"
-out=$(ML_WIFI=0 timeout 30 sh "$MOD/ctl.sh" sync)
+out=$(ML_WIFI=0 ML_MOBILE=0 timeout 30 sh "$MOD/ctl.sh" sync)
 echo "$out" | grep -q '"changed":true' || fail "manual sync: $out"
-ok "仅WiFi自动更新、手动不受限保持"
+ok "自动更新网络三选一、旧配置迁移、手动不受限"
 
 # ---- check-domain / get-log ----
 out=$(timeout 10 sh "$MOD/ctl.sh" check-domain my-ads.example.com)
@@ -395,9 +428,9 @@ if command -v flock >/dev/null 2>&1; then
 fi
 
 # ---- P2-6：配置损坏 status 仍合法 JSON ----
-printf 'scope=garbage"\nblock_quic=xyz\nwifi_only=9\nresponse=<script>\nprofile=weird\nqueue=abc\nblock_dot=maybe\ntcp_strict=\n' > "$DATA/config.conf"
+printf 'scope=garbage"\nblock_quic=xyz\nwifi_only=9\nupdate_network=garbage\nresponse=<script>\nprofile=weird\nqueue=abc\nblock_dot=maybe\ntcp_strict=\n' > "$DATA/config.conf"
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail "status corrupted"
-pycheck "$out" "d['scope']=='global' and d['block_quic']==1 and d['wifi_only']==1"
+pycheck "$out" "d['scope']=='global' and d['block_quic']==1 and d['wifi_only']==1 and d['update_network']=='wifi'"
 pycheck "$out" "d['response']=='zero' and d['profile']=='light' and d['block_dot']==0 and d['tcp_strict']==0"
 printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\n' > "$DATA/config.conf"
 ok "配置损坏 status 合法 JSON 且回退默认值"
@@ -457,12 +490,12 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v1.3' || fail "customize banner: $out"
+echo "$out" | grep -q 'v1.3.1' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
 grep -qx 'tcp_strict=0' "$T/data3/config.conf" || fail "migrate tcp_strict"
-grep -qx 'wifi_only=1' "$T/data3/config.conf" || fail "migrate wifi_only"
+grep -qx 'update_network=wifi' "$T/data3/config.conf" || fail "migrate update_network"
 grep -qx 'profile=full' "$T/data3/config.conf" || fail "migrate profile preserved"
 grep -qx 'scope=apps' "$T/data3/config.conf" || fail "migrate scope preserved"
 grep -qx 'newseed.example.com' "$T/data3/rules_light.txt" || fail "new seed overwrite light"
@@ -652,7 +685,7 @@ PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync-auto >/dev/nu
 cfgpid=$!
 sleep 1
 for cmd in "set-profile full" "set-profile light" "set-scope apps" "set-scope global" \
-           "set-quic 0" "set-quic 1" "set-dot 1" "set-dot 0" "set-wifi-only 0" "set-wifi-only 1"; do
+           "set-quic 0" "set-quic 1" "set-dot 1" "set-dot 0" "set-update-network mobile" "set-update-network both" "set-update-network wifi"; do
   PATH="$T/toybin:$PATH" timeout 15 sh "$MOD/ctl.sh" $cmd | grep -q '"ok":true' \
     || fail "config during sync: $cmd"
   timeout 10 sh "$MOD/ctl.sh" status >/dev/null || fail "status during config"
@@ -685,14 +718,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v1.3' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=4' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v1.3.1' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=5' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v1.3/versionCode 4、签名注释、无原作者标识"
+ok "v1.3.1/versionCode 5、签名注释、无原作者标识"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"

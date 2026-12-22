@@ -326,7 +326,7 @@ ensure_defaults_inner() {
     fresh=0
     if [ ! -f "$DATA/config.conf" ]; then
         fresh=1
-        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
+        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
     fi
     if [ -f "$MODDIR/seed_rules.txt" ]; then
         cmp -s "$MODDIR/seed_rules.txt" "$DATA/rules_light.txt" 2>/dev/null || \
@@ -346,7 +346,11 @@ ensure_defaults_inner() {
     ensure_key log 0
     ensure_key response zero
     ensure_key queue 42137
-    ensure_key wifi_only 1
+    # v1.3.1 迁移：旧 wifi_only 开->wifi，关->both；已有新键不覆盖
+    if ! grep -qE '^update_network=' "$DATA/config.conf" 2>/dev/null; then
+        if [ "$(cfg_bool wifi_only 1)" = "0" ]; then echo 'update_network=both' >> "$DATA/config.conf"
+        else echo 'update_network=wifi' >> "$DATA/config.conf"; fi
+    fi
     ensure_key block_dot 0
     ensure_key tcp_strict 0
     ensure_key autostart 1
@@ -380,6 +384,27 @@ is_wifi() {
     cmd wifi status 2>/dev/null | grep -qi 'connected to' && return 0
     ip -o addr show wlan0 2>/dev/null | grep -q ' inet ' && return 0
     return 1
+}
+is_mobile() {
+    case "${ML_MOBILE:-}" in 1) return 0 ;; 0) return 1 ;; esac
+    dumpsys connectivity 2>/dev/null | grep -qiE '(CELLULAR|MOBILE).*CONNECTED' && return 0
+    ip -o addr show 2>/dev/null | grep -qE ' (rmnet|ccmni|pdp|wwan)[0-9]* .* inet ' && return 0
+    return 1
+}
+update_network_get() {
+    if grep -qE '^update_network=' "$DATA/config.conf" 2>/dev/null; then
+        cfg_enum update_network wifi wifi mobile both
+    elif [ "$(cfg_bool wifi_only 1)" = "0" ]; then echo both
+    else echo wifi; fi
+}
+# 自动更新网络放行：wifi=只走WiFi；mobile=只走流量（WiFi连着时实际走WiFi，不放行）；
+# both=任意网络（沿用旧 wifi_only=0 语义，识别不到也放行）
+update_network_allowed() {
+    case "$(update_network_get)" in
+        wifi) is_wifi ;;
+        mobile) is_mobile && ! is_wifi ;;
+        *) return 0 ;;
+    esac
 }
 sleep_tick() { sleep 0.1 2>/dev/null || sleep 1; }
 bool_json() { if [ "$1" = "1" ]; then echo true; else echo false; fi; }
@@ -466,7 +491,7 @@ cmd_status() {
         esac
         top=$(state_raw top)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"wifi_only":%s,"package_bytes":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
@@ -476,7 +501,8 @@ cmd_status() {
         "$(cfg_bool block_dot 0)" "$(cfg_bool tcp_strict 0)" "$(cfg_bool log 0)" \
         "$(cfg_enum response zero zero nxdomain)" "$(stats_get updated)" "$profile" \
         "$light_black" "$full_black" "$allow_count" "$block_count" \
-        "$(cfg_bool wifi_only 1)" "$(stats_get package_bytes)"
+        "$(update_network_get)" \
+        "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)"
 }
 cmd_start() {
     ensure_defaults
@@ -661,8 +687,8 @@ case "$1" in
     sync) cmd_sync manual ;;
     sync-auto)
         ensure_defaults
-        if [ "$(cfg_bool wifi_only 1)" = "1" ] && ! is_wifi; then
-            echo '{"ok":true,"skipped":"wifi"}'; exit 0
+        if ! update_network_allowed; then
+            printf '{"ok":true,"skipped":"network","update_network":"%s"}\n' "$(update_network_get)"; exit 0
         fi
         updated=$(stats_get updated)
         now="${ML_NOW:-$(date +%s)}"
@@ -672,8 +698,22 @@ case "$1" in
         fi
         cmd_sync auto
         ;;
+    set-update-network)
+        case "$2" in
+            wifi|mobile|both)
+                ensure_defaults; cfg_set update_network "$2"
+                # 同步旧键，降级旧版时语义接近（wifi->仅WiFi，其余->不限）
+                if [ "$2" = "wifi" ]; then cfg_set wifi_only 1; else cfg_set wifi_only 0; fi
+                echo '{"ok":true}' ;;
+            *) echo '{"ok":false}'; exit 1 ;;
+        esac
+        ;;
     set-wifi-only)
-        case "$2" in 0|1) ensure_defaults; cfg_set wifi_only "$2"; echo '{"ok":true}' ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in
+            1) ensure_defaults; cfg_set update_network wifi; cfg_set wifi_only 1; echo '{"ok":true}' ;;
+            0) ensure_defaults; cfg_set update_network both; cfg_set wifi_only 0; echo '{"ok":true}' ;;
+            *) echo '{"ok":false}'; exit 1 ;;
+        esac
         ;;
     set-profile)
         ensure_defaults

@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v1.3"
+ui_print "       My Love 去广告 v1.3.1"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -34,7 +34,7 @@ command -v iptables >/dev/null 2>&1 || ui_print "! 未找到 iptables，拦截�
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 mkdir -p "$DATA" || { ui_print "✗ 无法创建数据目录 $DATA，安装中止"; exit 1; }
 if [ ! -f "$DATA/config.conf" ]; then
-    printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
+    printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
 fi
 # 配置补新键默认值（已有值一律保留）
 ensure_key() { grep -qE "^$1=" "$DATA/config.conf" 2>/dev/null || echo "$1=$2" >> "$DATA/config.conf"; }
@@ -43,7 +43,11 @@ ensure_key block_quic 1
 ensure_key log 0
 ensure_key response zero
 ensure_key queue 42137
-ensure_key wifi_only 1
+# v1.3.1 迁移：旧 wifi_only 开->仅WiFi，关->WiFi+流量
+if ! grep -qE '^update_network=' "$DATA/config.conf" 2>/dev/null; then
+    if grep -qE '^wifi_only=0' "$DATA/config.conf" 2>/dev/null; then echo 'update_network=both' >> "$DATA/config.conf"
+    else echo 'update_network=wifi' >> "$DATA/config.conf"; fi
+fi
 ensure_key block_dot 0
 ensure_key tcp_strict 0
 ensure_key autostart 1
