@@ -1541,6 +1541,7 @@ typedef struct {
     Rules rules;
     int have_rules;          /* a good rule set is currently loaded */
     int load_error;          /* last load/reload failed (old kept) */
+    long reload_seq;         /* v3.7: increments per load, ctl verifies reload */
     int bound_queue;         /* queue actually bound at startup */
     UidList allow_uids, block_uids;
     UidList deep_uids;       /* v3.3 deep_apps.txt (package/UID per line) */
@@ -1948,7 +1949,7 @@ static void daemon_write_state(Daemon *d) {
                "enobufs=%ld\nverdict_errors=%ld\ncrash_count=%ld\n"
                "deep_mode=%d\ndeep_blocked=%ld\nsni_blocked=%ld\n"
                "cname_blocked=%ld\ndoh_ip_blocked=%ld\n"
-               "term_ignored=%ld\nlast_term_pid=%ld\ntop=%s\n",
+               "term_ignored=%ld\nlast_term_pid=%ld\nreload_seq=%ld\ntop=%s\n",
             (long)getpid(), (long long)d->started, ML_VERSION,
             rules_black_count(&d->rules), rules_white_count(&d->rules),
             d->stat_queries, d->stat_blocked, d->stat_allowed, d->stat_errors,
@@ -1960,7 +1961,7 @@ static void daemon_write_state(Daemon *d) {
             read_crash_count_file(cpath),
             d->cfg.deep_mode, d->stat_deep_blocked, d->stat_sni_blocked,
             d->stat_cname_blocked, d->stat_doh_ip_blocked,
-            (long)g_term_ignored, (long)g_last_ignored_pid, top);
+            (long)g_term_ignored, (long)g_last_ignored_pid, d->reload_seq, top);
     atomic_finish_ex(f, tmp, path, 0); /* status: no fsync (see atomic_finish_ex) */
     d->last_state_write = time(NULL);
     if (d->logf) fflush(d->logf);
@@ -2321,6 +2322,7 @@ static int daemon_load_all(Daemon *d) {
         d->logf = fopen(d->log_path, "a");
         if (d->logf) setvbuf(d->logf, NULL, _IOFBF, 8192);
     }
+    d->reload_seq++;
     daemon_write_state(d);
     return fresh_ok ? 0 : -1;
 }

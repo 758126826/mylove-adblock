@@ -133,12 +133,19 @@ if [ "$boot_fuse" = "1" ]; then
 else
     rm -f "$DATA/.boot_fuse" 2>/dev/null
     printf '%s %s\n' "$BOOT_ID" "${ba_count:-0}" > "$DATA/.boot_attempt" 2>/dev/null
-    ( sleep 120; rm -f "$DATA/.boot_attempt" ) >/dev/null 2>&1 </dev/null &
+    # 稳定判定（v3.7 防误伤）：120s 后引擎在跑或用户关自启才清标记；
+    # 引擎没起来（start 失败已重试）也清——那不是 bootloop。
+    ( sleep 120
+      _epid=$(cat "$DATA/daemon.pid" 2>/dev/null | tr -d ' \r\n')
+      case "$_epid" in ''|*[!0-9]*) rm -f "$DATA/.boot_attempt" ;;
+          *) kill -0 "$_epid" 2>/dev/null && rm -f "$DATA/.boot_attempt" ;; esac
+    ) >/dev/null 2>&1 </dev/null &
 fi
 if [ "$boot_fuse" = "1" ]; then
     slog "熔断跳过自启"
-elif [ "$autostart" = "0" ] && [ -f "$DATA/.autostart_off" ]; then
+elif [ "$autostart" = "0" ]; then
     slog "autostart=0（用户已关闭），不自启"
+    rm -f "$DATA/.boot_attempt"
 else
     # 退避重试 5 次约 2.5 分钟：开机早期 netfilter/iptables 可能未就绪
     started=0
@@ -151,7 +158,7 @@ else
             slog "模块已禁用/待卸载，停止自启重试"; started=1; break
         fi
         autostart=$(grep -E '^autostart=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
-        if [ "$autostart" = "0" ] && [ -f "$DATA/.autostart_off" ]; then
+        if [ "$autostart" = "0" ]; then
             slog "用户已关闭自启，停止自启重试"; started=1; break
         fi
         # desired 复查（P2）：首次尝试后 ctl start 已写 desired=on，
@@ -195,21 +202,27 @@ fi
 if [ "$sync_loop_alive" = "1" ]; then
     slog "后台同步循环已在跑（pid $sl_pid），不叠加"
 else
-    ( sleep 20
+    # exec sh -c：循环进程 $$ 即自身 pid，退出只删自己的 pid 文件
+    # （v3.7 防旧循环误删新循环记录）；脚本串含 service.sh 供身份核对。
+    ( exec sh -c '
+      MODDIR="$1"; DATA="$2"  # ml-sync-loop service.sh
+      sleep 20
       while :; do
           [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break
           [ -f "$DATA/.sync_loop.stop" ] && break
+          sh "$MODDIR/ctl.sh" housekeeping >/dev/null 2>&1
           sh "$MODDIR/ctl.sh" sync-auto >/dev/null 2>&1
-          # 分段睡（每小时查一次停止标记，卸载/禁用后最迟 1 小时自停；
-          # 正常卸载由 uninstall 直接杀循环，不等这里）
           n=0
           while [ $n -lt 6 ]; do
               sleep 3600; n=$((n + 1))
+              sh "$MODDIR/ctl.sh" housekeeping >/dev/null 2>&1
               [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break 2
               [ -f "$DATA/.sync_loop.stop" ] && break 2
           done
       done
-      rm -f "$DATA/.sync_loop.pid" ) >/dev/null 2>&1 </dev/null &
+      read -r _slp _slr < "$DATA/.sync_loop.pid" 2>/dev/null
+      [ "$_slp" = "$$" ] && rm -f "$DATA/.sync_loop.pid"
+    ' sh "$MODDIR" "$DATA" ) >/dev/null 2>&1 </dev/null &
     printf '%s %s %s\n' "$!" "$(date +%s)" "$(proc_start $!)" > "$DATA/.sync_loop.pid" 2>/dev/null
     rm -f "$DATA/.sync_loop.stop"
     slog "后台同步循环已启动（pid $!，每 6 小时复查）"

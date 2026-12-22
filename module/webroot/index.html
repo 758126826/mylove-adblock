@@ -813,6 +813,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnCleanClose" aria-label="关闭净化浏览" style="display:none">关闭</button>
       </div>
       <p id="cleanStatus" style="margin-top:8px;color:var(--muted)"></p>
+      <div id="cleanHideList" style="margin-top:8px"></div>
       <iframe id="cleanFrame" title="净化浏览" style="display:none;width:100%;height:70vh;border:1px solid var(--border,#8884);border-radius:14px;background:#fff" sandbox="allow-scripts allow-forms"></iframe>
     </div>
     <div class="card pad" id="browserGuideCard">
@@ -925,6 +926,7 @@ let state = {scope:"global", profile:"light"};
 let apps = [], appsLoaded = false, appRenderLimit = 100, busy = false, lastCheckDomain = "";
 let appsListMode = "scope"; /* scope=放行/拦截名单 deep=深度净化名单 */
 let settingsLoaded = {custom:false, sources:false};
+let customRev = "";  /* v3.7 版本冲突防覆盖 */
 let editorDirty = {custom:false, sources:false, custom2:false};
 /* 编辑脏标记顶层注册（P1-4）：旧版误嵌在主题按钮 onclick 内，
    没点过深浅切换前编辑不标脏，切页回来被文件内容覆盖丢失。 */
@@ -1752,7 +1754,9 @@ async function loadSettings(){
     return;
   }
   try {
-    const customVal = unb64((await ctl("get-custom")).custom || "");
+    const _gc = await ctl("get-custom");
+    const customVal = unb64(_gc.custom || "");
+    if (_gc.rev) customRev = _gc.rev;
     if (!editorDirty.custom) $("#customText").value = customVal;
     settingsLoaded.custom = true;
     $("#customErr").style.display = "none";
@@ -1847,6 +1851,10 @@ function act(args, okMsg, opts){
   }
   pressBtn(opts.btn, opts.keepEnabled);
   if (opts.optimistic) opts.optimistic();  /* 界面瞬间响应，不等 ctl */
+  /* 优先通道（v3.7）：同步最长约 320 秒排在串行队列里，停止/
+     关开关不能等它。同步下载不占主锁，后端可安全并行执行。 */
+  const priority = opts.priority || args === "stop" ||
+    /^set-(quic|dot|doh|tcp-strict|mp-ad|log|response|autostart|deep|float-mark)\b/.test(args);
   const queued = actQueue.find(j => j.key === key && !j.started && j.args);
   if (queued){
     /* 同操作还没开始执行又点了：只保留最新一份，不重复发 ctl */
@@ -1891,6 +1899,17 @@ function act(args, okMsg, opts){
       return null;
     }
   };
+  if (priority && actQueue.some(j => j.key === "sync")){
+    pendAdd(job.key); busy = true;
+    return (async () => {
+      const r = await job.run();
+      pendDel(job.key); busy = pending.size > 0;
+      lastMutationDoneAt = Date.now();
+      if (job.btns) job.btns.forEach(releaseBtn);
+      scheduleRefresh();
+      return r;
+    })();
+  }
   return enqueueJob(job);
 }
 function doSync(targetProfile){
@@ -2272,9 +2291,11 @@ $("#btnPdnsAllow").onclick = async e => {
   setBtnBusy(btn, true);
   $("#pdnsActions").style.display = "none";  /* 点击即反馈 */
   try {
-    const text = unb64((await ctl("get-custom")).custom || "");
+    const _gc2 = await ctl("get-custom");
+    const text = unb64(_gc2.custom || "");
+    if (_gc2.rev) customRev = _gc2.rev;
     if (text.split(/\n/).some(l => ["@@" + host, "@@" + host + "$important", "@@||" + host + "^$important"].includes(l.trim()))) { toast("已放行 " + host); return; }
-    const r = await act("set-custom " + b64(text.replace(/\n*$/, "\n") + "@@" + host + "\n"),
+    const r = await act("set-custom " + b64(text.replace(/\n*$/, "\n") + "@@" + host + "\n") + (customRev ? " " + customRev : ""),
       "已放行私人 DNS 主机名 " + host);
     if (!r || !r.ok) $("#pdnsActions").style.display = "";
   } catch(err){
@@ -2416,8 +2437,8 @@ $("#btnFloatCaptureHome").onclick = () => { goPage("settings"); markCapture($("#
 /* v3.5 净化浏览：ctl 抓页注入隐藏样式 -> iframe 显示；
    点选隐藏生成选择器存 clean_hide.txt，同站下次自动隐藏。 */
 let cleanHost = "", cleanPicking = false, cleanHideRules = null;
-async function loadCleanHide(){
-  if (cleanHideRules) return cleanHideRules;
+async function loadCleanHide(force){
+  if (cleanHideRules && !force) return cleanHideRules;
   cleanHideRules = [];
   if (!hasBridge()) return cleanHideRules;
   try {
@@ -2426,6 +2447,32 @@ async function loadCleanHide(){
       .split("\n").filter(Boolean);
   } catch(e){}
   return cleanHideRules;
+}
+/* 点选隐藏撤销（v3.7）：已记住的隐藏逐条列出可删，删后重开网页恢复 */
+async function renderCleanHideList(){
+  const box = $("#cleanHideList"); if (!box) return;
+  const rules = await loadCleanHide();
+  if (!rules.length){ box.innerHTML = ""; return; }
+  box.innerHTML = '<p style="color:var(--muted)">已记住的隐藏（点错了可撤销，撤销后重新打开网页恢复）：</p>' +
+    rules.map((line, i) => {
+      const sep = line.indexOf("|");
+      const host = sep > 0 ? line.slice(0, sep) : line;
+      const sel = sep > 0 ? line.slice(sep + 1) : "";
+      return '<div class="app"><span class="meta"><span class="label">' + esc(host) +
+        '</span><span class="pkg">' + esc(sel) + '</span></span>' +
+        '<button type="button" class="mini-del" data-cleanhide-del="' + i +
+        '" aria-label="撤销隐藏 ' + esc(host) + '">撤销</button></div>';
+    }).join("");
+  box.querySelectorAll("[data-cleanhide-del]").forEach(b => b.onclick = async () => {
+    const rules2 = await loadCleanHide(true);
+    rules2.splice(Number(b.dataset.cleanhideDel), 1);
+    cleanHideRules = rules2;
+    try {
+      await ctl("set-clean-hide " + b64(rules2.join("\n") + (rules2.length ? "\n" : "")));
+      toast("已撤销这条隐藏，重新打开网页即可恢复");
+    } catch(e){ toast("撤销失败：" + (e.message || e)); }
+    renderCleanHideList();
+  });
 }
 function cleanSelector(el){
   if (el.id) return "#" + CSS.escape(el.id);
@@ -2463,6 +2510,7 @@ async function applyCleanHide(){
       try { await ctl("set-clean-hide " + b64(rules.join("\n") + "\n")); } catch(err){}
     }
     toast("已隐藏并记住，以后这个网站不再出现");
+    renderCleanHideList();
   });
 }
 $("#btnCleanOpen").onclick = async e => {
@@ -2482,6 +2530,7 @@ $("#btnCleanOpen").onclick = async e => {
     $("#btnCleanPick").style.display = "";
     $("#btnCleanClose").style.display = "";
     status.textContent = "已打开 " + cleanHost + "，弹窗和常见广告位已自动隐藏。还有广告就点「点选隐藏广告」再点那个广告。";
+    renderCleanHideList();
   } catch(err){ status.textContent = "没打开：" + (err.message || err); }
   finally { setBtnBusy(btn, false); }
 };
@@ -2543,9 +2592,10 @@ function confirmSave(name, text){
 $("#btnSaveCustom").onclick = (e) => {
   if (!settingsLoaded.custom){ toast("自定义规则未成功读取，已禁止保存"); return; }
   if (!confirmSave("自定义规则", $("#customText").value)) return;
-  act("set-custom " + b64($("#customText").value), "自定义规则已保存",
-    {btn:e.currentTarget})
-    .then(r => { if (r && r.ok) editorDirty.custom = false; });
+  act("set-custom " + b64($("#customText").value) + (customRev ? " " + customRev : ""),
+    "自定义规则已保存", {btn:e.currentTarget})
+    .then(r => { if (r && r.ok){ editorDirty.custom = false; if (r.rev) customRev = r.rev; }
+                 if (r && r.conflict){ customCacheLoaded = false; loadCustom(true); } });
 };
 $("#btnAddSource").onclick = (e) => {
   const url = $("#sourceUrl").value.trim();
@@ -2674,7 +2724,9 @@ async function loadCustom(force){
     settingsLoaded.custom = true; renderCustomList(); return;
   }
   try {
-    const text = unb64((await ctl("get-custom")).custom || "");
+    const _gc3 = await ctl("get-custom");
+    const text = unb64(_gc3.custom || "");
+    if (_gc3.rev) customRev = _gc3.rev;
     if (!editorDirty.custom2 && !editorDirty.custom){
       customLines = parseCustomFull(text);
       $("#customText2").value = text;
@@ -2694,9 +2746,12 @@ async function saveCustomLines(okMsg){
   customLines = customLines.map(canonicalCustomLine);
   const text = (customComments.length ? customComments.join("\n") + "\n" : "") +
     customLines.join("\n") + (customLines.length ? "\n" : "");
-  const r = await act("set-custom " + b64(text), okMsg || "自定义规则已保存并生效");
+  const r = await act("set-custom " + b64(text) + (customRev ? " " + customRev : ""),
+    okMsg || "自定义规则已保存并生效");
+  if (r && r.conflict){ customCacheLoaded = false; await loadCustom(true); }
   if (r && r.ok){
     customCacheLoaded = true;
+    if (r.rev) customRev = r.rev;
     editorDirty.custom = false; editorDirty.custom2 = false;
     $("#customText2").value = text; $("#customText").value = text;
     renderCustomList();
@@ -2753,8 +2808,9 @@ async function clearCustomRules(btn){
   btn.classList.add("pressing"); btn.disabled = true;  /* 按下/进行中变色 */
   customLines = []; customComments = []; renderCustomList();
   $("#customText").value = CUSTOM_HEADER; $("#customText2").value = CUSTOM_HEADER;
-  const r = await act("set-custom " + b64(CUSTOM_HEADER),
+  const r = await act("set-custom " + b64(CUSTOM_HEADER) + (customRev ? " " + customRev : ""),
     "已清空全部自定义规则，立即生效");
+  if (r && r.conflict){ customCacheLoaded = false; await loadCustom(true); }
   if (r && r.ok){
     editorDirty.custom = false; editorDirty.custom2 = false;
     renderCustomList();

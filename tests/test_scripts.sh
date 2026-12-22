@@ -46,12 +46,13 @@ case "$1" in
       shift
     done
     echo $$ > "$dd/daemon.pid"
+    seq=0
     write_state() {
-      printf 'pid=%s\nblack=13212\nwhite=1\nqueries=%s\nblocked=3\nallowed=9\nerrors=0\nenobufs=2\nverdict_errors=1\nforge_ok=1\nload_error=0\ntop=ads.example.com:3\n' "$$" "$1" > "$dd/runtime.state"
+      printf 'pid=%s\nblack=13212\nwhite=1\nqueries=%s\nblocked=3\nallowed=9\nerrors=0\nenobufs=2\nverdict_errors=1\nforge_ok=1\nload_error=0\nqueue=42137\nreload_seq=%s\ntop=ads.example.com:3\n' "$$" "$1" "$seq" > "$dd/runtime.state"
     }
     trap 'exit 0' TERM INT
     trap 'write_state 42' USR1
-    trap 'write_state 42' USR2
+    trap 'seq=$((seq+1)); write_state 42' USR2
     write_state 10
     if [ "${FAKE_NO_READY:-}" != "1" ]; then
       sleep "${FAKE_READY_DELAY:-0}"
@@ -106,14 +107,28 @@ case "$args" in
       "$IPT_STATE" > "$IPT_STATE.tmp" && mv "$IPT_STATE.tmp" "$IPT_STATE"; exit 0 ;;
   "-t mangle -S INPUT"*)
     grep '^INPUT|' "$IPT_STATE" | sed 's/^INPUT|/-A INPUT /'; exit 0 ;;
-  "-t mangle -C NET_DNS_Q "*)
-    rest=${args#-t mangle -C NET_DNS_Q }
-    grep -Fxq "NET_DNS_Q|$rest" "$IPT_STATE"; exit $? ;;
-  "-t mangle -A NET_DNS_Q "*)
-    rest=${args#-t mangle -A NET_DNS_Q }
-    echo "NET_DNS_Q|$rest" >> "$IPT_STATE"; exit 0 ;;
+  "-t mangle -I OUTPUT 1 -j "*)
+    chain=${args##* }; echo "OUTPUT|-j $chain" >> "$IPT_STATE"; exit 0 ;;
+  "-t mangle -I INPUT 1 -j "*)
+    chain=${args##* }; echo "INPUT|-j $chain" >> "$IPT_STATE"; exit 0 ;;
+  "-t mangle -E "*)
+    set -- $args; old=$4; new=$5
+    awk -v o="$old" -v n="$new" '{
+      if ($0 == "CHAIN|" o) print "CHAIN|" n
+      else if (index($0, o "|") == 1) print n substr($0, length(o)+1)
+      else if ($0 == "OUTPUT|-j " o) print "OUTPUT|-j " n
+      else if ($0 == "INPUT|-j " o) print "INPUT|-j " n
+      else print }' "$IPT_STATE" > "$IPT_STATE.tmp" && mv "$IPT_STATE.tmp" "$IPT_STATE"
+    exit 0 ;;
+  "-t mangle -C NET_DNS_Q"*)
+    rest=${args#-t mangle -C }; chain=${rest%% *}; rule=${rest#* }
+    grep -Fxq "$chain|$rule" "$IPT_STATE"; exit $? ;;
+  "-t mangle -A NET_DNS_Q"*)
+    rest=${args#-t mangle -A }; chain=${rest%% *}; rule=${rest#* }
+    echo "$chain|$rule" >> "$IPT_STATE"; exit 0 ;;
   "-t mangle -S NET_DNS_Q"*)
-    grep -q '^NET_DNS_Q|.*NFQUEUE' "$IPT_STATE" && echo "-A NET_DNS_Q -p udp --dport 53 -j NFQUEUE --queue-num 42137 --queue-bypass"
+    chain=${args##* }
+    grep "^$chain|" "$IPT_STATE" | sed "s/^$chain|/-A $chain /"
     exit 0 ;;
   "-t mangle -L NET_DNS_Q"*)
     while IFS= read -r line; do
@@ -151,7 +166,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.6' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.7' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -482,8 +497,8 @@ ok "ready 超时不杀引擎、不撤链、报错明示 QUIC，手动 stop 清�
 
 # ---- 分栈：v6 失败 v4 成功如实报告 ----
 printf '#!/bin/sh\nexit 1\n' > "$T/bad_ipt"; chmod +x "$T/bad_ipt"
-out=$(ML_IP6TABLES="$T/bad_ipt" timeout 15 sh "$MOD/ctl.sh" start) || fail "start v6 bad: $out"
-pycheck "$out" "d['ok']==True and d['ipv4_active']==True and d['ipv6_active']==False"
+out=$(ML_IP6TABLES="$T/bad_ipt" timeout 15 sh "$MOD/ctl.sh" start) && fail "start v6 bad should fail: $out"
+pycheck "$out" "d['ok']==False and d['ipv4_active']==True and d['ipv6_active']==False"
 out=$(ML_IP6TABLES="$T/bad_ipt" timeout 10 sh "$MOD/ctl.sh" status)
 pycheck "$out" "d['ipv4_active']==True and d['ipv6_active']==False and d['quic_dropped']==7"
 ML_IP6TABLES="$T/bad_ipt" timeout 15 sh "$MOD/ctl.sh" stop >/dev/null || fail "stop v6 bad"
@@ -591,6 +606,7 @@ mkdir -p "$T/custmod2" "$T/bin3" "$T/data3"
 cp "$ROOT/module/customize.sh" "$ROOT/module/sources.conf" "$T/custmod2/"
 printf 'newseed.example.com\n' > "$T/custmod2/seed_rules.txt"
 printf '#!/bin/sh\necho "young_hosts 1.2"\n' > "$T/custmod2/young_hosts"; chmod +x "$T/custmod2/young_hosts"
+for _f in ctl.sh update_rules.sh service.sh uninstall.sh; do printf '#!/bin/sh\nexit 0\n' > "$T/custmod2/$_f"; done
 printf '#!/bin/sh\necho aarch64\n' > "$T/bin3/uname"; chmod +x "$T/bin3/uname"
 printf 'scope=apps\nprofile=full\n' > "$T/data3/config.conf"
 printf 'fullkeep.example.com\n' > "$T/data3/rules_full.txt"
@@ -605,7 +621,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.6' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.7' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -835,14 +851,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.6' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=29' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.7' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=30' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.6/versionCode 29、签名注释、无原作者标识"
+ok "v3.7/versionCode 30、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -851,8 +867,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.6' and d['versionCode']==29, d
-assert d['zipUrl'].startswith('https://') and 'v3.6' in d['zipUrl'], d
+assert d['version']=='v3.7' and d['versionCode']==30, d
+assert d['zipUrl'].startswith('https://') and 'v3.7' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -864,7 +880,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.6 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.7 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -947,7 +963,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.6' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.7' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -1181,6 +1197,7 @@ ok "流量日志开启满 24 小时 status 自动关闭并落盘"
 
 # status sync_degraded 透传
 printf 'profile=light\ndegraded=1\nreason=清单源不可用测试\nunsigned_sources=2\nchecked_at=1\n' > "$DATA/sync_status.txt"
+cp "$DATA/sync_status.txt" "$DATA/sync_status_light.txt"
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
 pycheck "$out" "d['sync_degraded']==True and d['unsigned_sources']==2 and '清单源' in d['sync_reason']"
 rm -f "$DATA/sync_status.txt"
@@ -1471,6 +1488,57 @@ d=json.loads(sys.argv[1]); t=base64.b64decode(d['rules']).decode()
 assert 'example.com|.ad-box' in t and 'example.com|#pop' in t, t
 PYEOF
 ok "v3.5 净化浏览拦本机/file 地址、点选隐藏记忆存取"
+
+# ---- v3.7 审计全修 ----
+# 自定义规则版本冲突：旧 rev 保存被拒不覆盖
+out=$(timeout 10 sh "$MOD/ctl.sh" get-custom)
+rev=$(printf '%s' "$out" | python3 -c 'import json,sys;print(json.load(sys.stdin)["rev"])')
+printf 'marked.example.com\n' >> "$DATA/custom_rules.txt"
+stale=$(printf 'stale.example.com\n' | base64 | tr -d '\n')
+out=$(timeout 10 sh "$MOD/ctl.sh" set-custom "$stale" "$rev") && fail "stale custom save must conflict"
+pycheck "$out" "d['ok']==False and d['conflict']==True"
+grep -qx 'marked.example.com' "$DATA/custom_rules.txt" || fail "conflict overwrote marked rule"
+ok "v3.7 自定义规则版本冲突拒绝覆盖"
+# set-apps 保留未列条目
+printf 'com.unlisted.app\n' > "$DATA/block_apps.txt"
+apps_b64=$(printf 'com.android.settings\n' | base64 | tr -d '\n')
+out=$(timeout 10 sh "$MOD/ctl.sh" set-apps block "$apps_b64") || fail "set-apps preserve: $out"
+grep -qx 'com.unlisted.app' "$DATA/block_apps.txt" || fail "unlisted app dropped"
+grep -qx 'com.android.settings' "$DATA/block_apps.txt" || fail "listed app not saved"
+ok "v3.7 应用名单保存保留未列条目"
+# housekeeping 日志 24h 自动关（不靠 WebUI）
+timeout 10 sh "$MOD/ctl.sh" set-log 1 >/dev/null
+python3 - "$DATA/config.conf" <<'PYEOF'
+import sys,time
+p=sys.argv[1]; lines=open(p).read().splitlines()
+lines=[("log_since=%d"%(int(time.time())-90000)) if l.startswith("log_since=") else l for l in lines]
+open(p,"w").write("\n".join(lines)+"\n")
+PYEOF
+out=$(timeout 10 sh "$MOD/ctl.sh" housekeeping) || fail "housekeeping: $out"
+pycheck "$out" "d['ok']==True and d['log_auto_off']==True"
+grep -qx 'log=0' "$DATA/config.conf" || fail "housekeeping log not off"
+ok "v3.7 housekeeping 日志自动关"
+# 同步状态不串档：full 降级不污染 light 状态
+printf 'profile=full\ndegraded=1\nreason=full-only\nunsigned_sources=9\nchecked_at=1\n' > "$DATA/sync_status_full.txt"
+printf 'profile=light\ndegraded=0\nreason=nochange\nunsigned_sources=0\nchecked_at=1\n' > "$DATA/sync_status_light.txt"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['profile']=='light' and d['sync_degraded']==False and d['unsigned_sources']==0"
+ok "v3.7 同步状态按档位不串档"
+# clean-fetch 重定向跳内网被拒（假 curl）
+cat > "$T/fake_curl" <<'CEOF'
+#!/bin/sh
+hdr=""; out=""
+while [ $# -gt 0 ]; do case "$1" in -D) hdr="$2"; shift 2;; -o) out="$2"; shift 2;; *) shift;; esac; done
+printf 'HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/admin\r\n\r\n' > "$hdr"
+printf '<html></html>' > "$out"
+CEOF
+chmod +x "$T/fake_curl"
+redir=$(printf 'https://example.com/' | base64 | tr -d '\n')
+if ML_CURL="$T/fake_curl" timeout 10 sh "$MOD/ctl.sh" clean-fetch "$redir" >/dev/null 2>&1; then
+  fail "clean-fetch redirect to loopback must be refused"
+fi
+ok "v3.7 净化浏览重定向逐跳校验拒内网"
+
 
 kill $HTTP_PID 2>/dev/null
 echo "ALL $pass SCRIPT CHECKS PASSED"

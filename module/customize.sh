@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.6"
+ui_print "       My Love 去广告 v3.7"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -20,8 +20,10 @@ case "$ARCH" in
         ;;
 esac
 
+install_fail() { ui_print "✗ 安装失败：$1，未报假成功；请检查存储空间后重刷"; exit 1; }
 chmod 755 "$MODPATH/young_hosts" "$MODPATH/ctl.sh" "$MODPATH/update_rules.sh" \
-          "$MODPATH/service.sh" "$MODPATH/uninstall.sh" 2>/dev/null
+          "$MODPATH/service.sh" "$MODPATH/uninstall.sh" 2>/dev/null \
+    || install_fail "无法设置脚本执行权限"
 # v2.7 移除管理器 ▶ 按钮：升级时清掉旧版残留 action.sh
 rm -f "$MODPATH/action.sh"
 chmod 644 "$MODPATH/module.prop" "$MODPATH/seed_rules.txt" "$MODPATH/sources.conf" \
@@ -40,14 +42,34 @@ DATA="${ML_DATA:-/data/adb/young_hosts}"
 mkdir -p "$DATA" || { ui_print "✗ 无法创建数据目录 $DATA，安装中止"; exit 1; }
 # 原子写：先写临时文件再 mv 替换，绝不原地截断规则文件
 # （安装中断/断电时旧规则保持完整，P2）。
-atomic_cp() { # src dst
-    cp -f "$1" "$2.tmp.$$" 2>/dev/null && mv -f "$2.tmp.$$" "$2" 2>/dev/null
+atomic_cp() { # src dst：失败如实中止，不报安装成功（v3.7）
+    cp -f "$1" "$2.tmp.$$" 2>/dev/null && mv -f "$2.tmp.$$" "$2" 2>/dev/null \
+        || { rm -f "$2.tmp.$$"; install_fail "写入 $2 失败"; }
+}
+write_or_fail() { # dst content
+    printf '%s' "$2" > "$1.tmp.$$" 2>/dev/null && mv -f "$1.tmp.$$" "$1" 2>/dev/null \
+        || { rm -f "$1.tmp.$$"; install_fail "写入 $1 失败"; }
 }
 if [ ! -f "$DATA/config.conf" ]; then
-    printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
+    write_or_fail "$DATA/config.conf" 'scope=global
+block_quic=1
+log=0
+response=zero
+queue=42137
+profile=light
+update_network=wifi
+block_dot=0
+tcp_strict=0
+autostart=1
+block_doh=1
+mp_ad=1
+deep_mode=0
+float_mark=0
+'
 fi
+[ -w "$DATA/config.conf" ] || install_fail "配置文件不可写"
 # 配置补新键默认值（已有值一律保留）
-ensure_key() { grep -qE "^$1=" "$DATA/config.conf" 2>/dev/null || echo "$1=$2" >> "$DATA/config.conf"; }
+ensure_key() { grep -qE "^$1=" "$DATA/config.conf" 2>/dev/null || echo "$1=$2" >> "$DATA/config.conf" || install_fail "补配置键 $1 失败"; }
 ensure_key scope global
 ensure_key block_quic 1
 ensure_key log 0
@@ -64,25 +86,29 @@ ensure_key tcp_strict 0
 ensure_key mp_ad 1
 ensure_key deep_mode 0
 ensure_key float_mark 0
-# v3.6 Young 定版：默认风格泡泡便当。一次性迁移（标记文件），
+# v3.7 Young 定版：默认风格泡泡便当。一次性迁移（标记文件），
 # 之后用户自己改的风格不再被覆盖。
 if [ ! -f "$DATA/.ui_bento_default_v36" ]; then
     tmp="$DATA/config.conf.tmp.$$"
     grep -vE '^ui_style=' "$DATA/config.conf" 2>/dev/null > "$tmp"
-    echo 'ui_style=bento' >> "$tmp"
-    mv -f "$tmp" "$DATA/config.conf"
+    echo 'ui_style=bento' >> "$tmp" || install_fail "写默认风格失败"
+    mv -f "$tmp" "$DATA/config.conf" || install_fail "写默认风格失败"
     : > "$DATA/.ui_bento_default_v36" 2>/dev/null
 fi
 # v1.4 自启规则：新装/升级默认开机自启；只有用户在 WebUI 主动关过
 # （.autostart_off 标记）才保留关闭。旧配置里残留的 autostart=0
 # （无标记）一律改回 1，修真机「重启后仍已暂停」。
+# v3.7 自启口径统一：config.conf 为准，标记只作兼容同步；
+# 升级不再把用户关掉的 autostart=0 强改回 1。
 if [ -f "$DATA/.autostart_off" ]; then
-    grep -qE '^autostart=' "$DATA/config.conf" 2>/dev/null || echo 'autostart=0' >> "$DATA/config.conf"
-else
     tmp="$DATA/config.conf.tmp.$$"
     grep -vE '^autostart=' "$DATA/config.conf" 2>/dev/null > "$tmp"
-    echo 'autostart=1' >> "$tmp"
-    mv -f "$tmp" "$DATA/config.conf"
+    echo 'autostart=0' >> "$tmp" || install_fail "写自启配置失败"
+    mv -f "$tmp" "$DATA/config.conf" || install_fail "写自启配置失败"
+elif ! grep -qE '^autostart=' "$DATA/config.conf" 2>/dev/null; then
+    echo 'autostart=1' >> "$DATA/config.conf" || install_fail "写自启配置失败"
+elif grep -qE '^autostart=0' "$DATA/config.conf" 2>/dev/null; then
+    : > "$DATA/.autostart_off" 2>/dev/null
 fi
 # 双档规则：轻量云版已同步过则保留云版（v2.2），未同步用内置新种子；
 # 全量=保留旧数据不丢
@@ -105,7 +131,8 @@ fi
 profile=$(grep -E '^profile=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
 if [ "$profile" = "full" ]; then atomic_cp "$DATA/rules_full.txt" "$DATA/rules.txt"
 else atomic_cp "$DATA/rules_light.txt" "$DATA/rules.txt"; fi
-[ -f "$DATA/custom_rules.txt" ] || printf '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n' > "$DATA/custom_rules.txt"
+[ -f "$DATA/custom_rules.txt" ] || write_or_fail "$DATA/custom_rules.txt" '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式
+'
 # 自定义白名单升 $important（压过上游 important 黑名单），原子替换
 if awk '{ t=$0; sub(/^[[:space:]]+/,"",t); sub(/[[:space:]]+$/,"",t);
           if (t ~ /^@@/ && t !~ /\$/) print t "$important"; else print $0 }' \
@@ -119,8 +146,9 @@ if awk '{ t=$0; sub(/^[[:space:]]+/,"",t); sub(/[[:space:]]+$/,"",t);
 else
     rm -f "$DATA/custom_rules.txt.tmp.$$"
 fi
-[ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
-[ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt"
+[ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt" || install_fail "创建放行名单失败"
+[ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt" || install_fail "创建拦截名单失败"
+[ -f "$DATA/deep_apps.txt" ] || : > "$DATA/deep_apps.txt" || install_fail "创建深度名单失败"
 # 源表迁移：旧版默认源表直接换新默认；用户改过的保留，
 # 但若没有清单源，补上带签名校验的默认清单源
 OLD_SOURCES_SHA="a82fbe37865a6bb0214c06a76883dd6ddc7624823ec942aea352de0f631ed5e3"

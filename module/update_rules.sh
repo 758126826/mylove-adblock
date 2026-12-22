@@ -330,11 +330,13 @@ count_black() {
 }
 state_get() { grep -E "^$1=" "$STATE" 2>/dev/null | tail -n 1 | cut -d= -f2-; }
 # 同步状态明示（降级/部分失败/未签名源），供 ctl/WebUI 读取展示
-write_sync_status() { # degraded reason
-    printf 'profile=%s\ndegraded=%s\nreason=%s\nunsigned_sources=%s\nchecked_at=%s\n' \
-        "$PROFILE" "$1" "$2" "${UNSIGNED_SOURCES:-0}" "$(date +%s)" \
-        > "$DATA/sync_status.txt.tmp.$$" 2>/dev/null && \
-        mv -f "$DATA/sync_status.txt.tmp.$$" "$DATA/sync_status.txt" 2>/dev/null
+write_sync_status() { # degraded reason：按档位分文件防串档（v3.7）
+    for _sf in "$DATA/sync_status_${PROFILE}.txt" "$DATA/sync_status.txt"; do
+        printf 'profile=%s\ndegraded=%s\nreason=%s\nunsigned_sources=%s\nchecked_at=%s\n' \
+            "$PROFILE" "$1" "$2" "${UNSIGNED_SOURCES:-0}" "$(date +%s)" \
+            > "$_sf.tmp.$$" 2>/dev/null && \
+            mv -f "$_sf.tmp.$$" "$_sf" 2>/dev/null
+    done
 }
 # NOCHANGE 时刷新检查时间：自动同步按 stats.updated 判 24h 间隔，
 # 不刷新会每 6 小时重复拉清单（P2）。
