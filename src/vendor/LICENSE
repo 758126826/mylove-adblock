@@ -1,0 +1,11 @@
+The code in this directory (ed25519_verify.c / ed25519_verify.h) was
+written for the My Love ad-blocking engine and is dedicated to the
+public domain. Where public-domain dedication is not recognized, it is
+licensed under the BSD Zero Clause License (0BSD): permission to use,
+copy, modify and distribute for any purpose, without fee, is hereby
+granted, provided the above copyright notice and this permission
+notice appear in all copies. The software is provided "as is" without
+warranty of any kind.
+
+SHA-512 constants are the standard FIPS 180-4 values. Curve constants
+are derived at runtime from the Ed25519 specification (RFC 8032).

@@ -1,0 +1,109 @@
+My Love 去广告（young_hosts）第三方署名与许可证说明
+====================================================
+
+本项目自有代码（src/engine.c、module/ 下脚本与 WebUI、build.sh、文档）
+由 My Love / Young 以 GPL-3.0-or-later 发布，见仓库根目录 LICENSE。
+
+规则数据来自下列第三方项目，各自版权归原项目所有，继续遵循其原始
+许可证；本文件按各许可证要求保留署名。合并/转换后的规则再分发时
+（包括放到自有服务器供模块下载、打包进模块 zip、发布到 GitHub），
+必须同时满足下列每一源的条款，不能只挂本项目的 GPL。
+
+------------------------------------------------------------
+1. 去广告 hosts（轻量档种子源）
+------------------------------------------------------------
+来源：去广告 hosts 模块 v289 的 hosts 拦截条目（0.0.0.0 开头），
+      转换去重后 17129 条，存于 data/seed_source.txt；
+      后缀最小化后 13209 条为 module/seed_rules.txt。
+上游项目：lingeringsound/10007 与 lingeringsound/10007_auto
+      （GitHub，hosts of block ads / 自动更新去广告的 hosts）
+许可证：GPL-3.0（上游仓库 LICENSE，GitHub 标注 GPL-3.0）
+署名要求：保留上游项目名与许可证声明（即本节）；再分发修改版
+      （含转换/去重后的域名清单）须以 GPL-3.0 同条款发布并提供
+      对应源（本仓库 data/seed_source.txt 即为该源清单）。
+注意：本项目只取用了域名条目本身，未使用上游模块的脚本、文案与
+      界面；上游 hosts 本身又引用了多个公开列表（其 README 有致谢
+      名单），个别域名条目的原始出处以各上游为准。
+核对：2026-12-22 查上游 GitHub 仓库页，License 标注 GPL-3.0。
+
+------------------------------------------------------------
+2. anti-AD（全量档合并源之一）
+------------------------------------------------------------
+来源：https://anti-ad.net/adguard.txt（模块默认回退源之一；
+      自有服务器合并全量规则时亦取自此源）
+上游项目：privacy-protection-tools/anti-AD（GitHub / anti-ad.net）
+许可证：MIT
+署名要求：MIT 要求在软件/数据副本中保留版权声明与许可声明。
+      再分发含 anti-AD 条目的合并规则时，须随附本节署名与下方
+      MIT 许可文本；建议同时保留上游文件头（Title/Version 等）。
+MIT 许可文本：
+  Permission is hereby granted, free of charge, to any person
+  obtaining a copy of this software and associated documentation
+  files (the "Software"), to deal in the Software without
+  restriction, including without limitation the rights to use,
+  copy, modify, merge, publish, distribute, sublicense, and/or
+  sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following
+  conditions:
+  The above copyright notice and this permission notice shall be
+  included in all copies or substantial portions of the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+  EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+  OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+  HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+  WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+  OTHER DEALINGS IN THE SOFTWARE.
+核对：2026-12-22 查上游 GitHub 仓库页，License 标注 MIT。
+
+------------------------------------------------------------
+3. AdGuard DNS filter（全量档合并源之一）
+------------------------------------------------------------
+来源：https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt
+      （HostlistsRegistry 中 filterId=1 的 AdGuard DNS filter；
+      模块默认回退源之一，自有服务器合并全量规则时亦取自此源）
+上游项目：AdguardTeam/AdGuardSDNSFilter（GitHub），
+      由 AdGuard Base filter、Tracking Protection filter、
+      Mobile Ads filter、EasyList、EasyPrivacy 等合并简化而成。
+许可证：GPL-3.0（上游仓库 LICENSE，GitHub 标注 GPL-3.0；
+      HostlistsRegistry 仓库同样为 GPL-3.0）
+署名要求：保留上游项目名与许可证声明（即本节）；再分发含其条目的
+      合并规则须以 GPL-3.0 同条款发布。AdGuard 为其权利人的商标，
+      本项目仅以名称指明规则来源，不表示与 AdGuard 有任何隶属或
+      背书关系。
+核对：2026-12-22 查上游 GitHub 仓库页，License 标注 GPL-3.0；
+      本地快照文件头 Title/Version/Homepage 与上游一致。
+
+------------------------------------------------------------
+4. Magisk 模块安装模板
+------------------------------------------------------------
+module/META-INF/com/google/android/update-binary 与 updater-script
+为 Magisk 官方模块模板文件（topjohnwu/Magisk），GPL-3.0。
+本项目未修改其逻辑，仅按模板约定打包；再分发时保留此说明。
+
+------------------------------------------------------------
+5. 验签实现
+------------------------------------------------------------
+v1.2 起规则清单使用 Ed25519 签名验签：私钥只放在服务器之外，
+公钥编译进引擎，清单与规则包验签不过一律拒绝使用。
+验签代码 src/vendor/ed25519_verify.c/.h 为本项目自写（SHA-512
+常数为 FIPS 180-4 标准值，曲线常数按 RFC 8032 运行时推导），
+以 public domain / 0BSD 发布，见 src/vendor/LICENSE；
+不含第三方代码，无额外署名义务。
+
+------------------------------------------------------------
+再分发注意事项（汇总）
+------------------------------------------------------------
+- 本仓库/模块包/自有服务器上的合并规则同时含 GPL-3.0（源 1、3）
+  与 MIT（源 2）条目：整体再分发按 GPL-3.0 条款进行，并保留
+  MIT 的版权与许可声明（本文件），即可同时满足三源要求。
+- 发布到 GitHub 或公开分发模块 zip 时，LICENSE 与本 NOTICE 必须
+  一并包含；只发 zip 不发源码时，须在包内附源码获取方式
+  （GPL-3.0 对应源要求）。
+- 自有服务器（规则更新通道）公开提供合并规则下载，属于再分发，
+  同样适用上述条款；服务器上建议同时放一份本 NOTICE。
+- 域名本身多为事实性数据，但清单的选取与编排可能受版权保护；
+  本项目不主张对第三方域名条目的权利，也不保证清单无误杀。
+- 本文件为工程合规记录，不是法律意见；商用或大规模分发前
+  请自行复核各上游最新许可证。

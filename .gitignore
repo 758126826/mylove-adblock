@@ -7,3 +7,9 @@ server/mylove-hosts/rules.txt
 *.zip
 *.tar.gz
 __pycache__/
+# 本地工具链与构建产物不入仓（zig 放 tools/，见 build.sh）
+*.log
+.DS_Store
+*.swp
+# 注意：data/seed_source.txt 与 module/seed_rules.txt 是种子规则源/产物，必须入仓，
+# 不要把 data/ 或 *.txt 整体忽略。

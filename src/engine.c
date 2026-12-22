@@ -1,9 +1,13 @@
 /*
- * young_hosts - DNS ad-blocking daemon (NFQUEUE, raw netlink)
- * Single-file C, no libnetfilter_queue dependency.
+ * My Love ad-blocking engine (young_hosts) - DNS filter daemon
+ * (NFQUEUE, raw netlink). Single translation unit, no
+ * libnetfilter_queue dependency; Ed25519 manifest verification is
+ * vendored under src/vendor/ and included below.
  * Only DNS packets (udp/tcp 53, queued by iptables) reach userspace.
- * Fail-open: iptables uses --queue-bypass and queue flag FAIL_OPEN,
- * so if this daemon dies, traffic passes instead of breaking network.
+ * Fail-open everywhere: iptables uses --queue-bypass and queue flag
+ * FAIL_OPEN, and any internal failure (forge, parse, verdict) lets
+ * the original packet through instead of breaking the network.
+ *宁可漏拦，不断网。
  */
 #define _GNU_SOURCE
 #define _DEFAULT_SOURCE
@@ -38,9 +42,15 @@
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_queue.h>
 
-#define YH_VERSION "1.1"
+#include "vendor/ed25519_verify.c"
+
+#define ML_VERSION "1.2"
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
+#define RULES_FILE_MAX (32u * 1024u * 1024u) /* hard cap per rules file */
+#define RULE_LINE_MAX 2048                    /* longer lines are skipped */
+#define LOG_FILE_MAX (1024u * 1024u)          /* rotate dns.log at 1MB */
+#define MANIFEST_MAX (1024u * 1024u)
 
 /* ---------------- utilities ---------------- */
 static void *xmalloc(size_t n) {
@@ -68,6 +78,26 @@ static char *trim(char *s) {
     char *e = s + strlen(s);
     while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
     return s;
+}
+/* fsync the directory containing path so a rename survives power loss. */
+static void fsync_dir_of(const char *path) {
+    char dir[1024];
+    snprintf(dir, sizeof(dir), "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash == dir) slash[1] = 0;
+    else if (slash) *slash = 0;
+    else snprintf(dir, sizeof(dir), ".");
+    int fd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (fd >= 0) { fsync(fd); close(fd); }
+}
+/* Finish an atomic write: flush + fsync tmp file, rename, fsync dir. */
+static int atomic_finish(FILE *f, const char *tmp, const char *path) {
+    if (fflush(f) != 0 || fsync(fileno(f)) != 0) { fclose(f); unlink(tmp); return -1; }
+    if (fclose(f) != 0) { unlink(tmp); return -1; }
+    chmod(tmp, 0644);
+    if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
+    fsync_dir_of(path);
+    return 0;
 }
 
 /* ---------------- domain handling ---------------- */
@@ -103,38 +133,48 @@ int normalize_domain(const char *in, char *out, size_t outsz) {
     return labels >= 2;
 }
 
-/* ---------------- string set (open addressing) ---------------- */
+/* ---------------- string set (open addressing, tombstones) ---------------- */
+#define SET_TOMBSTONE ((char *)(uintptr_t)1)
 typedef struct {
     char **slots;
-    size_t cap, count;
+    size_t cap, count, used; /* used = count + tombstones */
 } StrSet;
 
-void set_init(StrSet *s) { s->cap = 1024; s->count = 0; s->slots = xcalloc(s->cap, sizeof(char *)); }
+void set_init(StrSet *s) {
+    s->cap = 1024; s->count = 0; s->used = 0;
+    s->slots = xcalloc(s->cap, sizeof(char *));
+}
 void set_free(StrSet *s) {
     if (!s->slots) return;
-    for (size_t i = 0; i < s->cap; i++) free(s->slots[i]);
-    free(s->slots); s->slots = NULL; s->cap = s->count = 0;
+    for (size_t i = 0; i < s->cap; i++)
+        if (s->slots[i] && s->slots[i] != SET_TOMBSTONE) free(s->slots[i]);
+    free(s->slots); s->slots = NULL; s->cap = s->count = s->used = 0;
 }
 static void set_grow(StrSet *s) {
     size_t ncap = s->cap * 2;
     char **nslots = xcalloc(ncap, sizeof(char *));
     for (size_t i = 0; i < s->cap; i++) {
-        if (!s->slots[i]) continue;
+        if (!s->slots[i] || s->slots[i] == SET_TOMBSTONE) continue;
         size_t j = fnv1a(s->slots[i]) & (ncap - 1);
         while (nslots[j]) j = (j + 1) & (ncap - 1);
         nslots[j] = s->slots[i];
     }
-    free(s->slots); s->slots = nslots; s->cap = ncap;
+    free(s->slots); s->slots = nslots; s->cap = ncap; s->used = s->count;
 }
 /* returns 1 if newly inserted, 0 if already present */
 int set_insert(StrSet *s, const char *str) {
     if (!s->slots) set_init(s);
-    if ((s->count + 1) * 10 > s->cap * 7) set_grow(s);
+    if ((s->used + 1) * 10 > s->cap * 7) set_grow(s);
     size_t j = fnv1a(str) & (s->cap - 1);
+    size_t first_tomb = (size_t)-1;
     while (s->slots[j]) {
-        if (strcmp(s->slots[j], str) == 0) return 0;
+        if (s->slots[j] == SET_TOMBSTONE) {
+            if (first_tomb == (size_t)-1) first_tomb = j;
+        } else if (strcmp(s->slots[j], str) == 0) return 0;
         j = (j + 1) & (s->cap - 1);
     }
+    if (first_tomb != (size_t)-1) j = first_tomb;
+    else s->used++;
     s->slots[j] = xstrdup(str);
     s->count++;
     return 1;
@@ -143,19 +183,43 @@ int set_contains(const StrSet *s, const char *str) {
     if (!s->slots || s->count == 0) return 0;
     size_t j = fnv1a(str) & (s->cap - 1);
     while (s->slots[j]) {
-        if (strcmp(s->slots[j], str) == 0) return 1;
+        if (s->slots[j] != SET_TOMBSTONE && strcmp(s->slots[j], str) == 0) return 1;
         j = (j + 1) & (s->cap - 1);
     }
     return 0;
 }
-/* Suffix match: domain or any parent (down to 2 labels) in set. */
-int set_suffix_match(const StrSet *s, const char *domain) {
+/* Remove exact entry (for $badfilter). Returns 1 if it was present. */
+int set_remove(StrSet *s, const char *str) {
+    if (!s->slots || s->count == 0) return 0;
+    size_t j = fnv1a(str) & (s->cap - 1);
+    while (s->slots[j]) {
+        if (s->slots[j] != SET_TOMBSTONE && strcmp(s->slots[j], str) == 0) {
+            free(s->slots[j]);
+            s->slots[j] = SET_TOMBSTONE;
+            s->count--;
+            return 1;
+        }
+        j = (j + 1) & (s->cap - 1);
+    }
+    return 0;
+}
+/* Suffix match: domain or any parent (down to 2 labels) in set.
+ * If matched != NULL, copies the longest (most specific) matching
+ * suffix rule into it. */
+int set_suffix_match_ex(const StrSet *s, const char *domain,
+                        char *matched, size_t msz) {
     const char *p = domain;
     while (strchr(p, '.')) {
-        if (set_contains(s, p)) return 1;
+        if (set_contains(s, p)) {
+            if (matched && msz) snprintf(matched, msz, "%s", p);
+            return 1;
+        }
         p = strchr(p, '.') + 1;
     }
     return 0;
+}
+int set_suffix_match(const StrSet *s, const char *domain) {
+    return set_suffix_match_ex(s, domain, NULL, 0);
 }
 /* 1 if a strict parent of domain is in set (domain redundant under suffix match) */
 int set_parent_match(const StrSet *s, const char *domain) {
@@ -164,22 +228,75 @@ int set_parent_match(const StrSet *s, const char *domain) {
     return set_suffix_match(s, dot + 1);
 }
 
+/* Shared-platform / public-suffix parents: a rule naming exactly one
+ * of these would suffix-block every tenant subdomain, so exact-parent
+ * blacklist entries are refused. Rules for specific subdomains
+ * (ads.github.io) are kept as usual. */
+static const char *const SHARED_PARENTS[] = {
+    "github.io", "gitlab.io", "bitbucket.io", "blogspot.com",
+    "wordpress.com", "herokuapp.com", "netlify.app", "vercel.app",
+    "firebaseapp.com", "web.app", "appspot.com", "azurewebsites.net",
+    "cloudfront.net", "s3.amazonaws.com", "pages.dev", "workers.dev",
+    "r2.dev", "surge.sh", "neocities.org", "glitch.me", "replit.dev",
+    "repl.co", "deno.dev", "fly.dev", "onrender.com", "streamlit.app",
+    "hf.space", "sourceforge.net", "tumblr.com", "weebly.com",
+    "wixsite.com", "squarespace.com", "myshopify.com",
+    /* common public suffixes that must never be suffix-blocked whole */
+    "co.uk", "org.uk", "com.cn", "net.cn", "org.cn", "com.tw",
+    "com.au", "co.jp", "com.br", "co.in", "com.mx", "co.kr",
+    "com.hk", "com.sg", "co.nz", "com.ar", "com.pl", "pl.ua",
+    NULL
+};
+int is_shared_parent(const char *domain) {
+    for (int i = 0; SHARED_PARENTS[i]; i++)
+        if (strcmp(domain, SHARED_PARENTS[i]) == 0) return 1;
+    return 0;
+}
+
 typedef struct {
-    StrSet black, white;
+    StrSet black, white;         /* normal rules */
+    StrSet black_imp, white_imp; /* $important rules */
+    /* $badfilter targets seen before the rule they cancel: exact
+     * domain suppressed when the matching rule is later inserted. */
+    StrSet bad_black, bad_white, bad_black_imp, bad_white_imp;
 } Rules;
 
-void rules_init(Rules *r) { set_init(&r->black); set_init(&r->white); }
-void rules_free(Rules *r) { set_free(&r->black); set_free(&r->white); }
-/* whitelist (absolute) wins over blacklist */
+void rules_init(Rules *r) {
+    set_init(&r->black); set_init(&r->white);
+    set_init(&r->black_imp); set_init(&r->white_imp);
+    set_init(&r->bad_black); set_init(&r->bad_white);
+    set_init(&r->bad_black_imp); set_init(&r->bad_white_imp);
+}
+void rules_free(Rules *r) {
+    set_free(&r->black); set_free(&r->white);
+    set_free(&r->black_imp); set_free(&r->white_imp);
+    set_free(&r->bad_black); set_free(&r->bad_white);
+    set_free(&r->bad_black_imp); set_free(&r->bad_white_imp);
+}
+size_t rules_black_count(const Rules *r) { return r->black.count + r->black_imp.count; }
+size_t rules_white_count(const Rules *r) { return r->white.count + r->white_imp.count; }
+/* Priority (AdGuard semantics): important white > important black >
+ * normal white > normal black. Returns 1 if blocked; matched (if
+ * given) receives the winning rule suffix, or "" when nothing hit. */
+int rules_match(const Rules *r, const char *domain, char *matched, size_t msz) {
+    if (matched && msz) matched[0] = 0;
+    if (set_suffix_match_ex(&r->white_imp, domain, matched, msz)) return 0;
+    if (set_suffix_match_ex(&r->black_imp, domain, matched, msz)) return 1;
+    if (set_suffix_match_ex(&r->white, domain, matched, msz)) return 0;
+    if (set_suffix_match_ex(&r->black, domain, matched, msz)) return 1;
+    if (matched && msz) matched[0] = 0;
+    return 0;
+}
 int rules_is_blocked(const Rules *r, const char *domain) {
-    if (set_suffix_match(&r->white, domain)) return 0;
-    return set_suffix_match(&r->black, domain);
+    return rules_match(r, domain, NULL, 0);
 }
 
 /* ---------------- rule line parsing ---------------- */
 typedef struct {
     long input_lines, parsed_black, parsed_white, duplicates,
-         skipped, invalid, white_removed, suffix_redundant;
+         skipped, invalid, white_removed, suffix_redundant,
+         badfilter_removed, unknown_modifier, shared_exempt,
+         oversized_lines;
 } MergeStats;
 
 static int is_block_ip(const char *tok) {
@@ -191,23 +308,83 @@ static int looks_like_ip(const char *tok) {
     return inet_pton(AF_INET, tok, &a4) == 1 || inet_pton(AF_INET6, tok, &a6) == 1;
 }
 
+typedef struct {
+    char domain[MAX_DOMAIN + 1];
+    int is_white, important, badfilter;
+} RuleToken;
 /* Parse one non-hosts rule token (plain / ||domain^ / @@...).
- * On success fills domain, sets *is_white, returns 1. */
-int parse_rule_token(const char *tok_in, char *domain, size_t dsz, int *is_white) {
+ * Return: 1 ok, 0 invalid, -2 unknown $modifier (skip whole line:
+ * guessing would mis-block, e.g. $badfilter read as a block rule). */
+int parse_rule_token_ex(const char *tok_in, RuleToken *out) {
     char buf[512];
-    if (!tok_in || strlen(tok_in) >= sizeof(buf)) return 0;
+    if (!tok_in || strlen(tok_in) >= sizeof(buf) || !out) return 0;
     strcpy(buf, tok_in);
     char *t = trim(buf);
-    *is_white = 0;
-    if (t[0] == '@' && t[1] == '@') { *is_white = 1; t += 2; }
+    memset(out, 0, sizeof(*out));
+    if (t[0] == '@' && t[1] == '@') { out->is_white = 1; t += 2; }
     if (t[0] == '|' && t[1] == '|') t += 2;
     else if (t[0] == '|' || t[0] == '*') return 0;
-    /* strip AdGuard options / separator / path */
+    /* split off $modifiers (after optional ^ separator) */
+    char *mods = NULL;
     for (char *p = t; *p; p++) {
-        if (*p == '^' || *p == '$' || *p == '/' || *p == ':' || *p == '#') { *p = 0; break; }
+        if (*p == '$') { *p = 0; mods = p + 1; break; }
+        if (*p == '^') { *p = 0; if (p[1] == '$') mods = p + 2; break; }
+        if (*p == '/' || *p == ':' || *p == '#') {
+            /* path/port/fragment rules are URL rules, not DNS rules;
+             * blocking the whole domain for them would mis-kill */
+            return 0;
+        }
     }
     if (strchr(t, '*')) return 0;
-    return normalize_domain(t, domain, dsz);
+    if (mods) {
+        if (!*mods) return -2;
+        char *save = NULL;
+        for (char *m = strtok_r(mods, ",", &save); m;
+             m = strtok_r(NULL, ",", &save)) {
+            if (strcmp(m, "important") == 0) out->important = 1;
+            else if (strcmp(m, "badfilter") == 0) out->badfilter = 1;
+            else return -2; /* unknown modifier: skip, never guess */
+        }
+    }
+    return normalize_domain(t, out->domain, sizeof(out->domain)) ? 1 : 0;
+}
+/* Compatibility wrapper: plain block/white tokens only. */
+int parse_rule_token(const char *tok_in, char *domain, size_t dsz, int *is_white) {
+    RuleToken rt;
+    if (parse_rule_token_ex(tok_in, &rt) != 1 || rt.badfilter) return 0;
+    if (strlen(rt.domain) >= dsz) return 0;
+    strcpy(domain, rt.domain);
+    *is_white = rt.is_white;
+    return 1;
+}
+/* Insert one parsed rule, honouring $badfilter (removes / pre-cancels
+ * the identical rule) and the shared-parent exemption.
+ * Returns 1 inserted, 0 duplicate/exempt/cancelled, 2 badfilter applied. */
+static int rules_insert_token(Rules *r, const RuleToken *rt, MergeStats *st) {
+    StrSet *set = rt->is_white ? (rt->important ? &r->white_imp : &r->white)
+                               : (rt->important ? &r->black_imp : &r->black);
+    StrSet *bad = rt->is_white ? (rt->important ? &r->bad_white_imp : &r->bad_white)
+                               : (rt->important ? &r->bad_black_imp : &r->bad_black);
+    if (rt->badfilter) {
+        set_insert(bad, rt->domain); /* also cancels a later identical rule */
+        set_remove(set, rt->domain);
+        if (st) st->badfilter_removed++;
+        return 2;
+    }
+    if (set_contains(bad, rt->domain)) {
+        if (st) st->skipped++;
+        return 0;
+    }
+    if (!rt->is_white && is_shared_parent(rt->domain)) {
+        if (st) st->shared_exempt++;
+        return 0;
+    }
+    if (set_insert(set, rt->domain)) {
+        if (st) { if (rt->is_white) st->parsed_white++; else st->parsed_black++; }
+        return 1;
+    }
+    if (st) st->duplicates++;
+    return 0;
 }
 
 /* Feed one line into rules. Returns: 1 parsed, 0 skipped/comment, -1 invalid.
@@ -245,81 +422,115 @@ int rules_add_line(Rules *r, const char *line_in, MergeStats *st) {
             if (!normalize_domain(tok, dom, sizeof(dom))) { if (st) st->invalid++; continue; }
             if (strcmp(dom, "localhost") == 0) continue;
             any = 1;
-            if (set_insert(&r->black, dom)) { if (st) st->parsed_black++; }
-            else if (st) st->duplicates++;
+            RuleToken rt; memset(&rt, 0, sizeof(rt));
+            snprintf(rt.domain, sizeof(rt.domain), "%s", dom);
+            rules_insert_token(r, &rt, st);
         }
         return any ? 1 : 0;
     }
     /* single-token formats; extra tokens mean not a plain rule */
-    char dom[MAX_DOMAIN + 1]; int white = 0;
-    if (!parse_rule_token(first, dom, sizeof(dom), &white)) {
+    RuleToken rt;
+    int pr = parse_rule_token_ex(first, &rt);
+    if (pr == -2) {
+        if (st) { st->unknown_modifier++; st->skipped++; }
+        return 0;
+    }
+    if (pr != 1) {
         if (st) st->invalid++;
         return -1;
     }
-    StrSet *set = white ? &r->white : &r->black;
-    if (set_insert(set, dom)) { if (st) { if (white) st->parsed_white++; else st->parsed_black++; } }
-    else if (st) st->duplicates++;
+    rules_insert_token(r, &rt, st);
     return 1;
 }
 
+/* Load a rules file. Hard caps: file <= 32MB (else -2, nothing
+ * loaded), single line <= 2048 bytes (longer lines skipped+counted).
+ * Returns 0 ok, -1 cannot open, -2 oversized file. */
 int rules_load_file(Rules *r, const char *path, MergeStats *st) {
+    struct stat sb;
+    if (stat(path, &sb) != 0) return -1;
+    if (sb.st_size > (off_t)RULES_FILE_MAX) return -2;
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     char *line = NULL; size_t cap = 0; ssize_t n;
     while ((n = getline(&line, &cap, f)) >= 0) {
         if (st) st->input_lines++;
+        if (n > RULE_LINE_MAX) {
+            if (st) { st->oversized_lines++; st->skipped++; }
+            continue;
+        }
         rules_add_line(r, line, st);
     }
     free(line); fclose(f);
     return 0;
 }
 
-/* Remove black entries covered by whitelist, then suffix-minimize both sets.
- * Returns new Rules via out (caller frees). Updates stats. */
+/* Suffix-minimize under priority white_imp > black_imp > white >
+ * black: drop entries that can never win (covered by a higher or
+ * equal-priority winner) and entries redundant under a parent in
+ * their own set. Badfilter sets are not carried over (already
+ * applied). Returns new Rules via out (caller frees). */
+static void minimize_set(const StrSet *src, StrSet *dst,
+                         const StrSet *cover1, const StrSet *cover2,
+                         MergeStats *st, int cover_is_white) {
+    for (size_t i = 0; i < src->cap; i++) {
+        const char *d = src->slots[i];
+        if (!d || d == SET_TOMBSTONE) continue;
+        if ((cover1 && set_suffix_match(cover1, d)) ||
+            (cover2 && set_suffix_match(cover2, d))) {
+            if (st) { if (cover_is_white) st->white_removed++; else st->suffix_redundant++; }
+            continue;
+        }
+        if (set_parent_match(src, d)) { if (st) st->suffix_redundant++; continue; }
+        set_insert(dst, d);
+    }
+}
 void rules_minimize(const Rules *in, Rules *out, MergeStats *st) {
     rules_init(out);
-    for (size_t i = 0; i < in->white.cap; i++) {
-        const char *d = in->white.slots[i];
-        if (!d) continue;
-        if (set_parent_match(&in->white, d)) { if (st) st->suffix_redundant++; continue; }
-        set_insert(&out->white, d);
-    }
-    for (size_t i = 0; i < in->black.cap; i++) {
-        const char *d = in->black.slots[i];
-        if (!d) continue;
-        if (set_suffix_match(&in->white, d)) { if (st) st->white_removed++; continue; }
-        if (set_parent_match(&in->black, d)) { if (st) st->suffix_redundant++; continue; }
-        set_insert(&out->black, d);
-    }
+    minimize_set(&in->white_imp, &out->white_imp, NULL, NULL, st, 0);
+    /* black_imp loses only to white_imp */
+    minimize_set(&in->black_imp, &out->black_imp, &in->white_imp, NULL, st, 1);
+    /* normal white loses to white_imp (redundant) and black_imp */
+    minimize_set(&in->white, &out->white, &in->white_imp, &in->black_imp, st, 0);
+    /* normal black loses to white_imp, black_imp (redundant), white */
+    minimize_set(&in->black, &out->black, &in->white_imp, &in->white, st, 1);
+    /* second pass for black under black_imp parents (kept separate so
+     * the white_removed accounting above stays meaningful) */
+    Rules tmp; rules_init(&tmp);
+    minimize_set(&out->black, &tmp.black, &in->black_imp, NULL, st, 0);
+    set_free(&out->black);
+    out->black = tmp.black;
+    tmp.black.slots = NULL; tmp.black.cap = tmp.black.count = tmp.black.used = 0;
+    rules_free(&tmp);
 }
 
 static int cmp_str(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
-static int write_set_sorted(FILE *f, const StrSet *s, const char *prefix) {
+static int write_set_sorted(FILE *f, const StrSet *s, const char *fmt) {
     if (s->count == 0) return 0;
     char **arr = xmalloc(s->count * sizeof(char *));
     size_t n = 0;
-    for (size_t i = 0; i < s->cap; i++) if (s->slots[i]) arr[n++] = s->slots[i];
+    for (size_t i = 0; i < s->cap; i++)
+        if (s->slots[i] && s->slots[i] != SET_TOMBSTONE) arr[n++] = s->slots[i];
     qsort(arr, n, sizeof(char *), cmp_str);
-    for (size_t i = 0; i < n; i++) fprintf(f, "%s%s\n", prefix, arr[i]);
+    for (size_t i = 0; i < n; i++) fprintf(f, fmt, arr[i]);
     free(arr);
     return 0;
 }
-/* Atomic write: tmp + rename */
+/* Atomic write: tmp + fsync + rename + fsync dir */
 int rules_write_file(const Rules *r, const char *path) {
     char tmp[1024];
     snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;
-    fprintf(f, "# young_hosts merged rules: black=%zu white=%zu\n",
-            r->black.count, r->white.count);
-    write_set_sorted(f, &r->white, "@@");
-    write_set_sorted(f, &r->black, "");
-    if (fclose(f) != 0) { unlink(tmp); return -1; }
-    chmod(tmp, 0644);
-    if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
-    return 0;
+    fprintf(f, "# My Love merged rules: black=%zu white=%zu\n",
+            rules_black_count(r), rules_white_count(r));
+    write_set_sorted(f, &r->white_imp, "@@||%s^$important\n");
+    write_set_sorted(f, &r->black_imp, "||%s^$important\n");
+    write_set_sorted(f, &r->white, "@@%s\n");
+    write_set_sorted(f, &r->black, "%s\n");
+    return atomic_finish(f, tmp, path);
 }
 
 /* ---------------- config ---------------- */
@@ -330,10 +541,17 @@ typedef struct {
     int response_nxdomain; /* 0=zero address, 1=NXDOMAIN */
     int queue_num;
     int profile_full;      /* 0=light seed rules, 1=full merged rules */
+    int block_dot;         /* script-layer iptables switch; engine
+                              only stores/echoes it in runtime.state */
+    int tcp_strict;        /* 1: incomplete TCP DNS segment -> DROP;
+                              0 (default): let it through (no stream
+                              reassembly; strict can break legit
+                              large-EDNS TCP queries, hence opt-in) */
 } Config;
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
     c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
+    c->block_dot = 0; c->tcp_strict = 0;
 }
 int config_load(Config *c, const char *path) {
     config_defaults(c);
@@ -353,22 +571,21 @@ int config_load(Config *c, const char *path) {
         else if (strcmp(k, "response") == 0) c->response_nxdomain = (strcmp(v, "nxdomain") == 0);
         else if (strcmp(k, "queue") == 0) { int q = atoi(v); if (q > 0 && q < 65536) c->queue_num = q; }
         else if (strcmp(k, "profile") == 0) c->profile_full = (strcmp(v, "full") == 0);
+        else if (strcmp(k, "block_dot") == 0) c->block_dot = atoi(v) != 0;
+        else if (strcmp(k, "tcp_strict") == 0) c->tcp_strict = atoi(v) != 0;
+        /* unknown keys are tolerated (script layer owns e.g. wifi_only) */
     }
     fclose(f);
     return 0;
 }
-int config_save(const Config *c, const char *path) {
-    char tmp[1024];
-    snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
-    FILE *f = fopen(tmp, "w");
-    if (!f) return -1;
-    fprintf(f, "scope=%s\nblock_quic=%d\nlog=%d\nresponse=%s\nqueue=%d\nprofile=%s\n",
-            c->scope_apps ? "apps" : "global", c->block_quic, c->log_enabled,
-            c->response_nxdomain ? "nxdomain" : "zero", c->queue_num,
-            c->profile_full ? "full" : "light");
-    if (fclose(f) != 0) { unlink(tmp); return -1; }
-    chmod(tmp, 0644);
-    return rename(tmp, path);
+/* On reload the NFQUEUE socket stays bound to the startup queue, so
+ * a queue= change in config must be ignored until engine restart;
+ * otherwise verdicts would go to a queue nobody bound (P0-4).
+ * Returns 1 if a change was ignored. */
+int config_reload_preserve_queue(Config *c, int bound_queue) {
+    if (bound_queue <= 0 || c->queue_num == bound_queue) return 0;
+    c->queue_num = bound_queue;
+    return 1;
 }
 
 /* ---------------- UID lists (per-app scope) ---------------- */
@@ -427,32 +644,49 @@ int should_intercept(const Config *c, const UidList *allow,
     return !uidlist_contains(allow, uid);
 }
 
-/* ---------------- verdict cache ---------------- */
+/* ---------------- verdict cache ----------------
+ * Direct-mapped: one entry per hash slot, collisions evict the old
+ * entry. No whole-table clears, so random-subdomain floods cannot
+ * flush the cache or cause allocation churn (P1-16). Only blocked
+ * verdicts are cached by the daemon (allowed lookups are cheap and
+ * unbounded in variety). */
 #define CACHE_CAP 8192
-typedef struct { char *domain; int8_t blocked; } CacheEntry;
+typedef struct { char *domain; char *matched; int8_t blocked; } CacheEntry;
 typedef struct { CacheEntry e[CACHE_CAP]; size_t count; } Cache;
 void cache_clear(Cache *c) {
-    for (size_t i = 0; i < CACHE_CAP; i++) { free(c->e[i].domain); c->e[i].domain = NULL; }
+    for (size_t i = 0; i < CACHE_CAP; i++) {
+        free(c->e[i].domain); c->e[i].domain = NULL;
+        free(c->e[i].matched); c->e[i].matched = NULL;
+    }
     c->count = 0;
 }
+int cache_get_ex(Cache *c, const char *domain, int *blocked,
+                 char *matched, size_t msz) {
+    CacheEntry *e = &c->e[fnv1a(domain) & (CACHE_CAP - 1)];
+    if (!e->domain || strcmp(e->domain, domain) != 0) return 0;
+    *blocked = e->blocked;
+    if (matched && msz) snprintf(matched, msz, "%s", e->matched ? e->matched : "");
+    return 1;
+}
 int cache_get(Cache *c, const char *domain, int *blocked) {
-    size_t j = fnv1a(domain) & (CACHE_CAP - 1);
-    while (c->e[j].domain) {
-        if (strcmp(c->e[j].domain, domain) == 0) { *blocked = c->e[j].blocked; return 1; }
-        j = (j + 1) & (CACHE_CAP - 1);
+    return cache_get_ex(c, domain, blocked, NULL, 0);
+}
+void cache_put_ex(Cache *c, const char *domain, int blocked, const char *matched) {
+    CacheEntry *e = &c->e[fnv1a(domain) & (CACHE_CAP - 1)];
+    if (e->domain && strcmp(e->domain, domain) == 0) {
+        e->blocked = blocked;
+        free(e->matched);
+        e->matched = matched ? xstrdup(matched) : NULL;
+        return;
     }
-    return 0;
+    if (!e->domain) c->count++;
+    free(e->domain); free(e->matched);
+    e->domain = xstrdup(domain);
+    e->matched = matched ? xstrdup(matched) : NULL;
+    e->blocked = blocked;
 }
 void cache_put(Cache *c, const char *domain, int blocked) {
-    if (c->count > CACHE_CAP * 7 / 10) cache_clear(c);
-    size_t j = fnv1a(domain) & (CACHE_CAP - 1);
-    while (c->e[j].domain) {
-        if (strcmp(c->e[j].domain, domain) == 0) { c->e[j].blocked = blocked; return; }
-        j = (j + 1) & (CACHE_CAP - 1);
-    }
-    c->e[j].domain = xstrdup(domain);
-    c->e[j].blocked = blocked;
-    c->count++;
+    cache_put_ex(c, domain, blocked, NULL);
 }
 
 /* ---------------- DNS ---------------- */
@@ -484,32 +718,86 @@ int dns_parse_question(const uint8_t *buf, size_t len, char *qname, size_t qsz,
     *question_end = pos + 4;
     return out > 0;
 }
-/* Build response into out. Returns length or 0. */
+/* Find EDNS OPT in the additional section; returns advertised UDP
+ * size (512..4096) or 0 when the query carries no OPT. */
+uint16_t dns_query_edns_size(const uint8_t *buf, size_t len, size_t qend) {
+    uint16_t an = (buf[6] << 8) | buf[7];
+    uint16_t ns = (buf[8] << 8) | buf[9];
+    uint16_t ar = (buf[10] << 8) | buf[11];
+    size_t pos = qend;
+    int total = an + ns + ar;
+    for (int i = 0; i < total; i++) {
+        /* skip name (labels or compression pointer) */
+        while (1) {
+            if (pos >= len) return 0;
+            uint8_t lab = buf[pos++];
+            if (lab == 0) break;
+            if ((lab & 0xC0) == 0xC0) { pos++; break; }
+            if (lab & 0xC0) return 0;
+            pos += lab;
+            if (pos > len) return 0;
+        }
+        if (pos + 10 > len) return 0;
+        uint16_t type = (buf[pos] << 8) | buf[pos + 1];
+        uint16_t class_ = (buf[pos + 2] << 8) | buf[pos + 3];
+        uint16_t rdlen = (buf[pos + 8] << 8) | buf[pos + 9];
+        pos += 10;
+        if (pos + rdlen > len) return 0;
+        if (type == 41 && i >= an + ns) {   /* OPT in additional */
+            if (class_ < 512) class_ = 512;
+            if (class_ > 4096) class_ = 4096;
+            return class_;
+        }
+        pos += rdlen;
+    }
+    return 0;
+}
+/* Build response into out. Returns length or 0.
+ * A/AAAA: zero-address answer, TTL 10 (short, so unblocking takes
+ * effect fast), qclass preserved. HTTPS(65)/SVCB(64): NODATA
+ * (empty NOERROR) instead of NXDOMAIN, which would break ECH /
+ * connection setup for the whole name. Other types: NXDOMAIN in
+ * zero mode. EDNS OPT echoed when the query had one (DO cleared:
+ * we do not do DNSSEC validation). */
 size_t dns_build_response(const uint8_t *query, size_t qlen, uint16_t qtype,
                           int nxdomain_mode, uint8_t *out, size_t outsz) {
     char qname[MAX_DOMAIN + 1]; uint16_t qt, qc; size_t qend;
     if (!dns_parse_question(query, qlen, qname, sizeof(qname), &qt, &qc, &qend)) return 0;
+    (void)qtype; qtype = qt;
     int answer = 0, rcode = 0;
-    if (nxdomain_mode) rcode = 3;
-    else if (qtype == 1 || qtype == 28) answer = 1; /* A / AAAA zero address */
-    else rcode = 3; /* other types: NXDOMAIN */
-    size_t need = qend + (answer ? (qtype == 1 ? 16 : 28) : 0);
+    if (qtype == 65 || qtype == 64) { answer = 0; rcode = 0; } /* NODATA */
+    else if (nxdomain_mode) rcode = 3;
+    else if (qtype == 1 || qtype == 28) answer = 1;
+    else rcode = 3;
+    uint16_t edns = dns_query_edns_size(query, qlen, qend);
+    size_t need = qend + (answer ? (qtype == 1 ? 16 : 28) : 0) + (edns ? 11 : 0);
     if (need > outsz) return 0;
     memcpy(out, query, qend);
     uint16_t flags = (query[2] << 8) | query[3];
-    flags = 0x8000 | (flags & 0x7800) | (flags & 0x0100) | 0x0080 | rcode; /* QR, opcode, RD, RA */
+    /* QR, opcode, RD, RA, CD preserved; AD/Z cleared */
+    flags = 0x8000 | (flags & 0x7800) | (flags & 0x0100) | 0x0080 |
+            (flags & 0x0010) | rcode;
     out[2] = flags >> 8; out[3] = flags & 0xff;
     out[4] = 0; out[5] = 1;                 /* qdcount */
     out[6] = 0; out[7] = answer ? 1 : 0;    /* ancount */
-    out[8] = out[9] = out[10] = out[11] = 0;
+    out[8] = out[9] = 0;                    /* nscount */
+    out[10] = 0; out[11] = edns ? 1 : 0;    /* arcount */
+    uint8_t *p = out + qend;
     if (answer) {
-        uint8_t *p = out + qend;
         *p++ = 0xC0; *p++ = 0x0C;           /* name pointer to question */
         *p++ = qtype >> 8; *p++ = qtype & 0xff;
-        *p++ = 0; *p++ = 1;                /* class IN */
-        *p++ = 0; *p++ = 0; *p++ = 0; *p++ = 60; /* TTL */
+        uint16_t cls = qc ? qc : 1;
+        *p++ = cls >> 8; *p++ = cls & 0xff; /* preserve qclass */
+        *p++ = 0; *p++ = 0; *p++ = 0; *p++ = 10; /* TTL 10s */
         if (qtype == 1) { *p++ = 0; *p++ = 4; memset(p, 0, 4); p += 4; }
         else { *p++ = 0; *p++ = 16; memset(p, 0, 16); p += 16; }
+    }
+    if (edns) {
+        *p++ = 0;                            /* root name */
+        *p++ = 0; *p++ = 41;                /* OPT */
+        *p++ = edns >> 8; *p++ = edns & 0xff;
+        *p++ = 0; *p++ = 0; *p++ = 0; *p++ = 0; /* ext-rcode/ver/DO=0 */
+        *p++ = 0; *p++ = 0;                 /* rdlen */
     }
     return need;
 }
@@ -673,16 +961,71 @@ size_t build_udp_v6(const struct in6_addr *src, const struct in6_addr *dst,
 }
 
 /* ---------------- daemon ---------------- */
+/* Top blocked-rule counter (bounded hash table, no deletions) */
+#define TOP_CAP 4096
+typedef struct { char *domain; long count; } TopEntry;
+typedef struct { TopEntry e[TOP_CAP]; } TopTable;
+void top_add(TopTable *t, const char *domain, long delta) {
+    if (!domain || !*domain || delta <= 0) return;
+    size_t j = fnv1a(domain) & (TOP_CAP - 1);
+    for (size_t probe = 0; probe < TOP_CAP; probe++) {
+        TopEntry *e = &t->e[(j + probe) & (TOP_CAP - 1)];
+        if (!e->domain) { e->domain = xstrdup(domain); e->count = delta; return; }
+        if (strcmp(e->domain, domain) == 0) { e->count += delta; return; }
+    }
+    /* table full: drop the sample rather than grow unbounded */
+}
+long top_count_of(const TopTable *t, const char *domain) {
+    size_t j = fnv1a(domain) & (TOP_CAP - 1);
+    for (size_t probe = 0; probe < TOP_CAP; probe++) {
+        const TopEntry *e = &t->e[(j + probe) & (TOP_CAP - 1)];
+        if (!e->domain) return 0;
+        if (strcmp(e->domain, domain) == 0) return e->count;
+    }
+    return 0;
+}
+/* Format top-5 as "domain:count,domain:count" (may be empty). */
+void top_format(const TopTable *t, char *out, size_t outsz) {
+    const TopEntry *best[5] = {0};
+    for (size_t i = 0; i < TOP_CAP; i++) {
+        const TopEntry *e = &t->e[i];
+        if (!e->domain || e->count <= 0) continue;
+        for (int k = 0; k < 5; k++) {
+            if (!best[k] || e->count > best[k]->count) {
+                for (int m = 4; m > k; m--) best[m] = best[m - 1];
+                best[k] = e;
+                break;
+            }
+        }
+    }
+    size_t off = 0;
+    if (outsz) out[0] = 0;
+    for (int k = 0; k < 5 && best[k]; k++) {
+        int n = snprintf(out + off, off < outsz ? outsz - off : 0,
+                         "%s%s:%ld", k ? "," : "", best[k]->domain, best[k]->count);
+        if (n < 0) break;
+        off += (size_t)n;
+        if (off >= outsz) break;
+    }
+}
+
 typedef struct {
     char data_dir[512];
     Config cfg;
     Rules rules;
+    int have_rules;          /* a good rule set is currently loaded */
+    int load_error;          /* last load/reload failed (old kept) */
+    int bound_queue;         /* queue actually bound at startup */
     UidList allow_uids, block_uids;
     Cache cache;
+    TopTable top;
     int nl_sock, raw4, raw6;
     long stat_queries, stat_blocked, stat_allowed, stat_errors;
-    time_t started, last_state_write;
+    long stat_enobufs, stat_verdict_errors;
+    time_t started;
     FILE *logf;
+    char log_path[640];
+    long log_bytes;
 } Daemon;
 
 static volatile sig_atomic_t g_reload = 0, g_stop = 0, g_stats = 0;
@@ -694,22 +1037,71 @@ static void on_signal(int sig) {
 static void path_join(char *out, size_t sz, const char *dir, const char *name) {
     snprintf(out, sz, "%s/%s", dir, name);
 }
+/* forge_ok=1 only when both raw sockets are usable; per-packet
+ * forge failure still falls back to NF_ACCEPT either way. */
+static int daemon_forge_ok(const Daemon *d) {
+    return d->raw4 >= 0 && d->raw6 >= 0;
+}
+/* State is written only at start / reload / SIGUSR1 / stop, never
+ * periodically (flash wear, P2-2). Counters persist across restarts
+ * by restoring from the previous runtime.state at startup. */
 static void daemon_write_state(Daemon *d) {
-    char path[640], tmp[700];
+    char path[640], tmp[700], top[1024];
     path_join(path, sizeof(path), d->data_dir, "runtime.state");
     snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "pid=%ld\nstarted=%lld\nblack=%zu\nwhite=%zu\nqueries=%ld\n"
-               "blocked=%ld\nallowed=%ld\nerrors=%ld\nscope=%s\nblock_quic=%d\nlog=%d\nprofile=%s\n",
-            (long)getpid(), (long long)d->started,
-            d->rules.black.count, d->rules.white.count,
+    top_format(&d->top, top, sizeof(top));
+    fprintf(f, "pid=%ld\nstarted=%lld\nversion=%s\nblack=%zu\nwhite=%zu\nqueries=%ld\n"
+               "blocked=%ld\nallowed=%ld\nerrors=%ld\nscope=%s\nblock_quic=%d\nlog=%d\n"
+               "profile=%s\nblock_dot=%d\ntcp_strict=%d\nforge_ok=%d\nforge4=%d\nforge6=%d\nqueue=%d\nload_error=%d\n"
+               "enobufs=%ld\nverdict_errors=%ld\ntop=%s\n",
+            (long)getpid(), (long long)d->started, ML_VERSION,
+            rules_black_count(&d->rules), rules_white_count(&d->rules),
             d->stat_queries, d->stat_blocked, d->stat_allowed, d->stat_errors,
             d->cfg.scope_apps ? "apps" : "global", d->cfg.block_quic,
-            d->cfg.log_enabled, d->cfg.profile_full ? "full" : "light");
+            d->cfg.log_enabled, d->cfg.profile_full ? "full" : "light",
+            d->cfg.block_dot, d->cfg.tcp_strict,
+            daemon_forge_ok(d), d->raw4 >= 0, d->raw6 >= 0, d->bound_queue, d->load_error,
+            d->stat_enobufs, d->stat_verdict_errors, top);
+    atomic_finish(f, tmp, path);
+    if (d->logf) fflush(d->logf);
+}
+/* Restore persisted counters + top list from a previous state file. */
+static void daemon_restore_stats(Daemon *d) {
+    char path[640];
+    path_join(path, sizeof(path), d->data_dir, "runtime.state");
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[2048];
+    while (fgets(line, sizeof(line), f)) {
+        char *t = trim(line);
+        char *eq = strchr(t, '=');
+        if (!eq) continue;
+        *eq = 0;
+        const char *k = t, *v = eq + 1;
+        if (strcmp(k, "queries") == 0) d->stat_queries = atol(v);
+        else if (strcmp(k, "blocked") == 0) d->stat_blocked = atol(v);
+        else if (strcmp(k, "allowed") == 0) d->stat_allowed = atol(v);
+        else if (strcmp(k, "errors") == 0) d->stat_errors = atol(v);
+        else if (strcmp(k, "enobufs") == 0) d->stat_enobufs = atol(v);
+        else if (strcmp(k, "verdict_errors") == 0) d->stat_verdict_errors = atol(v);
+        else if (strcmp(k, "top") == 0) {
+            char buf[1024];
+            snprintf(buf, sizeof(buf), "%s", v);
+            char *save = NULL;
+            for (char *tok = strtok_r(buf, ",", &save); tok;
+                 tok = strtok_r(NULL, ",", &save)) {
+                char *colon = strrchr(tok, ':');
+                if (!colon) continue;
+                *colon = 0;
+                char dom[MAX_DOMAIN + 1];
+                if (normalize_domain(tok, dom, sizeof(dom)))
+                    top_add(&d->top, dom, atol(colon + 1));
+            }
+        }
+    }
     fclose(f);
-    rename(tmp, path);
-    d->last_state_write = time(NULL);
 }
 /* Load profile rules file; fall back to legacy rules.txt, then the other
  * profile, so a missing full file never leaves the engine rule-less. */
@@ -718,24 +1110,54 @@ static int load_profile_rules(Rules *r, const char *data_dir, int profile_full) 
     const char *primary = profile_full ? "rules_full.txt" : "rules_light.txt";
     const char *other = profile_full ? "rules_light.txt" : "rules_full.txt";
     path_join(path, sizeof(path), data_dir, primary);
-    if (rules_load_file(r, path, NULL) == 0) return 0;
+    if (rules_load_file(r, path, NULL) == 0 && rules_black_count(r) > 0) return 0;
+    /* primary missing/empty/corrupt: fall back but report (return 1) */
+    Rules fb; rules_init(&fb);
     path_join(path, sizeof(path), data_dir, "rules.txt");
-    if (rules_load_file(r, path, NULL) == 0) return 0;
+    if (rules_load_file(&fb, path, NULL) == 0 && rules_black_count(&fb) > 0) {
+        rules_free(r); *r = fb; return 1;
+    }
+    rules_free(&fb); rules_init(&fb);
     path_join(path, sizeof(path), data_dir, other);
-    return rules_load_file(r, path, NULL);
+    if (rules_load_file(&fb, path, NULL) == 0 && rules_black_count(&fb) > 0) {
+        rules_free(r); *r = fb; return 1;
+    }
+    rules_free(&fb);
+    return -1;
 }
+/* (Re)load config + rules + uid lists + log.
+ * Reload safety (P1-6): if the new rule set fails to load or is
+ * empty and a good set is already active, the old set is kept and
+ * load_error is set; blocking never silently turns off. Queue
+ * changes are ignored until restart (P0-4). */
 static int daemon_load_all(Daemon *d) {
     char path[640];
     path_join(path, sizeof(path), d->data_dir, "config.conf");
     config_load(&d->cfg, path);
+    config_reload_preserve_queue(&d->cfg, d->bound_queue);
     Rules fresh; rules_init(&fresh);
-    path_join(path, sizeof(path), d->data_dir, "rules.txt");
-    int have_rules = rules_load_file(&fresh, path, NULL) == 0;
+    int profile_rc = load_profile_rules(&fresh, d->data_dir,
+                                        d->cfg.profile_full);
+    int profile_ok = profile_rc >= 0;
     path_join(path, sizeof(path), d->data_dir, "custom_rules.txt");
     rules_load_file(&fresh, path, NULL); /* optional */
-    rules_free(&d->rules);
-    d->rules = fresh;
-    cache_clear(&d->cache);
+    int fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
+    if (fresh_ok) {
+        rules_free(&d->rules);
+        d->rules = fresh;
+        d->have_rules = 1;
+        d->load_error = profile_rc > 0 ? 2 : 0; /* 2 = fallback profile in use */
+        cache_clear(&d->cache);
+    } else {
+        d->load_error = 1;
+        if (d->have_rules) {
+            rules_free(&fresh); /* keep old rules */
+        } else {
+            rules_free(&d->rules);
+            d->rules = fresh;   /* startup: adopt whatever we have */
+            cache_clear(&d->cache);
+        }
+    }
     free(d->allow_uids.v); free(d->block_uids.v);
     char apps[640];
     path_join(apps, sizeof(apps), d->data_dir, "allow_apps.txt");
@@ -744,17 +1166,38 @@ static int daemon_load_all(Daemon *d) {
     uidlist_load(&d->block_uids, apps, "/data/system/packages.list");
     if (d->logf) { fclose(d->logf); d->logf = NULL; }
     if (d->cfg.log_enabled) {
-        path_join(path, sizeof(path), d->data_dir, "dns.log");
-        d->logf = fopen(path, "a");
+        path_join(d->log_path, sizeof(d->log_path), d->data_dir, "dns.log");
+        struct stat sb;
+        d->log_bytes = stat(d->log_path, &sb) == 0 ? (long)sb.st_size : 0;
+        d->logf = fopen(d->log_path, "a");
+        if (d->logf) setvbuf(d->logf, NULL, _IOFBF, 8192);
     }
     daemon_write_state(d);
-    return have_rules ? 0 : -1;
+    return fresh_ok ? 0 : -1;
+}
+/* Rotate dns.log -> dns.log.1 -> dns.log.2 (keep 2 old copies). */
+int log_rotate(const char *path) {
+    char p1[700], p2[700];
+    snprintf(p1, sizeof(p1), "%s.1", path);
+    snprintf(p2, sizeof(p2), "%s.2", path);
+    rename(p1, p2); /* overwrites oldest */
+    return rename(path, p1);
 }
 static void daemon_log(Daemon *d, const char *domain, int blocked, uint32_t uid) {
     if (!d->logf) return;
-    fprintf(d->logf, "%lld %s %s uid=%" PRIu32 "\n", (long long)time(NULL),
-            blocked ? "BLOCK" : "ALLOW", domain, uid);
-    fflush(d->logf);
+    if (d->log_bytes >= (long)LOG_FILE_MAX) {
+        fclose(d->logf);
+        log_rotate(d->log_path);
+        d->logf = fopen(d->log_path, "a");
+        if (!d->logf) return;
+        setvbuf(d->logf, NULL, _IOFBF, 8192);
+        d->log_bytes = 0;
+    }
+    int n = fprintf(d->logf, "%lld %s %s uid=%" PRIu32 "\n",
+                    (long long)time(NULL),
+                    blocked ? "BLOCK" : "ALLOW", domain, uid);
+    if (n > 0) d->log_bytes += n;
+    /* buffered: flushed on state write / reload / stop, not per line */
 }
 
 /* --- NFQUEUE raw netlink --- */
@@ -801,6 +1244,8 @@ static int nfq_send_config(int sock, uint16_t queue, uint8_t cmd, uint16_t pf,
 static int nfq_setup(Daemon *d) {
     int s = socket(AF_NETLINK, SOCK_RAW, NETLINK_NETFILTER);
     if (s < 0) return -1;
+    int rcvbuf = 1024 * 1024; /* absorb DNS bursts; kernel may cap it */
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
     struct sockaddr_nl addr; memset(&addr, 0, sizeof(addr));
     addr.nl_family = AF_NETLINK;
     if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) { close(s); return -1; }
@@ -810,10 +1255,10 @@ static int nfq_setup(Daemon *d) {
     if (nfq_send_config(s, q, NFQNL_CFG_CMD_BIND, 0, NULL, 0, 0) < 0) { close(s); return -1; }
     struct nfqnl_msg_config_params params;
     memset(&params, 0, sizeof(params));
-    params.copy_range = htonl(0xffff);
+    params.copy_range = htonl(2048); /* DNS packets are small (P2-1) */
     params.copy_mode = NFQNL_COPY_PACKET;
     nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &params, sizeof(params), NFQA_CFG_PARAMS);
-    uint32_t maxlen = htonl(1024);
+    uint32_t maxlen = htonl(4096);
     nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &maxlen, 4, NFQA_CFG_QUEUE_MAXLEN);
     /* request UID/GID per packet + fail-open at queue level */
     uint8_t buf[512]; memset(buf, 0, sizeof(buf));
@@ -832,23 +1277,56 @@ static int nfq_setup(Daemon *d) {
     struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst)); dst.nl_family = AF_NETLINK;
     sendto(s, buf, off, 0, (struct sockaddr *)&dst, sizeof(dst));
     d->nl_sock = s;
+    d->bound_queue = d->cfg.queue_num;
     return 0;
 }
-static void nfq_verdict(Daemon *d, uint32_t packet_id, uint32_t verdict) {
+/* Verdict always goes to the queue bound at startup, never to a
+ * config value changed by reload (P0-4). One retry, then count. */
+static int nfq_verdict(Daemon *d, uint32_t packet_id, uint32_t verdict) {
     uint8_t buf[256]; memset(buf, 0, sizeof(buf));
     struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
     nlh->nlmsg_type = (NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_VERDICT;
     nlh->nlmsg_flags = NLM_F_REQUEST;
     struct nfgenmsg *nfgen = (struct nfgenmsg *)(buf + sizeof(*nlh));
     nfgen->nfgen_family = AF_UNSPEC; nfgen->version = NFNETLINK_V0;
-    nfgen->res_id = htons((uint16_t)d->cfg.queue_num);
+    int q = d->bound_queue > 0 ? d->bound_queue : d->cfg.queue_num;
+    nfgen->res_id = htons((uint16_t)q);
     size_t off = sizeof(*nlh) + sizeof(*nfgen);
     struct nfqnl_msg_verdict_hdr vh;
     vh.verdict = htonl(verdict); vh.id = htonl(packet_id);
     nl_add_attr(buf, sizeof(buf), &off, NFQA_VERDICT_HDR, &vh, sizeof(vh));
     nlh->nlmsg_len = off;
     struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst)); dst.nl_family = AF_NETLINK;
-    sendto(d->nl_sock, buf, off, 0, (struct sockaddr *)&dst, sizeof(dst));
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (sendto(d->nl_sock, buf, off, 0,
+                   (struct sockaddr *)&dst, sizeof(dst)) >= 0)
+            return 0;
+        if (errno != EINTR && attempt == 0) {
+            /* brief pause before the single retry */
+            struct timespec ts = {0, 1000000};
+            nanosleep(&ts, NULL);
+        }
+    }
+    d->stat_verdict_errors++;
+    d->stat_errors++;
+    return -1;
+}
+/* Blocked-packet verdict policy (P0-2): UDP blocked queries are
+ * dropped only when the forged response actually went out; if
+ * forging failed (raw socket unavailable / send error) the original
+ * query is let through.宁可漏拦，不断网。TCP has no forged
+ * response; a complete blocked TCP query segment is dropped. */
+int verdict_for_blocked(int is_udp, int forge_ok) {
+    if (!is_udp) return NF_DROP;
+    return forge_ok ? NF_DROP : NF_ACCEPT;
+}
+/* Incomplete TCP DNS segment (length prefix beyond this segment):
+ * default let through (no stream reassembly in engine; most apps
+ * use UDP and legit large-EDNS TCP queries can segment). Strict
+ * mode drops it to close the segmentation bypass, at the risk of
+ * breaking those legit queries until they retry. */
+int verdict_for_tcp_incomplete(int tcp_strict) {
+    return tcp_strict ? NF_DROP : NF_ACCEPT;
 }
 
 /* Forge DNS response back to the querying socket. Returns 0 on success. */
@@ -899,12 +1377,24 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
     const uint8_t *dns = pi.payload;
     size_t dns_len = pi.payload_len;
     if (pi.proto == IPPROTO_TCP) {
-        /* TCP DNS: 2-byte length prefix; segmented streams may not parse.
-         * Limitation: blocked queries are DROPped (client retries/fails),
-         * no forged response over TCP. */
-        if (dns_len < 2) { nfq_verdict(d, packet_id, NF_ACCEPT); return; }
+        /* TCP DNS: 2-byte length prefix. No stream reassembly: a
+         * query split across segments cannot be judged here.
+         * Default: let incomplete segments through (documented
+         * limitation). tcp_strict=1 drops them instead, closing
+         * the segmentation bypass at some compatibility cost.
+         * Complete blocked TCP queries are DROPped (no forged
+         * response over TCP; client retries/fails). */
+        if (dns_len < 2) {
+            nfq_verdict(d, packet_id,
+                        verdict_for_tcp_incomplete(d->cfg.tcp_strict));
+            return;
+        }
         size_t mlen = (dns[0] << 8) | dns[1];
-        if (mlen > dns_len - 2) mlen = dns_len - 2;
+        if (mlen > dns_len - 2) {
+            nfq_verdict(d, packet_id,
+                        verdict_for_tcp_incomplete(d->cfg.tcp_strict));
+            return;
+        }
         dns += 2; dns_len = mlen;
     }
     char qname[MAX_DOMAIN + 1]; uint16_t qtype, qclass; size_t qend;
@@ -919,9 +1409,12 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
         return;
     }
     int blocked;
-    if (!cache_get(&d->cache, qname, &blocked)) {
-        blocked = rules_is_blocked(&d->rules, qname);
-        cache_put(&d->cache, qname, blocked);
+    char matched[MAX_DOMAIN + 1] = "";
+    if (!cache_get_ex(&d->cache, qname, &blocked, matched, sizeof(matched))) {
+        blocked = rules_match(&d->rules, qname, matched, sizeof(matched));
+        /* cache blocked verdicts only: allowed names are unbounded
+         * in variety (random subdomains) and cheap to re-check */
+        if (blocked) cache_put_ex(&d->cache, qname, 1, matched);
     }
     daemon_log(d, qname, blocked, uid_known ? uid : 0);
     if (!blocked) {
@@ -929,17 +1422,72 @@ static void handle_packet(Daemon *d, uint32_t packet_id,
         nfq_verdict(d, packet_id, NF_ACCEPT);
         return;
     }
-    d->stat_blocked++;
+    int forge_ok = 0;
     if (pi.proto == IPPROTO_UDP) {
         uint8_t resp[2048];
         size_t rlen = dns_build_response(dns, dns_len, qtype,
                                          d->cfg.response_nxdomain,
                                          resp, sizeof(resp));
-        if (rlen && forge_response(d, &pi, resp, rlen) < 0) d->stat_errors++;
+        forge_ok = rlen && forge_response(d, &pi, resp, rlen) == 0;
+        if (!forge_ok) d->stat_errors++;
     }
-    nfq_verdict(d, packet_id, NF_DROP);
-    /* throttled state write: at most once per 5s, only when traffic flows */
-    if (time(NULL) - d->last_state_write >= 5) daemon_write_state(d);
+    uint32_t verdict = verdict_for_blocked(pi.proto == IPPROTO_UDP, forge_ok);
+    if (verdict == NF_DROP) {
+        d->stat_blocked++;
+        top_add(&d->top, matched[0] ? matched : qname, 1);
+    } else {
+        d->stat_allowed++; /* forge failed: query let through (P0-2) */
+    }
+    nfq_verdict(d, packet_id, verdict);
+    /* no periodic state write; SIGUSR1/reload/stop persist counters */
+}
+
+/* Process every nlmsg in one recv buffer (kernel may batch several
+ * queued packets per recv). Returns packets handled. Every queued
+ * packet gets a verdict: unparseable ones are accepted. */
+static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
+    int processed = 0;
+    struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+    size_t remaining = len;
+    for (; NLMSG_OK(nlh, remaining);
+         nlh = NLMSG_NEXT(nlh, remaining)) {
+        if ((nlh->nlmsg_type & 0xff) != NFQNL_MSG_PACKET) continue;
+        uint8_t *msg = (uint8_t *)nlh;
+        size_t msglen = nlh->nlmsg_len;
+        size_t off = sizeof(*nlh) + sizeof(struct nfgenmsg);
+        uint32_t packet_id = 0, uid = 0; int uid_known = 0;
+        const uint8_t *payload = NULL; size_t plen = 0;
+        while (off + sizeof(struct nlattr) <= msglen) {
+            struct nlattr *a = (struct nlattr *)(msg + off);
+            if (a->nla_len < sizeof(struct nlattr) ||
+                off + a->nla_len > msglen) break;
+            const uint8_t *val = msg + off + sizeof(struct nlattr);
+            size_t vlen = a->nla_len - sizeof(struct nlattr);
+            switch (a->nla_type) {
+            case NFQA_PACKET_HDR:
+                if (vlen >= sizeof(struct nfqnl_msg_packet_hdr)) {
+                    const struct nfqnl_msg_packet_hdr *h =
+                        (const struct nfqnl_msg_packet_hdr *)val;
+                    packet_id = ntohl(h->packet_id);
+                }
+                break;
+            case NFQA_PAYLOAD: payload = val; plen = vlen; break;
+            case NFQA_UID:
+                if (vlen >= 4) { memcpy(&uid, val, 4); uid = ntohl(uid); uid_known = 1; }
+                break;
+            default: break;
+            }
+            off += (a->nla_len + 3) & ~3u;
+        }
+        if (packet_id) {
+            processed++;
+            if (payload)
+                handle_packet(d, packet_id, payload, plen, uid, uid_known);
+            else
+                nfq_verdict(d, packet_id, NF_ACCEPT);
+        }
+    }
+    return processed;
 }
 
 static int run_daemon(const char *data_dir, int daemonize) {
@@ -978,6 +1526,9 @@ static int run_daemon(const char *data_dir, int daemonize) {
         char pb[32]; int n = snprintf(pb, sizeof(pb), "%ld\n", (long)getpid());
         if (write(pidfd, pb, n) < 0) { /* non-fatal */ }
     }
+    char readypath[640];
+    path_join(readypath, sizeof(readypath), data_dir, "daemon.ready");
+    unlink(readypath); /* stale ready from a previous run */
     /* neutral process name, no module identifier */
     prctl(PR_SET_NAME, "dns_guard", 0, 0, 0);
     struct sigaction sa; memset(&sa, 0, sizeof(sa));
@@ -988,9 +1539,13 @@ static int run_daemon(const char *data_dir, int daemonize) {
     sigaction(SIGUSR1, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
+    daemon_restore_stats(&d); /* counters persist across restarts */
     daemon_load_all(&d);
     if (nfq_setup(&d) < 0) {
         fprintf(stderr, "young_hosts: NFQUEUE setup failed: %s\n", strerror(errno));
+        unlink(readypath);
+        unlink(pidpath);
+        close(pidfd);
         return 1;
     }
     d.raw4 = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
@@ -1006,12 +1561,24 @@ static int run_daemon(const char *data_dir, int daemonize) {
 #endif
     }
     int ep = epoll_create1(0);
+    if (ep < 0) { unlink(readypath); return 1; }
     struct epoll_event ev; memset(&ev, 0, sizeof(ev));
     ev.events = EPOLLIN; ev.data.fd = d.nl_sock;
     epoll_ctl(ep, EPOLL_CTL_ADD, d.nl_sock, &ev);
     daemon_write_state(&d);
+    /* Ready flag only after queue bound + sockets up: ctl waits for
+     * this file instead of trusting the pidfile (P1-9). */
+    {
+        char tmp[700];
+        snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", readypath, (long)getpid());
+        FILE *f = fopen(tmp, "w");
+        if (f) {
+            fprintf(f, "%ld\n", (long)getpid());
+            atomic_finish(f, tmp, readypath);
+        }
+    }
 
-    static uint8_t buf[65536];
+    static uint8_t buf[262144];
     while (!g_stop) {
         if (g_reload) { g_reload = 0; daemon_load_all(&d); }
         if (g_stats) { g_stats = 0; daemon_write_state(&d); }
@@ -1019,40 +1586,23 @@ static int run_daemon(const char *data_dir, int daemonize) {
         int n = epoll_wait(ep, events, 4, -1); /* event-driven, no polling */
         if (n < 0) { if (errno == EINTR) continue; break; }
         for (int i = 0; i < n; i++) {
-            ssize_t r;
-            while ((r = recv(d.nl_sock, buf, sizeof(buf), MSG_DONTWAIT)) > 0) {
-                struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
-                if (!NLMSG_OK(nlh, (size_t)r)) continue;
-                if ((nlh->nlmsg_type & 0xff) != NFQNL_MSG_PACKET) continue;
-                size_t off = sizeof(*nlh) + sizeof(struct nfgenmsg);
-                uint32_t packet_id = 0, uid = 0; int uid_known = 0;
-                const uint8_t *payload = NULL; size_t plen = 0;
-                while (off + sizeof(struct nlattr) <= (size_t)r) {
-                    struct nlattr *a = (struct nlattr *)(buf + off);
-                    if (a->nla_len < sizeof(struct nlattr) ||
-                        off + a->nla_len > (size_t)r) break;
-                    const uint8_t *val = buf + off + sizeof(struct nlattr);
-                    size_t vlen = a->nla_len - sizeof(struct nlattr);
-                    switch (a->nla_type) {
-                    case NFQA_PACKET_HDR:
-                        if (vlen >= sizeof(struct nfqnl_msg_packet_hdr)) {
-                            const struct nfqnl_msg_packet_hdr *h =
-                                (const struct nfqnl_msg_packet_hdr *)val;
-                            packet_id = ntohl(h->packet_id);
-                        }
-                        break;
-                    case NFQA_PAYLOAD: payload = val; plen = vlen; break;
-                    case NFQA_UID:
-                        if (vlen >= 4) { memcpy(&uid, val, 4); uid = ntohl(uid); uid_known = 1; }
-                        break;
-                    default: break;
-                    }
-                    off += (a->nla_len + 3) & ~3u;
+            int enobufs_streak = 0;
+            for (;;) {
+                ssize_t r = recv(d.nl_sock, buf, sizeof(buf), MSG_DONTWAIT);
+                if (r > 0) {
+                    enobufs_streak = 0;
+                    process_nl_buffer(&d, buf, (size_t)r);
+                    continue;
                 }
-                if (payload && packet_id)
-                    handle_packet(&d, packet_id, payload, plen, uid, uid_known);
-                else if (packet_id)
-                    nfq_verdict(&d, packet_id, NF_ACCEPT);
+                if (r < 0 && errno == ENOBUFS) {
+                    /* kernel dropped queued packets: count it and
+                     * keep draining what remains */
+                    d.stat_enobufs++;
+                    d.stat_errors++;
+                    if (++enobufs_streak > 16) break;
+                    continue;
+                }
+                break; /* EAGAIN: drained */
             }
         }
     }
@@ -1062,9 +1612,83 @@ static int run_daemon(const char *data_dir, int daemonize) {
     if (d.nl_sock >= 0) close(d.nl_sock);
     if (d.raw4 >= 0) close(d.raw4);
     if (d.raw6 >= 0) close(d.raw6);
+    unlink(readypath);
     unlink(pidpath);
     close(pidfd);
     return 0;
+}
+
+/* ---------------- manifest signature verification ----------------
+ * Update manifest is signed offline with Ed25519; the private key
+ * never ships. Only this public key is embedded. Signature file
+ * format: one line of base64 text encoding the raw 64-byte
+ * signature (trailing newline allowed). */
+static const uint8_t MANIFEST_PUBKEY[32] = {
+    0xc7,0x86,0xf6,0x4b,0xb0,0xbb,0x4b,0x29,0xde,0x88,0xdc,0xb9,0x90,0xbc,0xf6,0x7d,
+    0x70,0x3a,0x35,0x15,0xc6,0xb5,0x67,0xb4,0x1e,0x8d,0x85,0x1a,0xbf,0x50,0x38,0x84
+};
+int base64_decode(const char *in, uint8_t *out, size_t outsz, size_t *outlen) {
+    static const signed char T[256] = {
+        ['A']=0,['B']=1,['C']=2,['D']=3,['E']=4,['F']=5,['G']=6,['H']=7,['I']=8,
+        ['J']=9,['K']=10,['L']=11,['M']=12,['N']=13,['O']=14,['P']=15,['Q']=16,
+        ['R']=17,['S']=18,['T']=19,['U']=20,['V']=21,['W']=22,['X']=23,['Y']=24,
+        ['Z']=25,['a']=26,['b']=27,['c']=28,['d']=29,['e']=30,['f']=31,['g']=32,
+        ['h']=33,['i']=34,['j']=35,['k']=36,['l']=37,['m']=38,['n']=39,['o']=40,
+        ['p']=41,['q']=42,['r']=43,['s']=44,['t']=45,['u']=46,['v']=47,['w']=48,
+        ['x']=49,['y']=50,['z']=51,['0']=52,['1']=53,['2']=54,['3']=55,['4']=56,
+        ['5']=57,['6']=58,['7']=59,['8']=60,['9']=61,['+']=62,['/']=63,
+    };
+    /* distinguish value 0 ('A') from invalid via explicit check */
+    size_t n = 0;
+    int acc = 0, accbits = 0, seen_pad = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p; p++) {
+        if (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') continue;
+        if (*p == '=') { seen_pad = 1; continue; }
+        if (seen_pad) return 0;
+        int v;
+        if (*p == 'A') v = 0;
+        else if ((v = T[*p]) == 0) return 0;
+        acc = (acc << 6) | v;
+        accbits += 6;
+        if (accbits >= 8) {
+            accbits -= 8;
+            if (n >= outsz) return 0;
+            out[n++] = (acc >> accbits) & 0xff;
+        }
+    }
+    if (outlen) *outlen = n;
+    return 1;
+}
+static uint8_t *read_file_capped(const char *path, size_t cap, size_t *len_out) {
+    struct stat sb;
+    if (stat(path, &sb) != 0 || sb.st_size < 0 || (size_t)sb.st_size > cap)
+        return NULL;
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    size_t len = (size_t)sb.st_size;
+    uint8_t *buf = xmalloc(len + 1);
+    if (len && fread(buf, 1, len, f) != len) { free(buf); fclose(f); return NULL; }
+    fclose(f);
+    buf[len] = 0;
+    *len_out = len;
+    return buf;
+}
+/* Verify manifest file against base64 signature file with the
+ * embedded public key. Returns 0 valid, nonzero otherwise. */
+int verify_manifest_files(const char *manifest_path, const char *sig_path) {
+    size_t mlen = 0, slen = 0;
+    uint8_t *manifest = read_file_capped(manifest_path, MANIFEST_MAX, &mlen);
+    if (!manifest) return 1;
+    uint8_t *sig_text = read_file_capped(sig_path, 4096, &slen);
+    if (!sig_text) { free(manifest); return 1; }
+    uint8_t sig[64];
+    size_t sig_len = 0;
+    int ok = base64_decode((const char *)sig_text, sig, sizeof(sig), &sig_len) &&
+             sig_len == 64 &&
+             ed25519_verify(MANIFEST_PUBKEY, manifest, mlen, sig);
+    free(manifest);
+    free(sig_text);
+    return ok ? 0 : 1;
 }
 
 /* ---------------- CLI ---------------- */
@@ -1075,12 +1699,13 @@ static void usage(void) {
         "  --daemon [--data-dir DIR] [--daemonize]\n"
         "  --merge-rules --out FILE [--stats FILE] INPUT...\n"
         "  --check-domain DOMAIN [--data-dir DIR]\n"
-        "  --version\n", YH_VERSION);
+        "  --verify-manifest MANIFEST_FILE SIG_FILE\n"
+        "  --version\n", ML_VERSION);
 }
 int main(int argc, char **argv) {
     const char *data_dir = "/data/adb/young_hosts";
     if (argc >= 2 && strcmp(argv[1], "--version") == 0) {
-        printf("young_hosts %s\n", YH_VERSION);
+        printf("young_hosts %s\n", ML_VERSION);
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "--merge-rules") == 0) {
@@ -1103,7 +1728,7 @@ int main(int argc, char **argv) {
         }
         Rules merged;
         rules_minimize(&in, &merged, &st);
-        if (merged.black.count == 0) {
+        if (rules_black_count(&merged) == 0) {
             fprintf(stderr, "young_hosts: merged result empty, refusing to write\n");
             return 1;
         }
@@ -1117,19 +1742,26 @@ int main(int argc, char **argv) {
                 fprintf(f, "input_lines=%ld\nparsed_black=%ld\nparsed_white=%ld\n"
                            "duplicates=%ld\nskipped=%ld\ninvalid=%ld\n"
                            "white_removed=%ld\nsuffix_redundant=%ld\n"
+                           "badfilter_removed=%ld\nunknown_modifier=%ld\n"
+                           "shared_exempt=%ld\noversized_lines=%ld\n"
                            "final_black=%zu\nfinal_white=%zu\nupdated=%lld\n",
                         st.input_lines, st.parsed_black, st.parsed_white,
                         st.duplicates, st.skipped, st.invalid,
                         st.white_removed, st.suffix_redundant,
-                        merged.black.count, merged.white.count,
+                        st.badfilter_removed, st.unknown_modifier,
+                        st.shared_exempt, st.oversized_lines,
+                        rules_black_count(&merged), rules_white_count(&merged),
                         (long long)time(NULL));
                 fclose(f);
             }
         }
         printf("merged: black=%zu white=%zu duplicates=%ld suffix_redundant=%ld "
-               "white_removed=%ld invalid=%ld\n",
-               merged.black.count, merged.white.count, st.duplicates,
-               st.suffix_redundant, st.white_removed, st.invalid);
+               "white_removed=%ld invalid=%ld badfilter=%ld unknown_modifier=%ld "
+               "shared_exempt=%ld\n",
+               rules_black_count(&merged), rules_white_count(&merged),
+               st.duplicates, st.suffix_redundant, st.white_removed,
+               st.invalid, st.badfilter_removed, st.unknown_modifier,
+               st.shared_exempt);
         rules_free(&in); rules_free(&merged);
         return 0;
     }
@@ -1138,7 +1770,7 @@ int main(int argc, char **argv) {
             if (strcmp(argv[i], "--data-dir") == 0) data_dir = argv[i + 1];
         char dom[MAX_DOMAIN + 1];
         if (!normalize_domain(argv[2], dom, sizeof(dom))) {
-            printf("invalid\n"); return 2;
+            printf("invalid\nmatched=\n"); return 2;
         }
         Rules r; rules_init(&r);
         char path[640];
@@ -1147,10 +1779,23 @@ int main(int argc, char **argv) {
         load_profile_rules(&r, data_dir, cfg.profile_full);
         path_join(path, sizeof(path), data_dir, "custom_rules.txt");
         rules_load_file(&r, path, NULL);
-        int blocked = rules_is_blocked(&r, dom);
-        printf("%s\n", blocked ? "block" : "allow");
+        char matched[MAX_DOMAIN + 1];
+        int blocked = rules_match(&r, dom, matched, sizeof(matched));
+        printf("%s\nmatched=%s\n", blocked ? "block" : "allow", matched);
         rules_free(&r);
         return blocked ? 0 : 3;
+    }
+    if (argc >= 3 && strcmp(argv[1], "--fsync") == 0) {
+        int rc = 0;
+        for (int i = 2; i < argc; i++) {
+            int fd = open(argv[i], O_RDONLY);
+            if (fd < 0 || fsync(fd) != 0) rc = 1;
+            if (fd >= 0) close(fd);
+        }
+        return rc;
+    }
+    if (argc >= 4 && strcmp(argv[1], "--verify-manifest") == 0) {
+        return verify_manifest_files(argv[2], argv[3]);
     }
     if (argc >= 2 && strcmp(argv[1], "--daemon") == 0) {
         int daemonize = 0;

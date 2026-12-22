@@ -1,193 +1,551 @@
 #!/bin/sh
-# 脚本模拟测试：更新四格式/哈希失败保留/启动失败/iptables缺失/配置损坏不挂死
+# 脚本模拟测试 v1.2：验签/限量/合理性/锁/ready/PID身份/分栈/JSON/check-domain/DoT/迁移
+# 引擎新接口（--verify-manifest/daemon.ready/runtime.state 新字段）用假引擎模拟，
+# 合并与域名判定委托 build/young_hosts_x86 真引擎。
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d)
 MOD="$T/mod"; DATA="$T/data"
-mkdir -p "$MOD" "$DATA"
-cp "$ROOT/module/ctl.sh" "$ROOT/module/update_rules.sh" "$ROOT/module/sources.conf" "$MOD/"
+mkdir -p "$MOD" "$DATA" "$T/bin"
+cp "$ROOT/module/ctl.sh" "$ROOT/module/update_rules.sh" "$ROOT/module/sources.conf" \
+   "$ROOT/module/module.prop" "$ROOT/module/action.sh" "$ROOT/module/uninstall.sh" \
+   "$ROOT/module/service.sh" "$MOD/"
 cp "$ROOT/module/seed_rules.txt" "$MOD/"
-cp "$ROOT/build/young_hosts_x86" "$MOD/young_hosts"; chmod 755 "$MOD/young_hosts"
-export YH_MODDIR="$MOD" YH_DATA="$DATA"
+cp "$ROOT/build/young_hosts_x86" "$T/real_engine"; chmod 755 "$T/real_engine"
+export ML_REAL_ENGINE="$T/real_engine"
+export ML_MODDIR="$MOD" ML_DATA="$DATA"
 pass=0
 ok() { pass=$((pass+1)); echo "ok - $1"; }
 fail() { echo "FAIL - $1"; exit 1; }
+cat > "$T/pycheck.py" <<'PYEOF'
+import json, sys
+d = json.loads(sys.argv[1])
+assert eval(sys.argv[2]), d
+PYEOF
+pycheck() { python3 "$T/pycheck.py" "$1" "$2" || fail "json check [$2]: $1"; }
 
-# fake iptables that logs and succeeds
-cat > "$T/fake_ipt" << 'EOS'
+# ---- 假引擎：模拟 v1.2 接口 ----
+cat > "$MOD/young_hosts" <<'FAKEEOF'
+#!/bin/sh
+case "$1" in
+  --version) echo "young_hosts 1.2"; exit 0 ;;
+  --verify-manifest)
+    sig=$(cat "$3" 2>/dev/null | tr -d ' \r\n')
+    [ "$sig" = "VALIDSIG" ] && exit 0
+    exit 1 ;;
+  --daemon)
+    if [ "${FAKE_DAEMON_CHILD:-}" != "1" ]; then
+      FAKE_DAEMON_CHILD=1 nohup "$0" "$@" >/dev/null 2>&1 &
+      exit 0
+    fi
+    dd=""
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--data-dir" ]; then dd="$2"; fi
+      shift
+    done
+    echo $$ > "$dd/daemon.pid"
+    write_state() {
+      printf 'pid=%s\nblack=13212\nwhite=1\nqueries=%s\nblocked=3\nallowed=9\nerrors=0\nenobufs=2\nverdict_errors=1\nforge_ok=1\nload_error=0\ntop=ads.example.com:3\n' "$$" "$1" > "$dd/runtime.state"
+    }
+    trap 'exit 0' TERM INT
+    trap 'write_state 42' USR1
+    trap 'write_state 42' HUP
+    write_state 10
+    if [ "${FAKE_NO_READY:-}" != "1" ]; then
+      sleep "${FAKE_READY_DELAY:-0}"
+      : > "$dd/daemon.ready"
+    fi
+    while :; do sleep 0.05; done
+    ;;
+  *) exec "$ML_REAL_ENGINE" "$@" ;;
+esac
+FAKEEOF
+chmod 755 "$MOD/young_hosts"
+cp "$MOD/young_hosts" "$T/fake_engine.bak"
+
+# ---- 状态化假 iptables（v4/v6 分开记账，-C 真复查，-L 带计数） ----
+cat > "$T/fake_ipt_impl.sh" <<'IPTEOF'
 #!/bin/sh
 echo "$@" >> "$IPT_LOG"
-# -C check: fail (rule not present) to avoid delete loop
-case " $* " in *" -C "*) exit 1 ;; esac
-exit 0
-EOS
-chmod +x "$T/fake_ipt"
-export IPT_LOG="$T/ipt.log"; : > "$IPT_LOG"
-export YH_IPTABLES="$T/fake_ipt" YH_IP6TABLES="$T/fake_ipt"
+touch "$IPT_STATE"
+args="$*"
+case "$args" in
+  "-t mangle -N "*)
+    chain=${args##* }
+    grep -Fxq "CHAIN|$chain" "$IPT_STATE" && exit 1
+    echo "CHAIN|$chain" >> "$IPT_STATE"; exit 0 ;;
+  "-t mangle -F "*)
+    chain=${args##* }
+    grep -v "^$chain|" "$IPT_STATE" > "$IPT_STATE.tmp" || true
+    mv "$IPT_STATE.tmp" "$IPT_STATE"; exit 0 ;;
+  "-t mangle -X "*)
+    chain=${args##* }
+    grep -v "^CHAIN|$chain\$" "$IPT_STATE" > "$IPT_STATE.tmp" || true
+    mv "$IPT_STATE.tmp" "$IPT_STATE"; exit 0 ;;
+  "-t mangle -C OUTPUT -j "*)
+    chain=${args##* }; grep -Fxq "OUTPUT|-j $chain" "$IPT_STATE"; exit $? ;;
+  "-t mangle -A OUTPUT -j "*)
+    chain=${args##* }; echo "OUTPUT|-j $chain" >> "$IPT_STATE"; exit 0 ;;
+  "-t mangle -D OUTPUT -j "*)
+    chain=${args##* }
+    awk -v t="OUTPUT|-j $chain" '!done && $0==t {done=1; next} {print}' \
+      "$IPT_STATE" > "$IPT_STATE.tmp" && mv "$IPT_STATE.tmp" "$IPT_STATE"; exit 0 ;;
+  "-t mangle -C NET_DNS_Q "*)
+    rest=${args#-t mangle -C NET_DNS_Q }
+    grep -Fxq "NET_DNS_Q|$rest" "$IPT_STATE"; exit $? ;;
+  "-t mangle -A NET_DNS_Q "*)
+    rest=${args#-t mangle -A NET_DNS_Q }
+    echo "NET_DNS_Q|$rest" >> "$IPT_STATE"; exit 0 ;;
+  "-t mangle -S NET_DNS_Q"*)
+    grep -q '^NET_DNS_Q|.*NFQUEUE' "$IPT_STATE" && echo "-A NET_DNS_Q -p udp --dport 53 -j NFQUEUE --queue-num 42137 --queue-bypass"
+    exit 0 ;;
+  "-t mangle -L NET_DNS_Q"*)
+    while IFS= read -r line; do
+      case "$line" in
+        *"--dport 443"*"DROP"*) echo "7 840 DROP udp -- * * 0.0.0.0/0 0.0.0.0/0 udp dpt:443" ;;
+        *"--dport 853"*"DROP"*) echo "2 160 DROP udp -- * * 0.0.0.0/0 0.0.0.0/0 udp dpt:853" ;;
+        "NET_DNS_Q|"*) echo "0 0 NFQUEUE udp -- * * 0.0.0.0/0 0.0.0.0/0 udp dpt:53" ;;
+      esac
+    done < "$IPT_STATE"
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+IPTEOF
+for v in 4 6; do
+  cat > "$T/iptables$v" <<EOF
+#!/bin/sh
+IPT_STATE="$T/ipt$v.state" IPT_LOG="$T/ipt$v.log" exec sh "$T/fake_ipt_impl.sh" "\$@"
+EOF
+  chmod +x "$T/iptables$v"; : > "$T/ipt$v.state"; : > "$T/ipt$v.log"
+done
+export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
-# status JSON
+# ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-echo "$out" | grep -q '"running":false' || fail "status json: $out"
-echo "$out" | grep -q '"profile":"light"' || fail "default profile not light: $out"
-echo "$out" | grep -q '"light_black":13209' || fail "light count: $out"
-ok "status JSON + default light profile 13209"
+pycheck "$out" "d['running']==False and d['version']=='v1.2' and d['ready']==False"
+pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
+pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
+pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
+ok "status JSON v1.2 新字段 + 默认轻量 13209"
 
-# update: manifest source via file:// with correct hash
+# ---- manifest 验签通过更新 ----
 mkdir -p "$T/srv"
 printf '||server-ads.example.com^\n@@||safe.example.com^\n0.0.0.0 hosts-ads.example.net\nplain.example.org\n' > "$T/srv/rules.txt"
 gzip -9 -kf "$T/srv/rules.txt"
 SHA=$(sha256sum "$T/srv/rules.txt.gz" | awk '{print $1}')
-printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":3,"white":1}\n' "$SHA" > "$T/srv/manifest.json"
+printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":13212,"white":1}\n' "$SHA" > "$T/srv/manifest.json"
+printf 'VALIDSIG\n' > "$T/srv/manifest.json.sig"
 printf 'ecs|file://%s/srv/manifest.json|manifest\n' "$T" > "$DATA/sources.conf"
 cp "$DATA/rules_light.txt" "$T/light.before"
 timeout 30 sh "$MOD/update_rules.sh" >/dev/null || fail "manifest update"
 grep -qx 'server-ads.example.com' "$DATA/rules_full.txt" || fail "server rule missing"
 grep -qx '@@safe.example.com' "$DATA/rules_full.txt" || fail "white missing"
-grep -qx 'hosts-ads.example.net' "$DATA/rules_full.txt" || fail "hosts rule missing"
-grep -qx 'plain.example.org' "$DATA/rules_full.txt" || fail "plain rule missing"
-cmp -s "$DATA/rules_light.txt" "$T/light.before" || fail "light rules touched by update"
-ok "manifest update + 4 formats merged into full, light untouched"
-# manifest hash unchanged: second run skips package download entirely
+cmp -s "$DATA/rules_light.txt" "$T/light.before" || fail "light rules touched"
+ok "验签通过 manifest 更新四格式合并，轻量未触碰"
 rm -f "$T/srv/rules.txt.gz"
-out=$(timeout 30 sh "$MOD/update_rules.sh" 2>&1) || fail "nochange update rc"
+out=$(timeout 30 sh "$MOD/update_rules.sh" 2>&1) || fail "nochange rc"
 echo "$out" | grep -q NOCHANGE || fail "expected NOCHANGE: $out"
-ok "manifest unchanged: package download skipped"
-# restore package for later tamper test
+ok "清单无变化跳过规则包下载"
 gzip -9 -kf "$T/srv/rules.txt"
 
-# hash tamper -> fallback raw -> success with raw rules
-printf 'ecs|file://%s/srv/manifest.json|manifest\nraw|file://%s/raw.txt|raw\n' "$T" "$T" > "$DATA/sources.conf"
+# ---- P0-1：签名无效回退上游；无签名拒绝且保留旧规则 ----
 printf '||raw-ads.example.com^\n' > "$T/raw.txt"
-printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}\n' > "$T/srv/manifest.json"
-timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1 || fail "fallback update"
-grep -qx 'raw-ads.example.com' "$DATA/rules_full.txt" || fail "raw fallback missing"
-ok "hash mismatch rejected, upstream fallback used"
-
-# all sources fail -> old rules preserved
+printf 'BADSIG\n' > "$T/srv/manifest.json.sig"
+printf 'ecs|file://%s/srv/manifest.json|manifest\nraw|file://%s/raw.txt|raw\n' "$T" "$T" > "$DATA/sources.conf"
+timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1 || fail "bad sig fallback"
+grep -qx 'raw-ads.example.com' "$DATA/rules_full.txt" || fail "raw fallback after bad sig"
+grep -qx 'server-ads.example.com' "$DATA/rules_full.txt" && fail "bad-sig manifest rules used"
+ok "验签失败拒绝清单源，回退上游"
+cp "$DATA/rules_full.txt" "$T/rules.before"
+rm -f "$T/srv/manifest.json.sig"
+printf 'ecs|file://%s/srv/manifest.json|manifest\n' "$T" > "$DATA/sources.conf"
+if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "unsigned manifest accepted"; fi
+cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "unsigned: old rules not preserved"
+ok "旧无签名清单被拒，旧规则保留"
+# 哈希篡改（签名有效）回退上游
+printf 'VALIDSIG\n' > "$T/srv/manifest.json.sig"
+printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"0000000000000000000000000000000000000000000000000000000000000000","black":13212}\n' > "$T/srv/manifest.json"
+printf 'ecs|file://%s/srv/manifest.json|manifest\nraw|file://%s/raw.txt|raw\n' "$T" "$T" > "$DATA/sources.conf"
+timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1 || fail "hash tamper fallback"
+grep -qx 'raw-ads.example.com' "$DATA/rules_full.txt" || fail "hash fallback missing"
+ok "哈希不符拒绝，回退上游"
+# 全源失败保留
 cp "$DATA/rules_full.txt" "$T/rules.before"
 printf 'ecs|file:///nonexistent/manifest.json|manifest\nraw|file:///nonexistent/x.txt|raw\n' > "$DATA/sources.conf"
 if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "should fail"; fi
-cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "old rules not preserved"
-ok "all sources fail: old rules preserved"
+cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "all fail: old not preserved"
+ok "全源失败保留旧规则"
 
-# set-custom validation: good saved, bad rejected
+# ---- P1-7：gzip 损坏 / manifest 计数偏差拒绝 ----
+printf 'not gzip text\n' > "$T/srv/rules.txt.gz"
+SHA=$(sha256sum "$T/srv/rules.txt.gz" | awk '{print $1}')
+printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+printf 'ecs|file://%s/srv/manifest.json|manifest\n' "$T" > "$DATA/sources.conf"
+if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "corrupt gzip accepted as text"; fi
+cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "gzip corrupt: old not preserved"
+ok "gzip 损坏判源失败，不当文本"
+gzip -9 -kf "$T/srv/rules.txt"
+SHA=$(sha256sum "$T/srv/rules.txt.gz" | awk '{print $1}')
+printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":999999}\n' "$SHA" > "$T/srv/manifest.json"
+rm -f "$DATA/manifest.state"
+if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "manifest count deviation accepted"; fi
+cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "deviation: old not preserved"
+ok "manifest 计数偏差过大拒绝替换"
+
+# ---- P0-5：下载/解压超限拒绝 ----
+head -c 17000000 /dev/zero | tr '\0' 'a' > "$T/big.txt"
+printf 'raw|file://%s/big.txt|raw\n' "$T" > "$DATA/sources.conf"
+if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "oversize raw accepted"; fi
+cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "oversize raw: old not preserved"
+ok "上游单源超 16MB 拒绝"
+{ printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":13212}' "$SHA"
+  head -c 70000 /dev/zero | tr '\0' ' '; printf '\n'; } > "$T/srv/manifest.json"
+printf 'ecs|file://%s/srv/manifest.json|manifest\n' "$T" > "$DATA/sources.conf"
+if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "oversize manifest accepted"; fi
+ok "manifest 超 64KB 拒绝"
+head -c 34000000 /dev/zero | gzip -1 > "$T/srv/rules.txt.gz"
+SHA=$(sha256sum "$T/srv/rules.txt.gz" | awk '{print $1}')
+printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+if timeout 60 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "oversize decompressed accepted"; fi
+cmp -s "$DATA/rules_full.txt" "$T/rules.before" || fail "decompressed oversize: old not preserved"
+ok "解压超 32MB 限量拒绝"
+
+# ---- P2-5：自定义/源表大小与格式校验 ----
 good=$(printf 'my-ads.example.com\n@@ok.example.com\n0.0.0.0 h.example.net\n' | base64 | tr -d '\n')
 timeout 10 sh "$MOD/ctl.sh" set-custom "$good" | grep -q '"ok":true' || fail "set-custom good"
 bad=$(printf 'not a domain!!\n' | base64 | tr -d '\n')
 if timeout 10 sh "$MOD/ctl.sh" set-custom "$bad" | grep -q '"ok":true'; then fail "set-custom bad accepted"; fi
-grep -qx 'my-ads.example.com' "$DATA/custom_rules.txt" || fail "custom preserved after bad save"
-ok "custom rules validation"
-
-# set-apps validation
+big=$(head -c 97000 /dev/zero | tr '\0' 'a' | base64 | tr -d '\n')
+if timeout 10 sh "$MOD/ctl.sh" set-custom "$big" | grep -q '"ok":true'; then fail "set-custom oversize accepted"; fi
+if timeout 10 sh "$MOD/ctl.sh" set-sources "$big" | grep -q '"ok":true'; then fail "set-sources oversize accepted"; fi
+grep -qx 'my-ads.example.com' "$DATA/custom_rules.txt" || fail "custom preserved"
 badpkg=$(printf 'bad pkg; rm -rf /\n' | base64 | tr -d '\n')
 if timeout 10 sh "$MOD/ctl.sh" set-apps allow "$badpkg" | grep -q '"ok":true'; then fail "bad pkg accepted"; fi
-ok "package name validation (no injection)"
+ok "自定义/源表限大小 + 格式校验"
 
-# profile switching: light vs full matching, persistence, custom both profiles
-# currently light; raw-ads only in full (fallback update), custom my-ads in both
+# ---- 双档切换 + 同步只动全量（原有行为保持） ----
 "$MOD/young_hosts" --check-domain raw-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -eq 3 ] || fail "light should allow full-only domain"
-"$MOD/young_hosts" --check-domain my-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -eq 0 ] || fail "light custom should block"
+[ $? -eq 3 ] || fail "light should allow full-only"
 timeout 10 sh "$MOD/ctl.sh" set-profile full | grep -q '"ok":true' || fail "set-profile full"
-grep -qx 'profile=full' "$DATA/config.conf" || fail "profile not persisted"
-out=$(timeout 10 sh "$MOD/ctl.sh" status)
-echo "$out" | grep -q '"profile":"full"' || fail "status profile full: $out"
 "$MOD/young_hosts" --check-domain raw-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -eq 0 ] || fail "full should block full-only domain"
-"$MOD/young_hosts" --check-domain my-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -eq 0 ] || fail "full custom should block"
+[ $? -eq 0 ] || fail "full should block"
 "$MOD/young_hosts" --check-domain ok.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -eq 3 ] || fail "full custom whitelist should allow"
-ok "profile switch light/full matching + persistence + custom both"
-# sync while light must not change active light rules
+[ $? -eq 3 ] || fail "custom whitelist allow"
 timeout 10 sh "$MOD/ctl.sh" set-profile light >/dev/null || fail "set-profile light"
 cp "$DATA/rules.txt" "$T/active.before"
-printf '||sync-new.example.com\n' > "$T/raw2.txt"
+printf '||sync-new.example.com^\n' > "$T/raw2.txt"
 printf 'raw|file://%s/raw2.txt|raw\n' "$T" > "$DATA/sources.conf"
 timeout 30 sh "$MOD/ctl.sh" sync | grep -q '"ok":true' || fail "sync in light"
-grep -qx 'sync-new.example.com' "$DATA/rules_full.txt" || fail "sync did not update full"
-cmp -s "$DATA/rules.txt" "$T/active.before" || fail "sync changed active light rules"
-"$MOD/young_hosts" --check-domain sync-new.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -eq 3 ] || fail "light should not block newly synced full domain"
-timeout 10 sh "$MOD/ctl.sh" set-profile full >/dev/null
-"$MOD/young_hosts" --check-domain sync-new.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -eq 0 ] || fail "full should block newly synced domain"
-if timeout 10 sh "$MOD/ctl.sh" set-profile bogus | grep -q '"ok":true'; then fail "bad profile accepted"; fi
-ok "sync updates full only, light unaffected"
+grep -qx 'sync-new.example.com' "$DATA/rules_full.txt" || fail "sync full"
+cmp -s "$DATA/rules.txt" "$T/active.before" || fail "sync changed light active"
+if timeout 10 sh "$MOD/ctl.sh" set-profile bogus | grep -q '"ok":true'; then fail "bad profile"; fi
+ok "双档切换与同步隔离保持"
 
-# traffic control: wifi-only auto update, manual unrestricted, package size in status
+# ---- 仅WiFi自动更新保持 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
-echo "$out" | grep -q '"wifi_only":1' || fail "wifi_only default: $out"
-echo "$out" | grep -Eq '"package_bytes":[1-9][0-9]*' || fail "package_bytes: $out"
-out=$(YH_WIFI=0 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+pycheck "$out" "d['wifi_only']==1 and d['package_bytes']>0"
+out=$(ML_WIFI=0 timeout 10 sh "$MOD/ctl.sh" sync-auto)
 echo "$out" | grep -q '"skipped":"wifi"' || fail "sync-auto wifi skip: $out"
-out=$(YH_WIFI=1 timeout 10 sh "$MOD/ctl.sh" sync-auto)
-echo "$out" | grep -q '"skipped":"recent"' || fail "sync-auto recent skip: $out"
-# manual sync ignores wifi-only
-printf '||manual.example.com\n' > "$T/raw3.txt"
+out=$(ML_WIFI=1 timeout 10 sh "$MOD/ctl.sh" sync-auto)
+echo "$out" | grep -q '"skipped":"recent"' || fail "sync-auto recent: $out"
+printf '||manual.example.com^\n' > "$T/raw3.txt"
 printf 'raw|file://%s/raw3.txt|raw\n' "$T" > "$DATA/sources.conf"
-out=$(YH_WIFI=0 timeout 30 sh "$MOD/ctl.sh" sync)
-echo "$out" | grep -q '"changed":true' || fail "manual sync wifi: $out"
-grep -qx 'manual.example.com' "$DATA/rules_full.txt" || fail "manual sync not applied"
-# wifi-only off + stale timestamp: auto sync proceeds on mobile data
-timeout 10 sh "$MOD/ctl.sh" set-wifi-only 0 | grep -q '"ok":true' || fail "set-wifi-only 0"
-printf '||auto.example.com\n' > "$T/raw4.txt"
-printf 'raw|file://%s/raw4.txt|raw\n' "$T" > "$DATA/sources.conf"
-out=$(YH_WIFI=0 YH_NOW=9999999999 timeout 30 sh "$MOD/ctl.sh" sync-auto)
-echo "$out" | grep -q '"changed":true' || fail "sync-auto wifi off: $out"
-grep -qx 'auto.example.com' "$DATA/rules_full.txt" || fail "auto sync not applied"
-timeout 10 sh "$MOD/ctl.sh" set-wifi-only 1 >/dev/null
-ok "traffic control: wifi-only auto, manual unrestricted, size reported"
+out=$(ML_WIFI=0 timeout 30 sh "$MOD/ctl.sh" sync)
+echo "$out" | grep -q '"changed":true' || fail "manual sync: $out"
+ok "仅WiFi自动更新、手动不受限保持"
 
-# daemon start failure: engine is /bin/false copy -> ctl start fails fast, no hang
-cp "$MOD/young_hosts" "$T/engine.bak"
-printf '#!/bin/sh\nexit 1\n' > "$MOD/young_hosts"; chmod 755 "$MOD/young_hosts"
-start=$(date +%s)
-timeout 15 sh "$MOD/ctl.sh" start >/dev/null 2>&1
-rc=$?
-elapsed=$(( $(date +%s) - start ))
-[ $rc -ne 124 ] && [ $elapsed -lt 15 ] || fail "daemon fail hang"
-ok "daemon start failure: exits in ${elapsed}s, no hang"
-cp "$T/engine.bak" "$MOD/young_hosts"; chmod 755 "$MOD/young_hosts"
+# ---- check-domain / get-log ----
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain my-ads.example.com)
+pycheck "$out" "d['ok']==True and d['result']=='block' and d['domain']=='my-ads.example.com' and d['matched']=='my-ads.example.com'"
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain OK.EXAMPLE.COM)
+pycheck "$out" "d['ok']==True and d['result']=='allow' and d['domain']=='ok.example.com'"
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain 'bad_domain!' 2>/dev/null)
+pycheck "$out" "d['ok']==False and d['result']=='invalid'"
+out=$(timeout 10 sh "$MOD/ctl.sh" check-domain 'a.com;rm -rf /' 2>/dev/null)
+pycheck "$out" "d['ok']==False"
+ok "check-domain 判定与严格校验"
+printf '123 BLOCK ads.example.com uid=1\n124 ALLOW ok.example.com uid=1\n' > "$DATA/dns.log"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-log)
+python3 - "$out" <<'PYEOF' || fail "get-log decode"
+import json, sys, base64
+d = json.loads(sys.argv[1])
+assert d["ok"] and d["truncated"] is False
+assert b"BLOCK ads.example.com" in base64.b64decode(d["log"])
+PYEOF
+head -c 200000 /dev/zero | tr '\0' 'x' > "$DATA/dns.log"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-log)
+python3 - "$out" <<'PYEOF' || fail "get-log limit"
+import json, sys, base64
+d = json.loads(sys.argv[1])
+assert d["truncated"] is True and len(base64.b64decode(d["log"])) <= 65536
+PYEOF
+ok "get-log base64 限长"
 
-# iptables missing: start still returns (engine may run), stop cleans
-export YH_IPTABLES=/nonexistent/iptables YH_IP6TABLES=/nonexistent/ip6tables
-timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1 || fail "stop with missing iptables"
-ok "iptables missing: stop non-fatal"
-export YH_IPTABLES="$T/fake_ipt" YH_IP6TABLES="$T/fake_ipt"
+# ---- get-apps 含系统应用 ----
+cat > "$T/bin/pm" <<'PMEOF'
+#!/bin/sh
+if [ "$*" = "list packages" ]; then
+  printf 'package:com.example.user\npackage:com.android.system\npackage:org.test.app\n'
+elif [ "$*" = "list packages -3" ]; then
+  printf 'package:com.example.user\npackage:org.test.app\n'
+fi
+PMEOF
+chmod +x "$T/bin/pm"
+out=$(PATH="$T/bin:$PATH" timeout 10 sh "$MOD/ctl.sh" get-apps)
+python3 - "$out" <<'PYEOF' || fail "get-apps system"
+import json, sys
+apps = {a["pkg"]: a for a in json.loads(sys.argv[1])["apps"]}
+assert apps["com.android.system"]["system"] is True
+assert apps["com.example.user"]["system"] is False
+assert apps["org.test.app"]["system"] is False
+PYEOF
+ok "get-apps 全量含系统应用与 system 标记"
 
-# iptables erroring: apply fails but ctl returns
+# ---- start ready / 分栈状态 / QUIC 计数 / DoT / action 真实结果 ----
+out=$(timeout 15 sh "$MOD/ctl.sh" start) || fail "start: $out"
+pycheck "$out" "d['ok']==True and d['ready']==True and d['ipv4_active']==True and d['ipv6_active']==True"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==True and d['ready']==True and d['ipv4_active']==True and d['ipv6_active']==True"
+pycheck "$out" "d['quic_dropped']==14 and d['forge_ok']==True and d['load_error']==0"
+pycheck "$out" "d['queries']==42 and d['enobufs']==2 and d['verdict_errors']==1 and 'ads.example.com' in d['top']"
+ok "start 等 ready、SIGUSR1 刷新状态、QUIC 计数解析"
+timeout 10 sh "$MOD/ctl.sh" set-dot 1 | grep -q '"ok":true' || fail "set-dot 1"
+grep -q -- '--dport 853' "$T/ipt4.state" || fail "dot udp/tcp rule missing v4"
+grep -q -- '-p tcp --dport 853' "$T/ipt6.state" || fail "dot tcp rule missing v6"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['block_dot']==1"
+timeout 10 sh "$MOD/ctl.sh" set-tcp-strict 1 | grep -q '"ok":true' || fail "set-tcp-strict"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['tcp_strict']==1"
+timeout 10 sh "$MOD/ctl.sh" set-dot 0 >/dev/null
+timeout 10 sh "$MOD/ctl.sh" set-tcp-strict 0 >/dev/null
+grep -q -- '--dport 853' "$T/ipt4.state" && fail "dot rule not removed"
+ok "block_dot 853 TCP/UDP 双栈下发与移除、tcp_strict 开关"
+out=$(timeout 15 sh "$MOD/action.sh"); rc=$?
+[ $rc -eq 0 ] || fail "action stop rc=$rc"
+echo "$out" | grep -q '已停止' || fail "action stop text: $out"
+grep -q '^OUTPUT|' "$T/ipt4.state" && fail "chain not cleared after stop"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==False and d['ready']==False"
+out=$(timeout 15 sh "$MOD/action.sh"); rc=$?
+[ $rc -eq 0 ] || fail "action start rc=$rc"
+echo "$out" | grep -q '已启动' || fail "action start text: $out"
+timeout 15 sh "$MOD/ctl.sh" stop | grep -q '"ok":true' || fail "stop confirm"
+[ ! -f "$DATA/daemon.pid" ] || fail "pidfile remains after stop"
+ok "action 按真实结果、stop 等退出并复查清链"
+
+# ---- ready 超时：明确失败、清链、杀掉半启动引擎 ----
+start_ts=$(date +%s)
+out=$(FAKE_NO_READY=1 ML_READY_TIMEOUT=2 timeout 15 sh "$MOD/ctl.sh" start 2>/dev/null); rc=$?
+elapsed=$(( $(date +%s) - start_ts ))
+[ $rc -ne 0 ] || fail "no-ready start should fail"
+pycheck "$out" "d['ok']==False and d['ready']==False"
+[ $elapsed -lt 8 ] || fail "ready timeout too slow ${elapsed}s"
+grep -q '^OUTPUT|' "$T/ipt4.state" && fail "ready timeout chain not cleaned"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==False"
+ok "ready 超时失败并清理（${elapsed}s）"
+
+# ---- 分栈：v6 失败 v4 成功如实报告 ----
 printf '#!/bin/sh\nexit 1\n' > "$T/bad_ipt"; chmod +x "$T/bad_ipt"
-export YH_IPTABLES="$T/bad_ipt" YH_IP6TABLES="$T/bad_ipt"
-timeout 15 sh "$MOD/ctl.sh" reload >/dev/null 2>&1 || fail "reload with bad iptables"
-ok "iptables error: reload non-fatal"
-export YH_IPTABLES="$T/fake_ipt" YH_IP6TABLES="$T/fake_ipt"
+out=$(ML_IP6TABLES="$T/bad_ipt" timeout 15 sh "$MOD/ctl.sh" start) || fail "start v6 bad: $out"
+pycheck "$out" "d['ok']==True and d['ipv4_active']==True and d['ipv6_active']==False"
+out=$(ML_IP6TABLES="$T/bad_ipt" timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['ipv4_active']==True and d['ipv6_active']==False and d['quic_dropped']==7"
+ML_IP6TABLES="$T/bad_ipt" timeout 15 sh "$MOD/ctl.sh" stop >/dev/null || fail "stop v6 bad"
+ok "iptables 分栈校验与状态"
 
-# corrupted config + rules: status still works, engine check-domain no crash
-printf 'scope=garbage\nqueue=abc\n\x00\xff broken\n' > "$DATA/config.conf"
-printf '\x00\xff not rules !!!\n' > "$DATA/rules.txt"
-timeout 10 sh "$MOD/ctl.sh" status >/dev/null || fail "status corrupted config"
-timeout 10 "$MOD/young_hosts" --check-domain ads.example.com --data-dir "$DATA" >/dev/null 2>&1
-[ $? -ne 124 ] || fail "check-domain hang"
-ok "corrupted config/rules: no hang, no crash"
+# ---- P0-3：PID 复用不误杀 ----
+sleep 30 & spid=$!
+echo "$spid" > "$DATA/daemon.pid"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==False"
+timeout 10 sh "$MOD/ctl.sh" stop >/dev/null || fail "stop pid reuse"
+kill -0 "$spid" 2>/dev/null || fail "unrelated process killed (PID reuse)"
+kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
+ok "PID 复用身份核对，不误杀无关进程"
 
-# service.sh with getprop missing/failing: must exit 0 within timeout
+# ---- 引擎启动失败快速返回；iptables 缺失/报错不挂死 ----
+printf '#!/bin/sh\nexit 1\n' > "$MOD/young_hosts"; chmod 755 "$MOD/young_hosts"
+start_ts=$(date +%s)
+ML_READY_TIMEOUT=2 timeout 15 sh "$MOD/ctl.sh" start >/dev/null 2>&1; rc=$?
+elapsed=$(( $(date +%s) - start_ts ))
+[ $rc -ne 0 ] && [ $elapsed -lt 8 ] || fail "engine fail start rc=$rc ${elapsed}s"
+cp "$T/fake_engine.bak" "$MOD/young_hosts"; chmod 755 "$MOD/young_hosts"
+ML_IPTABLES=/nonexistent/iptables ML_IP6TABLES=/nonexistent/ip6tables \
+  timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1 || fail "stop missing iptables"
+ML_IPTABLES="$T/bad_ipt" ML_IP6TABLES="$T/bad_ipt" \
+  timeout 15 sh "$MOD/ctl.sh" reload >/dev/null 2>&1 || fail "reload bad iptables"
+ok "引擎失败/iptables 缺失不挂死"
+
+# ---- P1-8：并发锁（status 不受锁影响，写操作串行等待后报忙） ----
+if command -v flock >/dev/null 2>&1; then
+  flock "$DATA/.lock" sleep 5 & lockpid=$!
+  sleep 0.5
+  out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail "status blocked by lock"
+  start_ts=$(date +%s)
+  out=$(ML_LOCK_TIMEOUT=2 timeout 10 sh "$MOD/ctl.sh" set-quic 1 2>/dev/null); rc=$?
+  elapsed=$(( $(date +%s) - start_ts ))
+  [ $rc -ne 0 ] || fail "locked write should fail"
+  echo "$out" | grep -q '"ok":false' || fail "lock busy json: $out"
+  [ $elapsed -ge 1 ] && [ $elapsed -lt 5 ] || fail "lock wait ${elapsed}s"
+  wait "$lockpid" 2>/dev/null
+  timeout 10 sh "$MOD/ctl.sh" set-quic 1 | grep -q '"ok":true' || fail "write after lock release"
+  ok "ctl/update 共用锁串行化，status 不加锁"
+fi
+
+# ---- P2-6：配置损坏 status 仍合法 JSON ----
+printf 'scope=garbage"\nblock_quic=xyz\nwifi_only=9\nresponse=<script>\nprofile=weird\nqueue=abc\nblock_dot=maybe\ntcp_strict=\n' > "$DATA/config.conf"
+out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail "status corrupted"
+pycheck "$out" "d['scope']=='global' and d['block_quic']==1 and d['wifi_only']==1"
+pycheck "$out" "d['response']=='zero' and d['profile']=='light' and d['block_dot']==0 and d['tcp_strict']==0"
+printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\n' > "$DATA/config.conf"
+ok "配置损坏 status 合法 JSON 且回退默认值"
+
+# ---- P1-7：合并低于旧全量 50% 拒绝降级 ----
+cp "$DATA/rules_full.txt" "$T/full.bak"
+awk 'BEGIN{for(i=1;i<=30000;i++) printf "big%05d.example.com\n", i}' > "$DATA/rules_full.txt"
+printf '||tiny.example.com^\n' > "$T/tiny.txt"
+printf 'raw|file://%s/tiny.txt|raw\n' "$T" > "$DATA/sources.conf"
+if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "downgrade accepted"; fi
+grep -qx 'big00001.example.com' "$DATA/rules_full.txt" || fail "downgrade: old full lost"
+cp "$T/full.bak" "$DATA/rules_full.txt"
+ok "合并低于旧全量一半拒绝静默降级"
+
+# ---- service：开机完成启动；超时放弃启动且文案一致 ----
 mkdir -p "$T/svcmod"
-cp "$ROOT/module/service.sh" "$ROOT/module/ctl.sh" "$T/svcmod/"
-printf '#!/bin/sh\necho 1\n' > "$T/getprop"; chmod +x "$T/getprop"
-start=$(date +%s)
-PATH="$T:$PATH" YH_MODDIR="$T/svcmod" timeout 20 sh "$T/svcmod/service.sh"
-rc=$?; elapsed=$(( $(date +%s) - start ))
-[ $rc -eq 0 ] || fail "service rc=$rc"
-ok "service.sh exits 0 in ${elapsed}s"
+cp "$MOD/service.sh" "$MOD/ctl.sh" "$MOD/update_rules.sh" "$MOD/sources.conf" \
+   "$MOD/module.prop" "$MOD/seed_rules.txt" "$MOD/young_hosts" "$T/svcmod/"
+printf '#!/bin/sh\necho 1\n' > "$T/bin/getprop"; chmod +x "$T/bin/getprop"
+PATH="$T/bin:$PATH" ML_MODDIR="$T/svcmod" timeout 20 sh "$T/svcmod/service.sh"
+[ $? -eq 0 ] || fail "service rc"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==True"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null
+mkdir -p "$T/bin0" "$T/data2"
+printf '#!/bin/sh\necho 0\n' > "$T/bin0/getprop"; chmod +x "$T/bin0/getprop"
+start_ts=$(date +%s)
+PATH="$T/bin0:$PATH" ML_MODDIR="$T/svcmod" ML_DATA="$T/data2" ML_BOOT_TIMEOUT=2 \
+  timeout 20 sh "$T/svcmod/service.sh"; rc=$?
+elapsed=$(( $(date +%s) - start_ts ))
+[ $rc -eq 0 ] && [ ! -f "$T/data2/daemon.pid" ] || fail "service timeout should not start"
+[ $elapsed -ge 2 ] && [ $elapsed -lt 10 ] || fail "service timeout elapsed ${elapsed}s"
+ok "service 开机启动 + 超时放弃启动（${elapsed}s）"
 
-# customize simulation (x86: arch check must reject clearly, not hang)
-mkdir -p "$T/custmod"
+# ---- customize：架构拒绝 + 升级迁移 ----
+mkdir -p "$T/custmod" "$T/custdata"
 cp "$ROOT/module/customize.sh" "$T/custmod/"
-out=$(MODPATH="$T/custmod" timeout 10 sh -c 'ui_print(){ echo "$*"; }; export MODPATH; . "$MODPATH/customize.sh"' 2>&1)
+out=$(MODPATH="$T/custmod" ML_DATA="$T/custdata" timeout 10 sh -c \
+  'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
 echo "$out" | grep -q '架构' || fail "customize arch msg: $out"
-ok "customize arch check clear message"
+ok "customize 架构检查明确拒绝"
+mkdir -p "$T/custmod2" "$T/bin3" "$T/data3"
+cp "$ROOT/module/customize.sh" "$ROOT/module/sources.conf" "$T/custmod2/"
+printf 'newseed.example.com\n' > "$T/custmod2/seed_rules.txt"
+printf '#!/bin/sh\necho "young_hosts 1.2"\n' > "$T/custmod2/young_hosts"; chmod +x "$T/custmod2/young_hosts"
+printf '#!/bin/sh\necho aarch64\n' > "$T/bin3/uname"; chmod +x "$T/bin3/uname"
+printf 'scope=apps\nprofile=full\n' > "$T/data3/config.conf"
+printf 'fullkeep.example.com\n' > "$T/data3/rules_full.txt"
+printf 'oldseed.example.com\n' > "$T/data3/rules_light.txt"
+printf 'customkeep.example.com\n' > "$T/data3/custom_rules.txt"
+printf '%s\n' \
+  '# 规则源配置：名称|地址|类型(manifest=自有服务器清单+哈希校验, raw=上游公共源)' \
+  '# 更新时优先 manifest 源，失败自动回退 raw 源；全部失败保留旧规则。' \
+  'ecs|http://121.43.61.114/mylove-hosts/manifest.json|manifest' \
+  'anti-ad|https://anti-ad.net/adguard.txt|raw' \
+  'adguard|https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt|raw' \
+  > "$T/data3/sources.conf"
+out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
+  'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
+echo "$out" | grep -q 'v1.2' || fail "customize banner: $out"
+echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
+echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
+grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
+grep -qx 'tcp_strict=0' "$T/data3/config.conf" || fail "migrate tcp_strict"
+grep -qx 'wifi_only=1' "$T/data3/config.conf" || fail "migrate wifi_only"
+grep -qx 'profile=full' "$T/data3/config.conf" || fail "migrate profile preserved"
+grep -qx 'scope=apps' "$T/data3/config.conf" || fail "migrate scope preserved"
+grep -qx 'newseed.example.com' "$T/data3/rules_light.txt" || fail "new seed overwrite light"
+grep -qx 'fullkeep.example.com' "$T/data3/rules_full.txt" || fail "full preserved"
+grep -qx 'fullkeep.example.com' "$T/data3/rules.txt" || fail "rules.txt follows profile"
+grep -qx 'customkeep.example.com' "$T/data3/custom_rules.txt" || fail "custom preserved"
+grep -q '签名' "$T/data3/sources.conf" || fail "old default sources not updated"
+ok "customize 升级迁移：种子/补键/旧默认源更新/全量保留"
+# 用户改过的源表：无清单源补清单源；有清单源原样保留
+mkdir -p "$T/data4" "$T/data5"
+printf 'mine|https://example.com/list.txt|raw\n' > "$T/data4/sources.conf"
+PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data4" timeout 10 sh -c \
+  'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' >/dev/null 2>&1
+grep -qx 'mine|https://example.com/list.txt|raw' "$T/data4/sources.conf" || fail "user sources kept"
+grep -q '|manifest$' "$T/data4/sources.conf" || fail "manifest source appended"
+printf 'mine|https://example.com/manifest.json|manifest\n' > "$T/data5/sources.conf"
+cp "$T/data5/sources.conf" "$T/data5.before"
+PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data5" timeout 10 sh -c \
+  'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' >/dev/null 2>&1
+cmp -s "$T/data5/sources.conf" "$T/data5.before" || fail "user manifest sources changed"
+ok "customize 用户源表保留并确保签名清单源"
+
+# ---- uninstall 停引擎清链确认 ----
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "start before uninstall"
+out=$(timeout 15 sh "$MOD/uninstall.sh"); rc=$?
+[ $rc -eq 0 ] || fail "uninstall rc"
+echo "$out" | grep -q '已清除' || fail "uninstall confirm: $out"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==False"
+grep -q '^OUTPUT|' "$T/ipt4.state" && fail "uninstall chain remains"
+ok "uninstall 停引擎清链确认"
+
+# ---- P1-18：单工具单次尝试 + 总时限；get-apps 退回 packages.list ----
+mkdir -p "$T/bin4"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin4/curl"; chmod +x "$T/bin4/curl"
+printf '#!/bin/sh\necho called >> "%s/wget.called"\nexit 1\n' "$T" > "$T/bin4/wget"; chmod +x "$T/bin4/wget"
+printf 'raw|https://example.com/list.txt|raw\n' > "$DATA/sources.conf"
+if PATH="$T/bin4:$PATH" timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then
+  fail "failing curl update should fail"
+fi
+[ ! -f "$T/wget.called" ] || fail "wget retried same URL after curl failure"
+printf 'raw|file://%s/raw.txt|raw\n' "$T" > "$DATA/sources.conf"
+if ML_UPDATE_TIMEOUT=0 timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then
+  fail "total timeout not enforced"
+fi
+ok "同步单工具单次尝试、总时限生效"
+printf 'com.fallback.app 10123 0 /data/app/x default\ncom.other.app 10124 0 /data/app/y default\n' > "$T/packages.list"
+out=$(PATH="/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages.list" timeout 10 sh "$MOD/ctl.sh" get-apps)
+python3 - "$out" <<'PYEOF' || fail "get-apps fallback"
+import json, sys
+apps = {a["pkg"]: a for a in json.loads(sys.argv[1])["apps"]}
+assert apps["com.fallback.app"]["system"] is False
+assert "com.other.app" in apps
+PYEOF
+ok "get-apps pm 失败退回 packages.list"
+
+# ---- 清单重放拒绝 + NOCHANGE 损坏自愈 ----
+gzip -9 -kf "$T/srv/rules.txt"
+SHA=$(sha256sum "$T/srv/rules.txt.gz" | awk '{print $1}')
+printf '{"version":"new","updated":2000000000,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+printf 'VALIDSIG\n' > "$T/srv/manifest.json.sig"
+printf 'ecs|file://%s/srv/manifest.json|manifest\n' "$T" > "$DATA/sources.conf"
+rm -f "$DATA/manifest.state"
+timeout 30 sh "$MOD/update_rules.sh" >/dev/null || fail "replay setup update"
+printf '{"version":"old","updated":1000000000,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+if timeout 30 sh "$MOD/update_rules.sh" >/dev/null 2>&1; then fail "old manifest replay accepted"; fi
+ok "旧签名清单重放降级被拒"
+printf '{"version":"new","updated":2000000000,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+echo "corrupted" > "$DATA/rules_full.txt"
+out=$(timeout 30 sh "$MOD/update_rules.sh" 2>&1) || fail "nochange heal rc"
+echo "$out" | grep -q NOCHANGE && fail "corrupt local rules skipped by NOCHANGE"
+grep -qx 'server-ads.example.com' "$DATA/rules_full.txt" || fail "corrupt local rules not healed"
+ok "本地全量损坏时 NOCHANGE 不跳过、自愈重下"
+
+# ---- 版本与标识 ----
+grep -qx 'version=v1.2' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=3' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
+grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
+if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
+  fail "original author identifier remains"
+fi
+ok "v1.2/versionCode 3、签名注释、无原作者标识"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"

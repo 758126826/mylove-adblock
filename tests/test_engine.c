@@ -20,6 +20,25 @@ static size_t build_query(uint8_t *buf, const char *name, uint16_t qtype) {
     buf[pos++] = 0; buf[pos++] = 1;
     return pos;
 }
+static void write_text(const char *path, const char *content) {
+    FILE *f = fopen(path, "w");
+    fputs(content, f);
+    fclose(f);
+}
+static int file_contains(const char *path, const char *needle) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char buf[8192];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = 0;
+    fclose(f);
+    return strstr(buf, needle) != NULL;
+}
+static int unhex(const char *s, uint8_t *o) {
+    int n = 0;
+    while (s[2 * n]) { unsigned v; sscanf(s + 2 * n, "%2x", &v); o[n++] = (uint8_t)v; }
+    return n;
+}
 int main(void) {
     char dom[256]; int white;
     /* normalize */
@@ -118,12 +137,19 @@ int main(void) {
     /* seg was src=s6 dst=d6; in pkt6 src=d6 dst=s6, ports still 53->12345 */
     CHECK(packet_parse(pkt6, 40 + slen, &pi));
     CHECK(pi.version == 6 && pi.dport == 12345);
-    /* config roundtrip */
-    Config c; config_defaults(&c);
-    c.scope_apps = 1; c.block_quic = 0; c.log_enabled = 1; c.response_nxdomain = 1; c.profile_full = 1;
-    CHECK(config_save(&c, "/tmp/yh_test_config.conf") == 0);
+    /* config parse incl. new keys + unknown-key tolerance */
+    write_text("/tmp/yh_test_config.conf",
+               "scope=apps\nblock_quic=0\nlog=1\nresponse=nxdomain\n"
+               "queue=12345\nprofile=full\nblock_dot=1\ntcp_strict=1\n"
+               "wifi_only=1\nsome_future_key=xyz\n");
     Config c2; CHECK(config_load(&c2, "/tmp/yh_test_config.conf") == 0);
-    CHECK(c2.scope_apps == 1 && c2.block_quic == 0 && c2.log_enabled == 1 && c2.response_nxdomain == 1 && c2.profile_full == 1);
+    CHECK(c2.scope_apps == 1 && c2.block_quic == 0 && c2.log_enabled == 1 &&
+          c2.response_nxdomain == 1 && c2.profile_full == 1 &&
+          c2.queue_num == 12345 && c2.block_dot == 1 && c2.tcp_strict == 1);
+    /* reload must ignore queue change (bound queue wins) */
+    CHECK(config_reload_preserve_queue(&c2, 42137) == 1 && c2.queue_num == 42137);
+    CHECK(config_reload_preserve_queue(&c2, 42137) == 0);
+    CHECK(config_reload_preserve_queue(&c2, 0) == 0 && c2.queue_num == 42137);
     /* scope decision */
     UidList allow = {0}, block = {0};
     uidlist_add(&allow, 10123); uidlist_add(&block, 10456);
@@ -148,6 +174,316 @@ int main(void) {
     CHECK(cache_get(&cache, "a.com", &b) && b == 1);
     cache_clear(&cache);
     CHECK(!cache_get(&cache, "a.com", &b));
+
+    /* ---- v1.2: $badfilter removes / pre-cancels identical rule ---- */
+    {
+        Rules br; rules_init(&br); MergeStats bs; memset(&bs, 0, sizeof(bs));
+        rules_add_line(&br, "||ads.example.com^", &bs);
+        rules_add_line(&br, "||ads.example.com^$badfilter", &bs);
+        CHECK(!rules_is_blocked(&br, "ads.example.com"));
+        CHECK(!rules_is_blocked(&br, "x.ads.example.com"));
+        /* badfilter before the rule also cancels it */
+        rules_add_line(&br, "||tracker.example.net^$badfilter", &bs);
+        rules_add_line(&br, "||tracker.example.net^", &bs);
+        CHECK(!rules_is_blocked(&br, "tracker.example.net"));
+        /* white badfilter removes whitelist entry */
+        rules_add_line(&br, "||good.example.org^", &bs);
+        rules_add_line(&br, "@@||good.example.org^", &bs);
+        CHECK(!rules_is_blocked(&br, "good.example.org"));
+        rules_add_line(&br, "@@||good.example.org^$badfilter", &bs);
+        CHECK(rules_is_blocked(&br, "good.example.org"));
+        /* audit samples: badfilter lines must not become blocks */
+        rules_add_line(&br, "||pl.ua^$badfilter", &bs);
+        rules_add_line(&br, "||wykop.pl^", &bs);
+        rules_add_line(&br, "||wykop.pl^$badfilter", &bs);
+        CHECK(!rules_is_blocked(&br, "www.pl.ua"));
+        CHECK(!rules_is_blocked(&br, "wykop.pl"));
+        CHECK(!rules_is_blocked(&br, "www.wykop.pl"));
+        CHECK(bs.badfilter_removed >= 4);
+        rules_free(&br);
+    }
+    /* ---- v1.2: $important priority white_imp>black_imp>white>black ---- */
+    {
+        Rules ir; rules_init(&ir);
+        rules_add_line(&ir, "||a.example.com^", NULL);
+        rules_add_line(&ir, "@@||a.example.com^", NULL);
+        CHECK(!rules_is_blocked(&ir, "a.example.com"));       /* white > black */
+        rules_add_line(&ir, "||a.example.com^$important", NULL);
+        CHECK(rules_is_blocked(&ir, "a.example.com"));        /* black_imp > white */
+        rules_add_line(&ir, "@@||a.example.com^$important", NULL);
+        CHECK(!rules_is_blocked(&ir, "a.example.com"));       /* white_imp top */
+        rules_add_line(&ir, "@@||a.example.com^$important,badfilter", NULL);
+        CHECK(rules_is_blocked(&ir, "a.example.com"));        /* imp white removed */
+        /* matched rule reporting */
+        char m[256];
+        CHECK(rules_match(&ir, "x.a.example.com", m, sizeof(m)) == 1 &&
+              strcmp(m, "a.example.com") == 0);
+        CHECK(rules_match(&ir, "nothing.example.org", m, sizeof(m)) == 0 && m[0] == 0);
+        /* minimize + write/read roundtrip keeps important */
+        Rules im; MergeStats is; memset(&is, 0, sizeof(is));
+        rules_minimize(&ir, &im, &is);
+        CHECK(rules_write_file(&im, "/tmp/yh_test_imp_rules.txt") == 0);
+        CHECK(file_contains("/tmp/yh_test_imp_rules.txt", "||a.example.com^$important"));
+        Rules ir2; rules_init(&ir2);
+        CHECK(rules_load_file(&ir2, "/tmp/yh_test_imp_rules.txt", NULL) == 0);
+        CHECK(rules_is_blocked(&ir2, "a.example.com"));
+        rules_free(&ir); rules_free(&im); rules_free(&ir2);
+    }
+    /* ---- v1.2: unknown modifiers skip whole line, never mis-block ---- */
+    {
+        Rules ur; rules_init(&ur); MergeStats us; memset(&us, 0, sizeof(us));
+        rules_add_line(&ur, "||ads.example.com^$third-party", &us);
+        rules_add_line(&ur, "||tracker.example.com^$dnstype=A", &us);
+        rules_add_line(&ur, "@@||safe.example.com^$client=192.168.1.1", &us);
+        rules_add_line(&ur, "||real.example.com^$important", &us);
+        CHECK(!rules_is_blocked(&ur, "ads.example.com"));
+        CHECK(!rules_is_blocked(&ur, "tracker.example.com"));
+        CHECK(rules_is_blocked(&ur, "real.example.com"));
+        CHECK(us.unknown_modifier == 3);
+        rules_free(&ur);
+    }
+    /* ---- v1.2: shared-platform parent exemption ---- */
+    {
+        Rules sr; rules_init(&sr); MergeStats ss; memset(&ss, 0, sizeof(ss));
+        rules_add_line(&sr, "||github.io^", &ss);
+        rules_add_line(&sr, "blogspot.com", &ss);
+        rules_add_line(&sr, "0.0.0.0 wordpress.com", &ss);
+        rules_add_line(&sr, "||ads.github.io^", &ss);   /* specific sub kept */
+        rules_add_line(&sr, "||co.uk^", &ss);
+        CHECK(!rules_is_blocked(&sr, "someuser.github.io"));
+        CHECK(!rules_is_blocked(&sr, "blog.blogspot.com"));
+        CHECK(!rules_is_blocked(&sr, "site.wordpress.com"));
+        CHECK(rules_is_blocked(&sr, "ads.github.io"));
+        CHECK(rules_is_blocked(&sr, "x.ads.github.io"));
+        CHECK(!rules_is_blocked(&sr, "example.co.uk"));
+        CHECK(ss.shared_exempt == 4);
+        char m[256];
+        CHECK(rules_match(&sr, "x.ads.github.io", m, sizeof(m)) == 1 &&
+              strcmp(m, "ads.github.io") == 0);
+        rules_free(&sr);
+    }
+    /* ---- v1.2: forge-failure / tcp-strict verdict policy ---- */
+    CHECK(verdict_for_blocked(1, 1) == NF_DROP);
+    CHECK(verdict_for_blocked(1, 0) == NF_ACCEPT);  /* forge failed: pass */
+    CHECK(verdict_for_blocked(0, 0) == NF_DROP);    /* TCP complete block */
+    CHECK(verdict_for_tcp_incomplete(0) == NF_ACCEPT);
+    CHECK(verdict_for_tcp_incomplete(1) == NF_DROP);
+    /* ---- v1.2: verdict send failure retried once then counted ---- */
+    {
+        Daemon vd; memset(&vd, 0, sizeof(vd));
+        vd.nl_sock = -1; vd.bound_queue = 42137;
+        config_defaults(&vd.cfg); vd.cfg.queue_num = 9999; /* stale config */
+        CHECK(nfq_verdict(&vd, 42, NF_ACCEPT) == -1);
+        CHECK(vd.stat_verdict_errors == 1);
+    }
+    /* ---- v1.2: all nlmsgs in one buffer are processed ---- */
+    {
+        Daemon nd; memset(&nd, 0, sizeof(nd));
+        nd.nl_sock = -1; nd.raw4 = nd.raw6 = -1; nd.bound_queue = 42137;
+        config_defaults(&nd.cfg); rules_init(&nd.rules);
+        uint8_t buf[2048]; size_t off = 0;
+        for (int k = 0; k < 2; k++) {
+            size_t start = off;
+            struct nlmsghdr *nlh = (struct nlmsghdr *)(buf + off);
+            memset(nlh, 0, sizeof(*nlh) + sizeof(struct nfgenmsg));
+            nlh->nlmsg_type = (NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_PACKET;
+            off += sizeof(*nlh) + sizeof(struct nfgenmsg);
+            struct nfqnl_msg_packet_hdr ph; memset(&ph, 0, sizeof(ph));
+            ph.packet_id = htonl(100 + k);
+            nl_add_attr(buf, sizeof(buf), &off, NFQA_PACKET_HDR, &ph, sizeof(ph));
+            uint8_t payload[4] = {0x45, 0, 0, 0}; /* unparseable IP */
+            nl_add_attr(buf, sizeof(buf), &off, NFQA_PAYLOAD, payload, sizeof(payload));
+            nlh->nlmsg_len = off - start;
+            off = start + ((nlh->nlmsg_len + 3) & ~3u);
+        }
+        CHECK(process_nl_buffer(&nd, buf, off) == 2);
+        CHECK(nd.stat_verdict_errors == 2); /* both got a verdict attempt */
+        rules_free(&nd.rules);
+    }
+    /* ---- v1.2: rules file size / line length caps ---- */
+    {
+        FILE *f = fopen("/tmp/yh_test_longline.txt", "w");
+        fputs("valid.example.com\n", f);
+        for (int i = 0; i < 3000; i++) fputc('a', f);
+        fputs(".example.com\nsecond.example.com\n", f);
+        fclose(f);
+        Rules lr; rules_init(&lr); MergeStats ls; memset(&ls, 0, sizeof(ls));
+        CHECK(rules_load_file(&lr, "/tmp/yh_test_longline.txt", &ls) == 0);
+        CHECK(ls.oversized_lines == 1);
+        CHECK(rules_is_blocked(&lr, "valid.example.com"));
+        CHECK(rules_is_blocked(&lr, "second.example.com"));
+        rules_free(&lr);
+        /* >32MB file refused wholesale */
+        f = fopen("/tmp/yh_test_huge.txt", "w");
+        CHECK(ftruncate(fileno(f), (off_t)RULES_FILE_MAX + 1) == 0);
+        fclose(f);
+        Rules hr; rules_init(&hr);
+        CHECK(rules_load_file(&hr, "/tmp/yh_test_huge.txt", NULL) == -2);
+        CHECK(rules_black_count(&hr) == 0);
+        rules_free(&hr);
+        unlink("/tmp/yh_test_huge.txt");
+    }
+    /* ---- v1.2: log rotation keeps 2 copies ---- */
+    {
+        write_text("/tmp/yh_test_dns.log", "current\n");
+        write_text("/tmp/yh_test_dns.log.1", "older\n");
+        write_text("/tmp/yh_test_dns.log.2", "oldest\n");
+        CHECK(log_rotate("/tmp/yh_test_dns.log") == 0);
+        CHECK(file_contains("/tmp/yh_test_dns.log.1", "current"));
+        CHECK(file_contains("/tmp/yh_test_dns.log.2", "older"));
+        CHECK(access("/tmp/yh_test_dns.log", F_OK) != 0);
+    }
+    /* ---- v1.2: cache evicts per-slot, never whole-table clear ---- */
+    {
+        Cache cc; memset(&cc, 0, sizeof(cc));
+        cache_put_ex(&cc, "marker.example.com", 1, "example.com");
+        size_t marker_slot = fnv1a("marker.example.com") & (CACHE_CAP - 1);
+        int inserted = 0;
+        for (int i = 0; inserted < 7000; i++) {
+            char name[64];
+            snprintf(name, sizeof(name), "r%d.example.net", i);
+            if ((fnv1a(name) & (CACHE_CAP - 1)) == marker_slot) continue;
+            cache_put(&cc, name, 1);
+            inserted++;
+        }
+        int bb; char mm[256];
+        CHECK(cache_get_ex(&cc, "marker.example.com", &bb, mm, sizeof(mm)) &&
+              bb == 1 && strcmp(mm, "example.com") == 0);
+        CHECK(cc.count <= CACHE_CAP);
+        cache_clear(&cc);
+    }
+    /* ---- v1.2: DNS response TTL/qclass/NODATA/EDNS/CD ---- */
+    {
+        uint8_t qq[512], rr[512];
+        size_t ql = build_query(qq, "ads.example.com", 1);
+        size_t rl = dns_build_response(qq, ql, 1, 0, rr, sizeof(rr));
+        /* answer TTL bytes: qend+2(name)+2(type)+2(class) .. +4 */
+        size_t qe; char qn[256]; uint16_t t2, c2;
+        CHECK(dns_parse_question(qq, ql, qn, sizeof(qn), &t2, &c2, &qe));
+        CHECK(rr[qe + 6] == 0 && rr[qe + 7] == 0 && rr[qe + 8] == 0 && rr[qe + 9] == 10);
+        /* qclass preserved (CH=3) */
+        qq[qe - 1] = 3;
+        rl = dns_build_response(qq, ql, 1, 0, rr, sizeof(rr));
+        CHECK(rr[qe + 4] == 0 && rr[qe + 5] == 3);
+        qq[qe - 1] = 1;
+        /* HTTPS(65)/SVCB(64): NODATA even in nxdomain mode */
+        ql = build_query(qq, "ads.example.com", 65);
+        rl = dns_build_response(qq, ql, 65, 1, rr, sizeof(rr));
+        CHECK((rr[3] & 0x0f) == 0 && rr[7] == 0);
+        ql = build_query(qq, "ads.example.com", 64);
+        rl = dns_build_response(qq, ql, 64, 0, rr, sizeof(rr));
+        CHECK((rr[3] & 0x0f) == 0 && rr[7] == 0);
+        /* EDNS OPT echoed, CD preserved */
+        ql = build_query(qq, "ads.example.com", 1);
+        qq[3] |= 0x10;                 /* CD bit */
+        qq[11] = 1;                    /* arcount=1 */
+        uint8_t opt[11] = {0, 0, 41, 0x04, 0xd0, 0, 0, 0x80, 0, 0, 0}; /* 1232, DO=1 */
+        memcpy(qq + ql, opt, 11); ql += 11;
+        rl = dns_build_response(qq, ql, 1, 0, rr, sizeof(rr));
+        CHECK(rr[11] == 1);            /* arcount */
+        CHECK(rr[3] & 0x10);           /* CD preserved */
+        CHECK(rr[rl - 11] == 0 && rr[rl - 9] == 41);
+        CHECK(((rr[rl - 8] << 8) | rr[rl - 7]) == 1232);
+        CHECK(rr[rl - 3] == 0);        /* DO cleared */
+    }
+    /* ---- v1.2: Ed25519 verification (RFC 8032 + openssl vector) ---- */
+    {
+        uint8_t pub[32], sig[64];
+        unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", pub);
+        unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+              "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", sig);
+        CHECK(ed25519_verify(pub, (const uint8_t *)"", 0, sig) == 1);
+        CHECK(ed25519_verify(pub, (const uint8_t *)"x", 1, sig) == 0);
+        sig[10] ^= 1;
+        CHECK(ed25519_verify(pub, (const uint8_t *)"", 0, sig) == 0);
+        /* signature made by openssl with a throwaway test key
+         * (private key never enters the repo; pub+sig are vectors) */
+        unhex("44ae3f2cc597bc29a18b727f61f30157352f3ec9d77902687bbb4052cf9c5daa", pub);
+        unhex("99e5bf2dda8050713d1d8b3832ede67089f5a252051bc39954099e3f3c5940b1"
+              "52b6f967919137dc73b265e73eb758b928ab018543659ec6c7cf583beed02800", sig);
+        const char *manifest = "{\"version\":\"1.2\",\"black\":237301}\n";
+        CHECK(ed25519_verify(pub, (const uint8_t *)manifest, strlen(manifest), sig) == 1);
+        CHECK(ed25519_verify(pub, (const uint8_t *)"{\"version\":\"9.9\"}\n", 18, sig) == 0);
+        /* base64 signature-file format roundtrip */
+        uint8_t decoded[64]; size_t dlen = 0;
+        CHECK(base64_decode("meW/LdqAUHE9HYs4Mu3mcIn1olIFG8OZVAmePzxZQLFStvlnkZE33HOyZec+"
+                            "t1i5KKsBhUNlnsbHz1g77tAoAA==\n",
+                            decoded, sizeof(decoded), &dlen) &&
+              dlen == 64 && memcmp(decoded, sig, 64) == 0);
+        CHECK(!base64_decode("!!!not-base64!!!", decoded, sizeof(decoded), &dlen));
+        /* verify-manifest with wrong key / garbage sig must fail */
+        write_text("/tmp/yh_test_manifest.json", manifest);
+        write_text("/tmp/yh_test_sig.b64",
+                   "meW/LdqAUHE9HYs4Mu3mcIn1olIFG8OZVAmePzxZQLFStvlnkZE33HOyZec+"
+                   "t1i5KKsBhUNlnsbHz1g77tAoAA==\n");
+        CHECK(verify_manifest_files("/tmp/yh_test_manifest.json",
+                                    "/tmp/yh_test_sig.b64") != 0); /* not prod key */
+        write_text("/tmp/yh_test_sig.b64", "garbage\n");
+        CHECK(verify_manifest_files("/tmp/yh_test_manifest.json",
+                                    "/tmp/yh_test_sig.b64") != 0);
+        CHECK(verify_manifest_files("/tmp/yh_no_such_file", "/tmp/yh_test_sig.b64") != 0);
+    }
+    /* ---- v1.2: state restore/persist + top + new fields ---- */
+    {
+        mkdir("/tmp/yh_state_test", 0755);
+        write_text("/tmp/yh_state_test/runtime.state",
+                   "pid=1\nqueries=100\nblocked=40\nallowed=60\nerrors=2\n"
+                   "enobufs=3\nverdict_errors=1\n"
+                   "top=ads.example.com:30,tracker.example.net:10\n");
+        Daemon sd; memset(&sd, 0, sizeof(sd));
+        snprintf(sd.data_dir, sizeof(sd.data_dir), "/tmp/yh_state_test");
+        sd.raw4 = sd.raw6 = sd.nl_sock = -1;
+        config_defaults(&sd.cfg);
+        sd.cfg.block_dot = 1; sd.cfg.tcp_strict = 1;
+        rules_init(&sd.rules);
+        daemon_restore_stats(&sd);
+        CHECK(sd.stat_queries == 100 && sd.stat_blocked == 40 &&
+              sd.stat_enobufs == 3 && sd.stat_verdict_errors == 1);
+        CHECK(top_count_of(&sd.top, "ads.example.com") == 30);
+        top_add(&sd.top, "tracker.example.net", 25);
+        char topbuf[1024];
+        top_format(&sd.top, topbuf, sizeof(topbuf));
+        CHECK(strcmp(topbuf, "tracker.example.net:35,ads.example.com:30") == 0);
+        sd.load_error = 1;
+        daemon_write_state(&sd);
+        CHECK(file_contains("/tmp/yh_state_test/runtime.state", "forge_ok=0"));
+        CHECK(file_contains("/tmp/yh_state_test/runtime.state", "load_error=1"));
+        CHECK(file_contains("/tmp/yh_state_test/runtime.state", "block_dot=1"));
+        CHECK(file_contains("/tmp/yh_state_test/runtime.state", "tcp_strict=1"));
+        CHECK(file_contains("/tmp/yh_state_test/runtime.state", "enobufs=3"));
+        CHECK(file_contains("/tmp/yh_state_test/runtime.state",
+                            "top=tracker.example.net:35,ads.example.com:30"));
+        rules_free(&sd.rules);
+    }
+    /* ---- v1.2: reload with empty/broken rules keeps old set ---- */
+    {
+        mkdir("/tmp/yh_reload_test", 0755);
+        write_text("/tmp/yh_reload_test/config.conf",
+                   "scope=global\nprofile=light\nqueue=2222\n");
+        write_text("/tmp/yh_reload_test/rules_light.txt",
+                   "ads.example.com\ntracker.example.net\n");
+        write_text("/tmp/yh_reload_test/custom_rules.txt", "# none\n");
+        Daemon rd; memset(&rd, 0, sizeof(rd));
+        snprintf(rd.data_dir, sizeof(rd.data_dir), "/tmp/yh_reload_test");
+        rd.raw4 = rd.raw6 = rd.nl_sock = -1;
+        rd.bound_queue = 1111;
+        rules_init(&rd.rules);
+        CHECK(daemon_load_all(&rd) == 0);
+        CHECK(rules_black_count(&rd.rules) == 2);
+        CHECK(rd.cfg.queue_num == 1111);      /* queue change ignored */
+        CHECK(rd.load_error == 0);
+        write_text("/tmp/yh_reload_test/rules_light.txt", "");  /* truncated */
+        CHECK(daemon_load_all(&rd) == -1);
+        CHECK(rd.load_error == 1);
+        CHECK(rules_black_count(&rd.rules) == 2);              /* old kept */
+        CHECK(rules_is_blocked(&rd.rules, "ads.example.com"));
+        unlink("/tmp/yh_reload_test/rules_light.txt");
+        unlink("/tmp/yh_reload_test/rules.txt");
+        unlink("/tmp/yh_reload_test/rules_full.txt");
+        CHECK(daemon_load_all(&rd) == -1);
+        CHECK(rules_is_blocked(&rd.rules, "tracker.example.net"));
+        rules_free(&rd.rules);
+    }
     printf("ALL %d CHECKS PASSED\n", passed);
     return 0;
 }
