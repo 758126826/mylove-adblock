@@ -543,7 +543,7 @@ typedef struct {
     int profile_full;      /* 0=light seed rules, 1=full merged rules */
     int block_dot;         /* script-layer iptables switch; engine
                               only stores/echoes it in runtime.state */
-    int tencent_ad;         /* 1 (default): extra Tencent/GDT ad domains */
+    int mp_ad;         /* 1 (default): extra official-account/mini-program ad domains */
     int tcp_strict;        /* 1: incomplete TCP DNS segment -> DROP;
                               0 (default): let it through (no stream
                               reassembly; strict can break legit
@@ -552,7 +552,7 @@ typedef struct {
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
     c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
-    c->block_dot = 0; c->tcp_strict = 0; c->tencent_ad = 1;
+    c->block_dot = 0; c->tcp_strict = 0; c->mp_ad = 1;
 }
 int config_load(Config *c, const char *path) {
     config_defaults(c);
@@ -574,7 +574,7 @@ int config_load(Config *c, const char *path) {
         else if (strcmp(k, "profile") == 0) c->profile_full = (strcmp(v, "full") == 0);
         else if (strcmp(k, "block_dot") == 0) c->block_dot = atoi(v) != 0;
         else if (strcmp(k, "tcp_strict") == 0) c->tcp_strict = atoi(v) != 0;
-        else if (strcmp(k, "tencent_ad") == 0 || strcmp(k, "wechat_ad") == 0) c->tencent_ad = atoi(v) != 0;
+        else if (strcmp(k, "mp_ad") == 0 || strcmp(k, "tencent_ad") == 0 || strcmp(k, "wechat_ad") == 0) c->mp_ad = atoi(v) != 0;
         /* unknown keys are tolerated (script layer owns e.g. wifi_only) */
     }
     fclose(f);
@@ -1282,13 +1282,13 @@ static int load_profile_rules(Rules *r, const char *data_dir, int profile_full) 
     rules_free(&fb);
     return -1;
 }
-/* 腾讯去广告加强（v1.6 引入，v1.9 改名，默认开）：腾讯广点通/GDT 广告专用域名。
+/* 公众号广告加强（默认开）：公众号文章广告位/小程序激励广告所用的广告专用域名。
  * 公众号文章域名 mp.weixin.qq.com 不在内、绝不误杀；与文章同
  * 域名下发的图文广告 DNS 层无法区分，如实标注盲区。 */
 static const char *TENCENT_AD_DOMAINS[] = {
     "gdt.qq.com", "pgdt.gtimg.cn", "gdtimg.com", "ad.weixin.qq.com",
 };
-static void rules_add_tencent_ad(Rules *r) {
+static void rules_add_mp_ad(Rules *r) {
     for (size_t i = 0; i < sizeof(TENCENT_AD_DOMAINS)/sizeof(*TENCENT_AD_DOMAINS); i++) {
         char line[300];
         snprintf(line, sizeof(line), "%s\n", TENCENT_AD_DOMAINS[i]);
@@ -1312,7 +1312,7 @@ static int daemon_load_all(Daemon *d) {
     int profile_ok = profile_rc >= 0;
     path_join(path, sizeof(path), d->data_dir, "custom_rules.txt");
     rules_load_file(&fresh, path, NULL); /* optional */
-    if (d->cfg.tencent_ad) rules_add_tencent_ad(&fresh);
+    if (d->cfg.mp_ad) rules_add_mp_ad(&fresh);
     int fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
     if (fresh_ok) {
         rules_free(&d->rules);
@@ -2223,7 +2223,7 @@ int main(int argc, char **argv) {
         }
         path_join(path, sizeof(path), data_dir, "custom_rules.txt");
         rules_load_file(&r, path, NULL);
-        if (cfg.tencent_ad) rules_add_tencent_ad(&r);
+        if (cfg.mp_ad) rules_add_mp_ad(&r);
         char matched[MAX_DOMAIN + 1];
         int blocked = rules_match(&r, dom, matched, sizeof(matched));
         printf("%s\nmatched=%s\n", blocked ? "block" : "allow", matched);

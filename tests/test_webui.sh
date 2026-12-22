@@ -26,7 +26,7 @@ window.ksu = {exec: async cmd => {
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
     running:!!window.__running, ready:!!window.__running, version:"v2.0", autostart:1, black:13209, white:0, queries:0,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
-    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, tencent_ad:1, wechat_ad:1, ui_style:'glass',
+    allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, mp_ad:1, tencent_ad:1, wechat_ad:1, ui_style:'glass',
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
   if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v2.0",
     running:true, pid:123, ready:true, autostart:1, autostart_off_marker:false,
@@ -39,7 +39,7 @@ window.ksu = {exec: async cmd => {
   if (cmd.includes(' selfcheck')) return {errno:0, stdout: JSON.stringify({ok:true,
     running:true, pid:123, ready:true, ipv4_active:true, ipv6_active:true,
     desired:"on", watchdog_pid:456, queries:130, blocked:50,
-    queries_delta:10, blocked_delta:5, profile:"light", tencent_ad:1, wechat_ad:1,
+    queries_delta:10, blocked_delta:5, profile:"light", mp_ad:1, tencent_ad:1, wechat_ad:1,
     checks:"gdt.qq.com=block;mp.weixin.qq.com=allow;"})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
     {allow:["com.example.chat"], block:[]})};
@@ -228,7 +228,7 @@ setTimeout(async () => {
       document.querySelector('[data-style-opt="' + st + '"]').classList.contains('active')));
   }
   out.push('styleCtlCall=' + window.__calls.some(c => c.includes('set-ui-style glass')));
-  out.push('tencentSwitchOn=' + (document.querySelector('#swTencentAd') && document.querySelector('#swTencentAd').checked === true));
+  out.push('mpSwitchOn=' + (document.querySelector('#swMpAd') && document.querySelector('#swMpAd').checked === true));
   // v2.5 无常驻高亮：无 primary 类、同组按钮默认底色一致
   out.push('noPrimaryClass=' + (document.querySelectorAll('.primary').length === 0));
   const allBtns = Array.from(document.querySelectorAll('button'));
@@ -298,7 +298,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'tencentSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

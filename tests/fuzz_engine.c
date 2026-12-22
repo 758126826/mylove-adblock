@@ -39,7 +39,7 @@ int main(int argc,char**argv){ long iters=argc>1?atol(argv[1]):500000; const cha
  d->nl_sock=open("/dev/null",O_RDWR);d->raw4=socket(AF_INET,SOCK_DGRAM,0);d->raw6=socket(AF_INET6,SOCK_DGRAM,0);
  d->started=time(NULL);g_started_at=d->started;rules_init(&d->rules);config_defaults(&d->cfg);d->cfg.log_enabled=1;
  if(rules_load_file(&d->rules,rules_path,NULL)!=0){printf("FUZZ SKIP rules\n");return 1;}
- rules_add_tencent_ad(&d->rules);d->have_rules=1;
+ rules_add_mp_ad(&d->rules);d->have_rules=1;
  /* enable log path */
  daemon_load_all(d);
  const char*names[]={"gdt.qq.com","ads.example.com","www.google.com","mp.weixin.qq.com","a.b.c.d.e.f.g.h.example.org","x.y.pglstatp-toutiao.com"};

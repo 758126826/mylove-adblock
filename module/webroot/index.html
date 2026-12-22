@@ -377,9 +377,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="row"><div><div class="t">TCP DNS 严格模式</div>
         <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
-      <div class="row"><div><div class="t">腾讯去广告加强</div>
-        <div class="d">默认开：额外拦腾讯广点通/GDT 广告域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com）。公众号文章域名不拦、阅读不受影响；小程序激励广告/公众号广告位可能空白。与文章同域名下发的图文广告 DNS 层无法区分，拦不了（见说明）。</div></div>
-        <label class="switch"><input type="checkbox" id="swTencentAd" data-act aria-label="腾讯去广告加强"><i></i></label></div>
+      <div class="row"><div><div class="t">公众号广告加强</div>
+        <div class="d">默认开：额外拦公众号文章广告位/小程序激励广告所用的广告专用域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com）。公众号文章域名不拦、阅读不受影响；小程序激励广告/公众号广告位可能空白。与文章同域名下发的图文广告 DNS 层无法区分，拦不了（见说明）。</div></div>
+        <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
@@ -943,7 +943,7 @@ function renderStatus(error){
   setSwitch("#swDot", "set-dot", !!state.block_dot);
   setSwitch("#swTcpStrict", "set-tcp-strict", !!state.tcp_strict);
   setSwitch("#swLog", "set-log", !!state.log);
-  setSwitch("#swTencentAd", "set-tencent-ad", (state.tencent_ad !== undefined ? state.tencent_ad : state.wechat_ad) !== 0);
+  setSwitch("#swMpAd", "set-mp-ad", (state.mp_ad !== undefined ? state.mp_ad : (state.tencent_ad !== undefined ? state.tencent_ad : state.wechat_ad)) !== 0);
   setSwitch("#swNx", "set-response", state.response === "nxdomain");
   $("#respDesc").textContent = state.response === "nxdomain"
     ? "返回 NXDOMAIN" : "返回 0.0.0.0 / ::";
@@ -1544,9 +1544,9 @@ $("#swDot").onchange = e => {
 $("#swTcpStrict").onchange = e => switchAct(e.target,
   "set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存",
   v => { state.tcp_strict = v ? 1 : 0; });
-$("#swTencentAd").onchange = e => switchAct(e.target,
-  "set-tencent-ad " + (e.target.checked?1:0), "腾讯去广告加强已保存",
-  v => { state.tencent_ad = v ? 1 : 0; state.wechat_ad = state.tencent_ad; });
+$("#swMpAd").onchange = e => switchAct(e.target,
+  "set-mp-ad " + (e.target.checked?1:0), "公众号广告加强已保存",
+  v => { state.mp_ad = v ? 1 : 0; state.tencent_ad = state.mp_ad; state.wechat_ad = state.mp_ad; });
 $("#swLog").onchange = e => {
   if (e.target.checked) toast("日志将记录全部查询域名，只存本机，排查完记得关");
   switchAct(e.target, "set-log " + (e.target.checked?1:0), "日志设置已保存",
@@ -1837,7 +1837,7 @@ async function collectIssueDiag(){
   lines.push("引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
   lines.push("拦截链: IPv4=" + d.ipv4_active + "，IPv6=" + d.ipv6_active);
   lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked);
-  lines.push("档位: " + d.profile + "，腾讯去广告加强: " + ((d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad) ? "开" : "关"));
+  lines.push("档位: " + d.profile + "，公众号广告加强: " + ((d.mp_ad !== undefined ? d.mp_ad : (d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad)) ? "开" : "关"));
   lines.push("域名判定: " + d.checks);
   lines.push(d.running && d.ready && (d.ipv4_active || d.ipv6_active)
     ? "自检结论: 规则正在工作。" : "自检结论: 规则未在工作。");

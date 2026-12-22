@@ -128,7 +128,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v2.5' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v2.6' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -538,7 +538,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v2.5' || fail "customize banner: $out"
+echo "$out" | grep -q 'v2.6' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -768,14 +768,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v2.5' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=18' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v2.6' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=19' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v2.5/versionCode 18、签名注释、无原作者标识"
+ok "v2.6/versionCode 19、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -784,8 +784,8 @@ grep -qx 'updateJson=http://121.43.61.114/mylove-hosts/update.json' "$ROOT/modul
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v2.5' and d['versionCode']==18, d
-assert d['zipUrl'].endswith('/mylove-hosts/mylove-adblock-v2.5.zip'), d
+assert d['version']=='v2.6' and d['versionCode']==19, d
+assert d['zipUrl'].endswith('/mylove-hosts/mylove-adblock-v2.6.zip'), d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -794,10 +794,10 @@ prop=dict(l.split('=',1) for l in open(sys.argv[1]) if '=' in l)
 installed=int(prop['versionCode']); remote=json.load(open(sys.argv[2]))['versionCode']
 # 管理器口径：remote > installed 才提示更新；同版/旧版不提示
 assert remote==installed and not (remote>installed), (remote,installed)
-assert (19>installed) and not (installed>installed) and not (14>installed)
+assert (20>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v2.5 模块内更新 updateJson 字段与 update.json 格式（versionCode 比较）"
+ok "v2.6 模块内更新 updateJson 字段与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -880,7 +880,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v2.5' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v2.6' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -918,11 +918,11 @@ out=$(timeout 10 sh "$MOD/ctl.sh" status); pycheck "$out" "d['ui_style']=='mater
 out=$(timeout 10 sh "$MOD/ctl.sh" set-ui-style bogus) && fail "bad ui style accepted" || true
 timeout 10 sh "$MOD/ctl.sh" set-ui-style glass >/dev/null
 ok "界面风格 set-ui-style 持久化与校验"
-# v1.6 腾讯去广告加强 + 一键自检（真引擎 check-domain）
+# v1.6 公众号广告加强 + 一键自检（真引擎 check-domain）
 timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v17 start for selfcheck"
 out=$(ML_SELFCHECK_WAIT=0 timeout 20 sh "$MOD/ctl.sh" selfcheck)
 pycheck "$out" "d['ok']==True and d['running']==True and d['ready']==True and 'gdt.qq.com=block' in d['checks'] and 'pgdt.gtimg.cn=block' in d['checks'] and 'mp.weixin.qq.com=allow' in d['checks'] and 'example.com=allow' in d['checks']"
-ok "一键自检：存活/链/广点通拦截/公众号文章不误杀"
+ok "一键自检：存活/链/广告专用域名拦截/公众号文章不误杀"
 # v2.3 一键上传问题：本地接收端实测（脱敏/落文件/限流/不公开下载）
 ISSUE_T="$T/issues.jsonl"
 # v2.5 issue_server Python 3.6 兼容（ECS 3.6.8 无 ThreadingHTTPServer）
@@ -954,16 +954,23 @@ code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/issues.json
 [ "$code" = "404" ] || fail "issue file publicly downloadable: $code"
 kill $ISSUE_PID 2>/dev/null || true
 ok "v2.3 一键上传问题：脱敏诊断落单独文件、不公开下载"
-out=$(timeout 10 sh "$MOD/ctl.sh" set-tencent-ad 0); pycheck "$out" "d['ok']==True"
+# v2.6 改名迁移：只有旧键 tencent_ad=0 时新键 mp_ad 自动迁移为 0
+grep -v '^mp_ad=' "$DATA/config.conf" > "$DATA/config.tmp" && mv "$DATA/config.tmp" "$DATA/config.conf"
+grep -q '^tencent_ad=' "$DATA/config.conf" && sed -i 's/^tencent_ad=.*/tencent_ad=0/' "$DATA/config.conf" || echo 'tencent_ad=0' >> "$DATA/config.conf"
+out=$(timeout 10 sh "$MOD/ctl.sh" status); pycheck "$out" "d['mp_ad']==0"
+grep -qx 'mp_ad=0' "$DATA/config.conf" || fail "mp_ad migration"
+timeout 10 sh "$MOD/ctl.sh" set-mp-ad 1 >/dev/null
+ok "v2.6 公众号广告加强旧配置自动迁移"
+out=$(timeout 10 sh "$MOD/ctl.sh" set-mp-ad 0); pycheck "$out" "d['ok']==True"
 out=$(timeout 10 sh "$MOD/ctl.sh" check-domain pgdt.gtimg.cn)
 pycheck "$out" "d['result']=='allow'"
-timeout 10 sh "$MOD/ctl.sh" set-tencent-ad 1 >/dev/null
+timeout 10 sh "$MOD/ctl.sh" set-mp-ad 1 >/dev/null
 out=$(timeout 10 sh "$MOD/ctl.sh" check-domain pgdt.gtimg.cn)
 pycheck "$out" "d['result']=='block'"
 out=$(timeout 10 sh "$MOD/ctl.sh" check-domain mp.weixin.qq.com)
 pycheck "$out" "d['result']=='allow'"
 timeout 15 sh "$MOD/ctl.sh" stop >/dev/null
-ok "腾讯去广告加强开关切换 + 文章域名不误杀"
+ok "公众号广告加强开关切换 + 文章域名不误杀"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"
