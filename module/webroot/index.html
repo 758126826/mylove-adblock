@@ -553,8 +553,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="btns">
         <button class="primary" id="btnDiag" aria-label="刷新诊断信息">刷新诊断</button>
         <button id="btnDiagCopy" aria-label="复制全部诊断内容">复制诊断</button>
-        <button id="btnSelfcheck" aria-label="一键自检规则是否生效">一键自检</button>
+        <button id="btnSelfcheck" aria-label="一键上传问题到服务器">一键上传问题</button>
       </div>
+      <p style="margin-top:6px">点「一键上传问题」自动复制诊断并弹出对话框，说明问题后点发送，说明与脱敏诊断（不含流量日志域名与个人信息）一起上传，验证属实立刻修复发版。</p>
       <div class="console" id="diagView" style="margin-top:10px;user-select:text;-webkit-user-select:text"
         aria-label="诊断信息">点「刷新诊断」查看</div>
     </div>
@@ -576,6 +577,25 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
   <button type="button" data-page="custom" aria-label="打开手动添加规则页">添加规则</button>
   <button type="button" data-page="settings" aria-label="打开设置页">设置</button>
 </nav>
+<div id="issueDialog" role="dialog" aria-label="上传问题" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
+  <div style="width:100%;max-width:420px;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
+    <h3 style="margin:0 0 6px">说明存在的问题</h3>
+    <p style="margin:0 0 10px;opacity:.75">诊断已自动复制，发送时与说明一起上传，便于定位。</p>
+    <select id="issueCat" aria-label="问题分类" style="width:100%;margin-bottom:10px;box-sizing:border-box">
+      <option value="广告没拦住">广告没拦住</option>
+      <option value="引擎/自启异常">引擎/自启异常</option>
+      <option value="界面问题">界面问题</option>
+      <option value="规则同步问题">规则同步问题</option>
+      <option value="误拦正常功能">误拦正常功能</option>
+      <option value="其它">其它</option>
+    </select>
+    <textarea id="issueDesc" rows="4" maxlength="500" placeholder="请说明存在的问题（如：酷安开屏广告还在、重启后没自启）" aria-label="问题说明" style="width:100%;box-sizing:border-box"></textarea>
+    <div class="btns" style="margin-top:12px">
+      <button class="primary" id="btnIssueSend" aria-label="发送问题">发送</button>
+      <button id="btnIssueCancel" aria-label="取消上传">取消</button>
+    </div>
+  </div>
+</div>
 <div id="toast" role="status"></div>
 <script>
 "use strict";
@@ -1797,28 +1817,54 @@ $("#btnDiagCopy").onclick = async () => {
   }
 };
 
+let __issueLines = [];
 $("#btnSelfcheck").onclick = async () => {
   const view = $("#diagView");
-  view.textContent = "自检中…（约 3 秒）";
+  view.textContent = "收集诊断中…";
   try {
     const d = await ctl("selfcheck");
     const lines = [];
-    lines.push("=== 一键自检 ===");
+    lines.push("=== 一键上传问题（诊断已自动复制） ===");
     lines.push("引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
     lines.push("拦截链: IPv4=" + d.ipv4_active + "，IPv6=" + d.ipv6_active);
-    lines.push("期望状态: desired=" + (d.desired || "未设置") + "，无看护自动拉起（v1.7 进程内永生）");
-    lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked +
-      "，自检期间增量: 查询 +" + d.queries_delta + "，拦截 +" + d.blocked_delta);
+    lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked);
     lines.push("档位: " + d.profile + "，腾讯去广告加强: " + ((d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad) ? "开" : "关"));
     lines.push("域名判定: " + d.checks);
     lines.push(d.running && d.ready && (d.ipv4_active || d.ipv6_active)
-      ? "结论: 规则正在工作。广告仍出现多为应用缓存/DoH/第一方域名下发。"
-      : "结论: 规则未在工作，先点首页启动，再自检。");
+      ? "自检结论: 规则正在工作。" : "自检结论: 规则未在工作。");
+    __issueLines = lines;
     view.textContent = lines.join("\n");
     window.__diagText = view.textContent;
-    log("一键自检完成");
+    try { if (navigator.clipboard && navigator.clipboard.writeText)
+      await navigator.clipboard.writeText(view.textContent); } catch(e){}
+    const dlg = $("#issueDialog");
+    dlg.style.display = "flex";
+    const ta = $("#issueDesc"); if (ta) ta.focus();
+    log("诊断已自动复制，等待说明问题");
   } catch(e){
-    view.textContent = "自检失败：" + (e.message || e);
+    view.textContent = "收集诊断失败：" + (e.message || e);
+  }
+};
+$("#btnIssueCancel").onclick = () => { $("#issueDialog").style.display = "none"; };
+$("#btnIssueSend").onclick = async () => {
+  const view = $("#diagView");
+  const desc = ($("#issueDesc") ? $("#issueDesc").value.trim() : "").slice(0, 500);
+  const cat = $("#issueCat") ? $("#issueCat").value : "其它";
+  $("#issueDialog").style.display = "none";
+  view.textContent = __issueLines.join("\n") + "\n上传中…";
+  try {
+    const b64 = btoa(unescape(encodeURIComponent("[" + cat + "] " + desc)));
+    const r = await ctl("upload-issue " + b64);
+    if (r && r.ok){
+      view.textContent = __issueLines.join("\n") + "\n上传成功：问题说明与诊断已一起记录，验证属实立刻修复发版。";
+      toast("问题上传成功"); log("一键上传问题成功");
+    } else {
+      view.textContent = __issueLines.join("\n") + "\n上传失败：" + ((r && r.error) || "服务器未响应") + "。诊断已复制，可粘贴发我。";
+      toast("上传失败");
+    }
+    window.__diagText = view.textContent;
+  } catch(e){
+    view.textContent = __issueLines.join("\n") + "\n上传失败：" + (e.message || e) + "。诊断已复制，可粘贴发我。";
   }
 };
 refresh().then(() => {

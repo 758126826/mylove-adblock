@@ -1055,6 +1055,30 @@ cmd_diag() {
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)"
 }
 
+cmd_upload_issue() {
+    # v2.3 一键上传问题：本地自检 + 脱敏诊断打包 POST 到自有服务器
+    # 单独问题文件。脱敏：不带流量日志(dns.log)、不带 Top 域名、
+    # 不带应用名单与个人信息；只含版本/引擎状态/退出原因/日志尾。
+    ensure_defaults
+    desc_b64="${1:-}"
+    case "$desc_b64" in *[!A-Za-z0-9+/=]*) desc_b64="" ;; esac
+    [ "${#desc_b64}" -gt 4096 ] && desc_b64=$(printf '%s' "$desc_b64" | cut -c1-4096)
+    url="${ML_ISSUE_URL:-http://121.43.61.114:8789/report}"
+    if ! command -v curl >/dev/null 2>&1; then
+        echo '{"ok":false,"error":"本机无 curl，无法上传，请复制诊断发我"}'; return 1
+    fi
+    diag_json=$(cmd_diag)
+    self_json=$(ML_SELFCHECK_WAIT=0 cmd_selfcheck)
+    payload=$(printf '{"app":"mylove-adblock","ts":%s,"desc_b64":"%s","diag":%s,"selfcheck":%s}' \
+        "$(date +%s)" "$desc_b64" "$diag_json" "$self_json")
+    resp=$(printf '%s' "$payload" | curl -s --max-time 15 -X POST \
+        -H 'Content-Type: application/json' --data-binary @- "$url" 2>/dev/null)
+    case "$resp" in
+        *'"ok":true'*) printf '{"ok":true,"uploaded":true}\n' ;;
+        *) printf '{"ok":false,"error":"上传失败（服务器未响应或拒绝），请检查网络后重试，或复制诊断发我"}\n'; return 1 ;;
+    esac
+}
+
 # 配置已落盘但立即重载失败：如实报 warning，不假装没改成
 # （WebUI 回滚界面会误导用户以为重启也不生效）
 reload_or_warn() {
@@ -1068,7 +1092,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -1080,6 +1104,7 @@ case "$1" in
     status) cmd_status ;;
     diag) cmd_diag ;;
     selfcheck) cmd_selfcheck ;;
+    upload-issue) cmd_upload_issue "$2" ;;
     watchdog) cmd_watchdog ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
