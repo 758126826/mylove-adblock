@@ -202,109 +202,33 @@ daemon_pid() {
     # 无 /proc 可读时退回 kill -0（Android 正常有 /proc）
     echo "$pid"
 }
-# ---------- 引擎看护（v1.6） ----------
-# 真机 v1.5：自启成功 ready 后引擎短时间死亡（原因未明、无日志），
-# 首页已暂停。看护：期望状态 on 时引擎意外死亡自动拉起（退避防
-# 风暴）；手动停止写 desired=off 并停看护，不复活；模块禁用/待
-# 卸载不复活。看护与引擎都 setsid 独立会话，worker/WebUI 退出
-# 连带清理不到。
+# ---------- 无看护（v1.7，Young 明确要求） ----------
+# 不做意外死亡自动拉起（耗电）：引擎进程内永生设计（瞬时错误
+# 进程内重建/退避重试、分配失败降级、绝不 exit），从源头不死。
+# 升级时清掉 v1.6 遗留看护进程，避免旧看护继续轮询拉起。
 desired_get() { cat "$DATA/.engine_desired" 2>/dev/null | tr -d ' \r\n'; }
 desired_set() { printf '%s\n' "$1" > "$DATA/.engine_desired" 2>/dev/null; }
-watchdog_pid() {
+watchdog_pid() { echo ""; }
+kill_legacy_watchdog() {
     wpid=$(cat "$DATA/watchdog.pid" 2>/dev/null | tr -d ' \r\n')
-    case "$wpid" in ''|*[!0-9]*|0|1) echo ""; return ;; esac
-    kill -0 "$wpid" 2>/dev/null || { echo ""; return; }
-    if [ -r "/proc/$wpid/cmdline" ]; then
-        cmd=$(tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null)
-        case "$cmd" in *ctl.sh*watchdog*) echo "$wpid"; return ;; esac
-        echo ""; return
-    fi
-    echo "$wpid"
+    case "$wpid" in ''|*[!0-9]*|0|1) ;;
+        *) if [ -r "/proc/$wpid/cmdline" ]; then
+               cmd=$(tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null)
+               case "$cmd" in *ctl.sh*watchdog*) kill "$wpid" 2>/dev/null ;; esac
+           fi ;;
+    esac
+    rm -f "$DATA/watchdog.pid" 2>/dev/null
+    rm -rf "$DATA/.watchdog.lock.d" 2>/dev/null
 }
-launch_watchdog() {
-    [ "${ML_NO_WATCHDOG:-}" = "1" ] && return 0
-    [ -n "$(watchdog_pid)" ] && return 0
-    if command -v setsid >/dev/null 2>&1; then
-        ML_MODDIR="$MODDIR" ML_DATA="$DATA" \
-            setsid sh "$MODDIR/ctl.sh" watchdog >> "$DATA/engine.log" 2>&1 </dev/null 8>&- 9>&- &
-    else
-        ( trap '' HUP
-          ML_MODDIR="$MODDIR" ML_DATA="$DATA" \
-              sh "$MODDIR/ctl.sh" watchdog >> "$DATA/engine.log" 2>&1 </dev/null 8>&- 9>&- & )
-    fi
-}
+launch_watchdog() { kill_legacy_watchdog; }
 elog() {
     printf '[%s] %s\n' "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" "$1" \
         >> "$DATA/engine.log" 2>/dev/null
 }
 cmd_watchdog() {
-    ensure_defaults
-    lockdir="$DATA/.watchdog.lock.d"
-    if ! mkdir "$lockdir" 2>/dev/null; then
-        read -r w_pid w_rest < "$lockdir/owner" 2>/dev/null
-        case "$w_pid" in
-            ''|*[!0-9]*) rm -rf "$lockdir" ;;
-            *) kill -0 "$w_pid" 2>/dev/null && return 0
-               rm -rf "$lockdir" ;;
-        esac
-        mkdir "$lockdir" 2>/dev/null || return 0
-    fi
-    printf '%s %s\n' "$$" "$(date +%s)" > "$lockdir/owner" 2>/dev/null
-    printf '%s\n' "$$" > "$DATA/watchdog.pid" 2>/dev/null
-    trap 'rm -rf "$lockdir"; rm -f "$DATA/watchdog.pid"' EXIT
-    trap 'exit 0' TERM INT
-    trap '' HUP
-    interval="${ML_WATCHDOG_INTERVAL:-15}"
-    case "$interval" in ''|*[!0-9]*) interval=15 ;; esac
-    [ "$interval" -lt 1 ] && interval=1
-    fails=0; last_pid=""
-    elog "watchdog started (pid $$, interval ${interval}s)"
-    while :; do
-        [ "$(desired_get)" = "on" ] || break
-        if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
-            elog "watchdog: module disabled/removed, exit"; break
-        fi
-        pid=$(daemon_pid)
-        if [ -n "$pid" ]; then
-            last_pid="$pid"; fails=0
-            sleep "$interval"; continue
-        fi
-        # 引擎死了：补退出记录（引擎自己没写时标 unknown，区分
-        # SIGKILL/OOM/崩溃无日志与正常信号停）
-        if [ -n "$last_pid" ]; then
-            exit_pid=$(grep -E '^pid=' "$DATA/engine.exit" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
-            if [ "$exit_pid" != "$last_pid" ]; then
-                printf 'time=%s\npid=%s\nstarted=%s\nreason=unknown-killed-or-crash\nsignal=0 -\n' \
-                    "$(date +%s)" "$last_pid" "$(state_raw started)" > "$DATA/engine.exit" 2>/dev/null
-            fi
-            elog "watchdog: engine pid $last_pid gone, restarting (desired=on)"
-            last_pid=""
-        fi
-        wpid_now=$(watchdog_pid)
-    restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
-        case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
-        restarts=$((restarts + 1))
-        printf '%s\n' "$restarts" > "$DATA/.engine_restarts" 2>/dev/null
-        rc=1
-        if lock_acquire_main "看护拉起" 10; then
-            cmd_start >/dev/null 2>&1; rc=$?
-            lock_release_main
-        fi
-        if [ $rc -eq 0 ] && [ -n "$(daemon_pid)" ]; then
-            elog "watchdog: engine restarted ok (total restarts=$restarts)"
-            fails=0; sleep "$interval"
-        else
-            fails=$((fails + 1))
-            case "$fails" in
-                1) backoff=15 ;; 2) backoff=30 ;; 3) backoff=60 ;;
-                *) backoff=120 ;;
-            esac
-            [ "${ML_WATCHDOG_INTERVAL:-}" != "" ] && backoff="$interval"
-            elog "watchdog: restart failed (fails=$fails), retry in ${backoff}s"
-            sleep "$backoff"
-        fi
-    done
-    elog "watchdog exit (desired=$(desired_get))"
+    # v1.7 已取消看护：旧调用直接返回，绝不轮询/拉起。
+    kill_legacy_watchdog
+    echo '{"ok":true,"watchdog":"disabled"}'
 }
 # 包名 -> UID 列表（空格分隔），严格校验包名格式
 resolve_uids() {
@@ -731,13 +655,7 @@ cmd_sync() { # $1=manual|auto
 }
 cmd_status() {
     ensure_defaults
-    # v1.6 自愈：期望开启但引擎/看护都不在（疑似 service 进程组被
-    # 管理器整组回收）时，打开 WebUI 触发 status 即拉起看护，
-    # 看护随即重启引擎。非阻塞，不拖慢状态读取。
-    if [ "$(desired_get)" = "on" ] && [ ! -f "$MODDIR/disable" ] && \
-       [ ! -f "$MODDIR/remove" ] && [ -z "$(watchdog_pid)" ]; then
-        launch_watchdog
-    fi
+    kill_legacy_watchdog
     pid=$(daemon_pid)
     running=false; [ -n "$pid" ] && running=true
     # P1-12：先 SIGUSR1 触发引擎写最新状态，再读。
@@ -851,57 +769,37 @@ wait_ready() { # timeout_s -> 0 ready
 }
 cmd_start() {
     ensure_defaults
+    kill_legacy_watchdog
     desired_set on
     chmod 755 "$ENGINE" 2>/dev/null
     pid=$(daemon_pid)
-    started_here=0
-    if [ -n "$pid" ] && ! wait_ready 3; then
-        # 引擎活着但长期无 ready（假死/ready 被删/升级未重启）：
-        # 身份已由 daemon_pid 校验，TERM->KILL 后重启自愈，
-        # 不再等满超时拆链报失败、重试永远修不好。
-        printf '[%s] engine pid %s alive but not ready, restarting\n' \
-            "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" "$pid" >> "$DATA/engine.log" 2>/dev/null
-        kill "$pid" 2>/dev/null
-        i=0; while [ -n "$(daemon_pid)" ] && [ $i -lt 30 ]; do sleep_tick; i=$((i+1)); done
-        if [ -n "$(daemon_pid)" ]; then
-            kill -9 "$(daemon_pid)" 2>/dev/null
-            i=0; while [ -n "$(daemon_pid)" ] && [ $i -lt 20 ]; do sleep_tick; i=$((i+1)); done
-        fi
-        pid=$(daemon_pid)
-    fi
+    # v1.7：引擎活着但未 ready 时绝不杀（它在进程内退避重试绑定
+    # NFQUEUE）；旧版 TERM/KILL 假死自愈本身就是死亡来源之一。
     if [ -z "$pid" ]; then
         launch_engine
-        started_here=1
     fi
-    # P1-9：等 daemon.ready 才算启动成功，超时明确失败并清理 iptables
-    timeout_s="${ML_READY_TIMEOUT:-8}"
-    case "$timeout_s" in ''|*[!0-9]*) timeout_s=8 ;; esac
-    ready=0
-    wait_ready "$timeout_s" && ready=1
-    pid=$(daemon_pid)
-    if [ "$ready" != "1" ]; then
-        ipt_remove
-        if [ "$started_here" = "1" ] && [ -n "$pid" ]; then
-            kill "$pid" 2>/dev/null
+    # 先下发拦截链（queue-bypass：引擎未绑定时 fail-open 不断网，
+    # 绑定成功后自动开始拦截），再等 ready。
+    ipt_rc=0; ipt_apply || ipt_rc=1
+    timeout_s="${ML_READY_TIMEOUT:-15}"
+    case "$timeout_s" in ''|*[!0-9]*) timeout_s=15 ;; esac
+    if wait_ready "$timeout_s"; then
+        if [ "$ipt_rc" = "0" ]; then
+            printf '{"ok":true,"ready":true,"ipv4_active":%s,"ipv6_active":%s}\n' \
+                "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")"
+        else
+            echo '{"ok":false,"ready":true,"ipv4_active":false,"ipv6_active":false,"error":"iptables 规则下发失败，引擎已运行但未拦截"}'
+            return 1
         fi
-        echo '{"ok":false,"ready":false,"error":"引擎启动未就绪，已清理拦截规则"}'
-        launch_watchdog
-        return 1
-    fi
-    if ipt_apply; then
-        printf '{"ok":true,"ready":true,"ipv4_active":%s,"ipv6_active":%s}\n' \
-            "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")"
-        launch_watchdog
     else
-        echo '{"ok":false,"ready":true,"ipv4_active":false,"ipv6_active":false,"error":"iptables 规则下发失败，引擎已运行但未拦截"}'
-        launch_watchdog
+        # 未就绪不杀引擎、不拆链：引擎进程内重试，成功后自动拦截。
+        echo '{"ok":false,"ready":false,"error":"引擎重试中未就绪（未杀引擎，绑定成功后自动拦截）"}'
         return 1
     fi
 }
 cmd_stop() {
     desired_set off
-    wpid=$(watchdog_pid)
-    [ -n "$wpid" ] && kill "$wpid" 2>/dev/null
+    kill_legacy_watchdog
     ipt_remove
     pid=$(daemon_pid)
     if [ -n "$pid" ]; then

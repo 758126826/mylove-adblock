@@ -45,7 +45,7 @@
 
 #include "vendor/ed25519_verify.c"
 
-#define ML_VERSION "1.6"
+#define ML_VERSION "1.7"
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
 #define RULES_FILE_MAX (32u * 1024u * 1024u) /* hard cap per rules file */
@@ -54,21 +54,12 @@
 #define MANIFEST_MAX (1024u * 1024u)
 
 /* ---------------- utilities ---------------- */
-static void *xmalloc(size_t n) {
-    void *p = malloc(n ? n : 1);
-    if (!p) { perror("malloc"); exit(1); }
-    return p;
-}
-static void *xcalloc(size_t n, size_t s) {
-    void *p = calloc(n ? n : 1, s ? s : 1);
-    if (!p) { perror("calloc"); exit(1); }
-    return p;
-}
-static char *xstrdup(const char *s) {
-    char *p = strdup(s);
-    if (!p) { perror("strdup"); exit(1); }
-    return p;
-}
+/* v1.7 永生设计：分配失败绝不 exit。瞬时 OOM 时降级（跳过缓存/
+ * Top/单条规则、保留旧规则集），引擎进程本身不死。所有调用方
+ * 均已审计处理 NULL。旧版 x* exit(1) 是确证的无日志死亡通道。 */
+static void *xmalloc(size_t n) { return malloc(n ? n : 1); }
+static void *xcalloc(size_t n, size_t s) { return calloc(n ? n : 1, s ? s : 1); }
+static char *xstrdup(const char *s) { return strdup(s); }
 static uint32_t fnv1a(const char *s) {
     uint32_t h = 2166136261u;
     while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; }
@@ -144,6 +135,7 @@ typedef struct {
 void set_init(StrSet *s) {
     s->cap = 1024; s->count = 0; s->used = 0;
     s->slots = xcalloc(s->cap, sizeof(char *));
+    if (!s->slots) s->cap = 0; /* 分配失败：空集降级，不退出 */
 }
 void set_free(StrSet *s) {
     if (!s->slots) return;
@@ -151,9 +143,10 @@ void set_free(StrSet *s) {
         if (s->slots[i] && s->slots[i] != SET_TOMBSTONE) free(s->slots[i]);
     free(s->slots); s->slots = NULL; s->cap = s->count = s->used = 0;
 }
-static void set_grow(StrSet *s) {
-    size_t ncap = s->cap * 2;
+static int set_grow(StrSet *s) {
+    size_t ncap = s->cap ? s->cap * 2 : 1024;
     char **nslots = xcalloc(ncap, sizeof(char *));
+    if (!nslots) return -1; /* 保留旧表，继续运行 */
     for (size_t i = 0; i < s->cap; i++) {
         if (!s->slots[i] || s->slots[i] == SET_TOMBSTONE) continue;
         size_t j = fnv1a(s->slots[i]) & (ncap - 1);
@@ -161,29 +154,34 @@ static void set_grow(StrSet *s) {
         nslots[j] = s->slots[i];
     }
     free(s->slots); s->slots = nslots; s->cap = ncap; s->used = s->count;
+    return 0;
 }
 /* returns 1 if newly inserted, 0 if already present */
 int set_insert(StrSet *s, const char *str) {
     if (!s->slots) set_init(s);
+    if (!s->slots || s->cap == 0) return 0;
     if ((s->used + 1) * 10 > s->cap * 7) set_grow(s);
+    if (s->used >= s->cap) return 0; /* 表满且扩容失败：跳过本条 */
     size_t j = fnv1a(str) & (s->cap - 1);
     size_t first_tomb = (size_t)-1;
-    while (s->slots[j]) {
+    for (size_t probe = 0; probe < s->cap && s->slots[j]; probe++) {
         if (s->slots[j] == SET_TOMBSTONE) {
             if (first_tomb == (size_t)-1) first_tomb = j;
         } else if (strcmp(s->slots[j], str) == 0) return 0;
         j = (j + 1) & (s->cap - 1);
     }
+    if (s->slots[j] && first_tomb == (size_t)-1) return 0;
     if (first_tomb != (size_t)-1) j = first_tomb;
     else s->used++;
     s->slots[j] = xstrdup(str);
+    if (!s->slots[j]) { s->slots[j] = SET_TOMBSTONE; return 0; }
     s->count++;
     return 1;
 }
 int set_contains(const StrSet *s, const char *str) {
     if (!s->slots || s->count == 0) return 0;
     size_t j = fnv1a(str) & (s->cap - 1);
-    while (s->slots[j]) {
+    for (size_t probe = 0; probe < s->cap && s->slots[j]; probe++) {
         if (s->slots[j] != SET_TOMBSTONE && strcmp(s->slots[j], str) == 0) return 1;
         j = (j + 1) & (s->cap - 1);
     }
@@ -193,7 +191,7 @@ int set_contains(const StrSet *s, const char *str) {
 int set_remove(StrSet *s, const char *str) {
     if (!s->slots || s->count == 0) return 0;
     size_t j = fnv1a(str) & (s->cap - 1);
-    while (s->slots[j]) {
+    for (size_t probe = 0; probe < s->cap && s->slots[j]; probe++) {
         if (s->slots[j] != SET_TOMBSTONE && strcmp(s->slots[j], str) == 0) {
             free(s->slots[j]);
             s->slots[j] = SET_TOMBSTONE;
@@ -511,6 +509,7 @@ static int cmp_str(const void *a, const void *b) {
 static int write_set_sorted(FILE *f, const StrSet *s, const char *fmt) {
     if (s->count == 0) return 0;
     char **arr = xmalloc(s->count * sizeof(char *));
+    if (!arr) return -1;
     size_t n = 0;
     for (size_t i = 0; i < s->cap; i++)
         if (s->slots[i] && s->slots[i] != SET_TOMBSTONE) arr[n++] = s->slots[i];
@@ -596,9 +595,10 @@ typedef struct { uint32_t *v; size_t n, cap; } UidList;
 static void uidlist_add(UidList *l, uint32_t uid) {
     for (size_t i = 0; i < l->n; i++) if (l->v[i] == uid) return;
     if (l->n == l->cap) {
-        l->cap = l->cap ? l->cap * 2 : 16;
-        l->v = realloc(l->v, l->cap * sizeof(uint32_t));
-        if (!l->v) { perror("realloc"); exit(1); }
+        size_t ncap = l->cap ? l->cap * 2 : 16;
+        uint32_t *nv = realloc(l->v, ncap * sizeof(uint32_t));
+        if (!nv) return; /* 分配失败跳过本条，不退出、不丢旧表 */
+        l->v = nv; l->cap = ncap;
     }
     l->v[l->n++] = uid;
 }
@@ -621,9 +621,10 @@ int uidlist_load(UidList *l, const char *apps_path, const char *packages_path) {
         long uid = strtol(t, &end, 10);
         if (end && *end == 0 && uid >= 0) { uidlist_add(l, (uint32_t)uid); continue; }
         if (npkg == capp) {
-            capp = capp ? capp * 2 : 16;
-            pkgs = realloc(pkgs, capp * sizeof(*pkgs));
-            if (!pkgs) { perror("realloc"); exit(1); }
+            size_t ncapp = capp ? capp * 2 : 16;
+            char (*np)[256] = realloc(pkgs, ncapp * sizeof(*pkgs));
+            if (!np) break; /* 分配失败：用已读部分继续，不退出 */
+            pkgs = np; capp = ncapp;
         }
         snprintf(pkgs[npkg], 256, "%s", t); npkg++;
     }
@@ -973,7 +974,7 @@ void top_add(TopTable *t, const char *domain, long delta) {
     size_t j = fnv1a(domain) & (TOP_CAP - 1);
     for (size_t probe = 0; probe < TOP_CAP; probe++) {
         TopEntry *e = &t->e[(j + probe) & (TOP_CAP - 1)];
-        if (!e->domain) { e->domain = xstrdup(domain); e->count = delta; return; }
+        if (!e->domain) { e->domain = xstrdup(domain); if (e->domain) e->count = delta; return; }
         if (strcmp(e->domain, domain) == 0) { e->count += delta; return; }
     }
     /* table full: drop the sample rather than grow unbounded */
@@ -1402,11 +1403,8 @@ static int nfq_verdict(Daemon *d, uint32_t packet_id, uint32_t verdict) {
         if (sendto(d->nl_sock, buf, off, 0,
                    (struct sockaddr *)&dst, sizeof(dst)) >= 0)
             return 0;
-        if (errno != EINTR && attempt == 0) {
-            /* brief pause before the single retry */
-            struct timespec ts = {0, 1000000};
-            nanosleep(&ts, NULL);
-        }
+        /* v1.7：重试不睡眠。旧版每次 verdict 失败睡 1ms，洪泛时
+         * 引擎被拖成每秒千包、队列溢出；立即重试一次后计数放行。 */
     }
     d->stat_verdict_errors++;
     d->stat_errors++;
@@ -1440,7 +1438,7 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
                                   dns_resp, resp_len, pkt, sizeof(pkt));
         if (!n) return -1;
         struct sockaddr_in dst; memset(&dst, 0, sizeof(dst));
-        dst.sin_family = AF_INET; dst.sin_addr = pi->src4;
+        dst.sin_family = AF_INET; dst.sin_addr = pi->src4; dst.sin_port = htons(pi->sport);
         return sendto(d->raw4, pkt, n, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0 ? -1 : 0;
     }
     if (d->raw6 < 0) return -1;
@@ -1591,6 +1589,32 @@ static int process_nl_buffer(Daemon *d, uint8_t *buf, size_t len) {
     return processed;
 }
 
+/* v1.7 永生：退避睡眠（可被停止信号打断检查），瞬时错误进程内
+ * 重试，绝不因 epoll/recv/NFQUEUE/iptables 临时失败退出。 */
+static void immortal_sleep(int sec) {
+    struct timespec ts = { sec, 0 };
+    while (nanosleep(&ts, &ts) < 0 && errno == EINTR && !g_stop) {}
+}
+static int make_epoll(Daemon *d) {
+    int ep = epoll_create1(0);
+    if (ep < 0) return -1;
+    struct epoll_event ev; memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN; ev.data.fd = d->nl_sock;
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, d->nl_sock, &ev) < 0) { close(ep); return -1; }
+    return ep;
+}
+static void reopen_raw(Daemon *d) {
+    if (d->raw4 < 0) {
+        d->raw4 = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
+        if (d->raw4 >= 0) { int one = 1; setsockopt(d->raw4, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)); }
+    }
+    if (d->raw6 < 0) {
+        d->raw6 = socket(AF_INET6, SOCK_RAW, IPPROTO_UDP);
+#ifdef IPV6_FREEBIND
+        if (d->raw6 >= 0) { int one = 1; setsockopt(d->raw6, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)); }
+#endif
+    }
+}
 static int run_daemon(const char *data_dir, int daemonize) {
     Daemon d; memset(&d, 0, sizeof(d));
     snprintf(d.data_dir, sizeof(d.data_dir), "%s", data_dir);
@@ -1610,8 +1634,12 @@ static int run_daemon(const char *data_dir, int daemonize) {
         return 1;
     }
     if (daemonize) {
-        pid_t pid = fork();
-        if (pid < 0) { perror("fork"); return 1; }
+        pid_t pid = -1;
+        for (int i = 0; i < 50 && pid < 0; i++) {
+            pid = fork();
+            if (pid < 0) { struct timespec ts = {0, 200*1000*1000}; nanosleep(&ts, NULL); }
+        }
+        if (pid < 0) { perror("fork"); return 1; } /* 连续50次失败才放弃（启动期） */
         if (pid > 0) return 0;
         setsid(); /* 独立会话：脱离 service worker / WebUI 进程组 */
         pid = fork();
@@ -1649,6 +1677,12 @@ static int run_daemon(const char *data_dir, int daemonize) {
     sigaction(SIGUSR1, &sa, NULL);
     sigaction(SIGUSR2, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+#ifdef SIGXFSZ
+    signal(SIGXFSZ, SIG_IGN); /* 日志/状态写满不杀引擎 */
+#endif
+#ifdef SIGQUIT
+    signal(SIGQUIT, SIG_IGN);
+#endif
     struct sigaction ca; memset(&ca, 0, sizeof(ca));
     ca.sa_handler = on_crash_signal;
     sigaction(SIGSEGV, &ca, NULL);
@@ -1658,36 +1692,28 @@ static int run_daemon(const char *data_dir, int daemonize) {
 
     daemon_restore_stats(&d); /* counters persist across restarts */
     daemon_load_all(&d);
-    if (nfq_setup(&d) < 0) {
-        fprintf(stderr, "young_hosts: NFQUEUE setup failed: %s\n", strerror(errno));
-        snprintf(g_exit_reason, sizeof(g_exit_reason), "nfqueue-setup-failed errno=%d %s", errno, strerror(errno));
-        write_engine_exit(g_exit_reason, 0);
-        unlink(readypath);
-        unlink(pidpath);
-        close(pidfd);
-        return 1;
+    /* NFQUEUE 绑定失败（队列被占/开机早期 netfilter 未就绪）进程内
+     * 退避重试直到成功或手动停止，绝不退出。ready 文件成功后才写，
+     * ctl 等待超时也不会杀引擎（v1.7 ctl 同步修改）。 */
+    int backoff = 1;
+    while (nfq_setup(&d) < 0) {
+        fprintf(stderr, "young_hosts: NFQUEUE setup failed: %s, retry in %ds\n",
+                strerror(errno), backoff);
+        d.load_error = 1; daemon_write_state(&d);
+        if (g_stop) break;
+        immortal_sleep(backoff);
+        if (backoff < 30) backoff = backoff * 2 > 30 ? 30 : backoff * 2;
     }
-    d.raw4 = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
-    if (d.raw4 >= 0) {
-        int one = 1;
-        setsockopt(d.raw4, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one));
+    if (g_stop) { unlink(readypath); unlink(pidpath); close(pidfd); return 0; }
+    reopen_raw(&d);
+    int ep = -1; backoff = 1;
+    while ((ep = make_epoll(&d)) < 0 && !g_stop) {
+        fprintf(stderr, "young_hosts: epoll create failed: %s, retry in %ds\n",
+                strerror(errno), backoff);
+        immortal_sleep(backoff);
+        if (backoff < 30) backoff *= 2;
     }
-    d.raw6 = socket(AF_INET6, SOCK_RAW, IPPROTO_UDP);
-    if (d.raw6 >= 0) {
-#ifdef IPV6_FREEBIND
-        int one = 1;
-        setsockopt(d.raw6, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one));
-#endif
-    }
-    int ep = epoll_create1(0);
-    if (ep < 0) {
-        snprintf(g_exit_reason, sizeof(g_exit_reason), "epoll-create-failed errno=%d %s", errno, strerror(errno));
-        write_engine_exit(g_exit_reason, 0);
-        unlink(readypath); return 1;
-    }
-    struct epoll_event ev; memset(&ev, 0, sizeof(ev));
-    ev.events = EPOLLIN; ev.data.fd = d.nl_sock;
-    epoll_ctl(ep, EPOLL_CTL_ADD, d.nl_sock, &ev);
+    if (g_stop) { unlink(readypath); unlink(pidpath); close(pidfd); return 0; }
     daemon_write_state(&d);
     /* Ready flag only after queue bound + sockets up: ctl waits for
      * this file instead of trusting the pidfile (P1-9). */
@@ -1712,11 +1738,24 @@ static int run_daemon(const char *data_dir, int daemonize) {
         int n = epoll_wait(ep, events, 4, 5000);
         if (n < 0) {
             if (errno == EINTR) continue;
-            /* v1.6：旧版 epoll 出错静默 break 退出、无日志，真机
-             * 「起来又死」无据可查；现在记录 errno 再退出。 */
-            snprintf(g_exit_reason, sizeof(g_exit_reason),
-                     "epoll-wait-failed errno=%d %s", errno, strerror(errno));
-            break;
+            /* v1.7 永生：epoll 出错绝不退出。记录、重建 epoll、
+             * 退避后继续。旧版此处 break 退出是确证死亡通道。 */
+            fprintf(stderr, "young_hosts: epoll_wait failed errno=%d %s, rebuilding\n",
+                    errno, strerror(errno));
+            d.stat_errors++;
+            close(ep); ep = -1;
+            int bo = 1;
+            while ((ep = make_epoll(&d)) < 0 && !g_stop) {
+                immortal_sleep(bo);
+                if (bo < 30) bo *= 2;
+                /* nl 套接字可能已坏：重建 NFQUEUE 绑定再试 */
+                if (bo >= 4) {
+                    if (d.nl_sock >= 0) close(d.nl_sock);
+                    d.nl_sock = -1;
+                    if (nfq_setup(&d) < 0) continue;
+                }
+            }
+            continue;
         }
         for (int i = 0; i < n; i++) {
             int enobufs_streak = 0;
@@ -1735,10 +1774,23 @@ static int run_daemon(const char *data_dir, int daemonize) {
                     if (++enobufs_streak > 16) break;
                     continue;
                 }
-                if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-                    /* 持续 recv 错误防忙循环 */
-                    struct timespec ts = {0, 100 * 1000 * 1000};
-                    nanosleep(&ts, NULL);
+                if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                    /* v1.7：recv 持续错误进程内重建 NFQUEUE 套接字，
+                     * 不退出；重建期间 queue-bypass fail-open 不断网。 */
+                    fprintf(stderr, "young_hosts: recv failed errno=%d %s, rebuilding queue\n",
+                            errno, strerror(errno));
+                    d.stat_errors++;
+                    close(ep); ep = -1;
+                    if (d.nl_sock >= 0) close(d.nl_sock);
+                    d.nl_sock = -1;
+                    int bo = 1;
+                    while (!g_stop) {
+                        if (nfq_setup(&d) == 0 && (ep = make_epoll(&d)) >= 0) break;
+                        if (d.nl_sock >= 0) { close(d.nl_sock); d.nl_sock = -1; }
+                        immortal_sleep(bo);
+                        if (bo < 30) bo *= 2;
+                    }
+                    reopen_raw(&d);
                 }
                 break; /* EAGAIN: drained */
             }
@@ -1807,6 +1859,7 @@ static uint8_t *read_file_capped(const char *path, size_t cap, size_t *len_out) 
     if (!f) return NULL;
     size_t len = (size_t)sb.st_size;
     uint8_t *buf = xmalloc(len + 1);
+    if (!buf) { fclose(f); return NULL; }
     if (len && fread(buf, 1, len, f) != len) { free(buf); fclose(f); return NULL; }
     fclose(f);
     buf[len] = 0;

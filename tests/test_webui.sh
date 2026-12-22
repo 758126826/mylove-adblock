@@ -24,11 +24,11 @@ window.ksu = {exec: async cmd => {
   await new Promise(r => setTimeout(r, delay));
   if (window.__failDot && cmd.includes(' set-dot')) return {errno:1, stdout: JSON.stringify({ok:false, error:"模拟失败"})};
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
-    running:!!window.__running, ready:!!window.__running, version:"v1.6", autostart:1, black:13209, white:0, queries:0,
+    running:!!window.__running, ready:!!window.__running, version:"v1.7", autostart:1, black:13209, white:0, queries:0,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
     allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, wechat_ad:1, ui_style:'glass',
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
-  if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v1.6",
+  if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v1.7",
     running:true, pid:123, ready:true, autostart:1, autostart_off_marker:false,
     boot_completed:"1", profile:"light", scope:"global", meta_state:"ready",
     meta_lines:3, meta_icons:1, desired:"on", watchdog_pid:456,
@@ -201,7 +201,7 @@ setTimeout(async () => {
   out.push('diagApi=' + (diagText.includes('应用 API 路径') && diagText.includes('设置名称=设置')));
   out.push('diagServiceLog=' + diagText.includes('autostart'));
   out.push('diagAutostart=' + diagText.includes('开机自启: 开'));
-  out.push('diagWatchdog=' + (diagText.includes('看护拉起次数: 2') && diagText.includes('SIGTERM')));
+  out.push('diagWatchdog=' + (diagText.includes('历史拉起次数: 2') && diagText.includes('SIGTERM')));
   window.__copied = '';
   Object.defineProperty(navigator, 'clipboard', {value:{writeText: async t => { window.__copied = t; }}, configurable:true});
   document.querySelector('#btnDiagCopy').click(); await sleep(400);

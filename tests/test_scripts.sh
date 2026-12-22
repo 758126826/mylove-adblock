@@ -128,7 +128,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v1.6' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v1.7' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -373,17 +373,20 @@ timeout 15 sh "$MOD/ctl.sh" stop | grep -q '"ok":true' || fail "stop confirm"
 [ ! -f "$DATA/daemon.pid" ] || fail "pidfile remains after stop"
 ok "action 按真实结果、stop 等退出并复查清链"
 
-# ---- ready 超时：明确失败、清链、杀掉半启动引擎 ----
+# ---- ready 超时（v1.7 永生）：明确失败但不杀引擎、不拆链 ----
 start_ts=$(date +%s)
 out=$(FAKE_NO_READY=1 ML_READY_TIMEOUT=2 timeout 15 sh "$MOD/ctl.sh" start 2>/dev/null); rc=$?
 elapsed=$(( $(date +%s) - start_ts ))
 [ $rc -ne 0 ] || fail "no-ready start should fail"
 pycheck "$out" "d['ok']==False and d['ready']==False"
 [ $elapsed -lt 8 ] || fail "ready timeout too slow ${elapsed}s"
-grep -q '^OUTPUT|' "$T/ipt4.state" && fail "ready timeout chain not cleaned"
+grep -q '^OUTPUT|' "$T/ipt4.state" || fail "ready timeout chain should stay (queue-bypass)"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==True and d['ready']==False"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null || fail "stop after no-ready"
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
 pycheck "$out" "d['running']==False"
-ok "ready 超时失败并清理（${elapsed}s）"
+ok "ready 超时不杀引擎不拆链，手动 stop 清理（${elapsed}s）"
 
 # ---- 分栈：v6 失败 v4 成功如实报告 ----
 printf '#!/bin/sh\nexit 1\n' > "$T/bad_ipt"; chmod +x "$T/bad_ipt"
@@ -510,7 +513,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v1.6' || fail "customize banner: $out"
+echo "$out" | grep -q 'v1.7' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -738,14 +741,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v1.6' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=8' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v1.7' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=9' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v1.6/versionCode 8、签名注释、无原作者标识"
+ok "v1.7/versionCode 9、签名注释、无原作者标识"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -792,15 +795,19 @@ ok "set-autostart 标记与状态回显"
 grep -q '自启成功' "$DATA/service.log" || fail "service.log autostart success missing"
 ok "service 自启成功写日志可查"
 
-# ---- v1.5 排查修复回归 ----
-# 假死引擎（活着无 ready）start 自愈重启
-FAKE_NO_READY=1 timeout 15 sh "$MOD/ctl.sh" start >/dev/null 2>&1 || true
-# 上面 start 超时已杀掉半启动引擎；手工造假死：起引擎后删 ready
-timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v15 start for stuck test"
+# ---- v1.5 排查修复回归 / v1.7 永生语义 ----
+# 引擎活着无 ready：start 不杀它（进程内重试），如实报未就绪
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v17 start for stuck test"
+epid_before=$(cat "$DATA/daemon.pid")
 rm -f "$DATA/daemon.ready"
-out=$(timeout 20 sh "$MOD/ctl.sh" start) || fail "stuck engine self-heal: $out"
-pycheck "$out" "d['ok']==True and d['ready']==True"
-ok "假死引擎 start 自愈重启"
+out=$(ML_READY_TIMEOUT=2 timeout 15 sh "$MOD/ctl.sh" start 2>/dev/null) && fail "no-ready start should report not ready"
+pycheck "$out" "d['ok']==False and d['ready']==False"
+[ "$(cat "$DATA/daemon.pid")" = "$epid_before" ] || fail "start killed alive engine"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v17 restart after stop"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==True and d['ready']==True"
+ok "活着无 ready 不杀引擎，手动 stop 后可正常启动"
 # 引擎死后残留链 status 自动清理
 epid=$(cat "$DATA/daemon.pid"); kill -9 "$epid" 2>/dev/null; sleep 1
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
@@ -824,34 +831,32 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v1.6' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v1.7' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
-# ---- v1.6 看护：意外死亡拉起、手动停不复活、meta 默认不自动生成 ----
+# ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
 timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1 || true
-ML_NO_WATCHDOG= ML_WATCHDOG_INTERVAL=1 timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v16 start with watchdog"
-sleep 2
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v17 start"
+sleep 1
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['desired']=='on' and d['watchdog_pid']>0"
+pycheck "$out" "d['desired']=='on' and d['watchdog_pid']==0"
+out=$(timeout 10 sh "$MOD/ctl.sh" watchdog)
+pycheck "$out" "d['watchdog']=='disabled'"
 epid=$(cat "$DATA/daemon.pid"); kill -9 "$epid" 2>/dev/null
-i=0; revived=0
-while [ $i -lt 20 ]; do
-  sleep 1; i=$((i+1))
-  out=$(timeout 10 sh "$MOD/ctl.sh" status)
-  case "$out" in *'"running":true'*) revived=1; break ;; esac
-done
-[ "$revived" = "1" ] || fail "watchdog did not revive engine"
-out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['engine_restarts']>=1"
-grep -q 'unknown-killed-or-crash' "$DATA/engine.exit" || fail "engine.exit unknown reason missing"
-ok "看护意外死亡自动拉起 + 退出原因落盘 + 拉起次数"
-timeout 15 sh "$MOD/ctl.sh" stop >/dev/null || fail "v16 stop"
-sleep 3
+sleep 4
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==False"
+ok "无看护自动拉起（死亡不复活，靠引擎进程内永生）"
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v17 manual restart"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==True"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null || fail "v17 stop"
+sleep 2
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
 pycheck "$out" "d['running']==False"
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
 pycheck "$out" "d['desired']=='off'"
-ok "手动停止后看护不复活"
+ok "手动停止后不复活"
 # meta 默认不自动生成：删缓存后 get-apps 不触发 app_process
 rm -rf "$DATA/apps_meta" "$DATA/.meta_failed"
 out=$(PATH="/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages3.list" timeout 10 sh "$MOD/ctl.sh" get-apps)
@@ -865,7 +870,7 @@ out=$(timeout 10 sh "$MOD/ctl.sh" set-ui-style bogus) && fail "bad ui style acce
 timeout 10 sh "$MOD/ctl.sh" set-ui-style glass >/dev/null
 ok "界面风格 set-ui-style 持久化与校验"
 # v1.6 微信广告加强 + 一键自检（真引擎 check-domain）
-timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v16 start for selfcheck"
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v17 start for selfcheck"
 out=$(ML_SELFCHECK_WAIT=0 timeout 20 sh "$MOD/ctl.sh" selfcheck)
 pycheck "$out" "d['ok']==True and d['running']==True and d['ready']==True and 'gdt.qq.com=block' in d['checks'] and 'pgdt.gtimg.cn=block' in d['checks'] and 'mp.weixin.qq.com=allow' in d['checks'] and 'example.com=allow' in d['checks']"
 ok "一键自检：存活/链/广点通拦截/公众号文章不误杀"
