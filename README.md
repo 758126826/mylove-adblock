@@ -6,7 +6,15 @@ KernelSU / SukiSU / Magisk 模块：NFQUEUE 只拦截 DNS 的系统级去广告�
 自定义黑白名单，全局 / 按应用范围，阻止 QUIC，
 守护进程异常自动放行不断网。作者：My Love / Young（化名）。
 
-当前版本：**v3.3**（versionCode 26）
+当前版本：**v3.4**（versionCode 27）
+
+## v3.4 更新内容
+- 真机界面修复：报纸/便当深色菜单可读、HUD 菜单不被裁、
+  终端去括号改左色条、骨架语义色与按钮配色独立
+- 小开关延迟：先画一帧再进桥；引擎类开关不重建 iptables；
+  名单只扩实际存在的用户
+- 开机 bootloop 熔断 + service.log boot_id/uptime；
+  卸载补清 INPUT 链、单栈失败警告、CONNMARK mask
 
 ## v3.3 更新内容
 - 双模式深度净化（默认关，手动开、按应用勾选）：模式一 DNS

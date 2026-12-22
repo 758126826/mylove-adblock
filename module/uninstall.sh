@@ -4,6 +4,7 @@
 case "$0" in */*) MODDIR="${0%/*}" ;; *) MODDIR="." ;; esac
 MODDIR="${ML_MODDIR:-$MODDIR}"
 CHAIN="NET_DNS_Q"
+CHAIN_IN="NET_DNS_Q_IN"
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 PATH="/system/bin:/system/xbin:/vendor/bin:/sbin:/data/adb/ksu/bin:/data/adb/magisk:$PATH"
 export PATH
@@ -93,7 +94,16 @@ for cmd in "${ML_IPTABLES:-iptables}" "${ML_IP6TABLES:-ip6tables}"; do
         "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null
         "$cmd" -w 5 -t mangle -X "$CHAIN" 2>/dev/null
     fi
+    # v3.4 深度净化 INPUT 链一并清（旧版残留）
+    i=0
+    while "$cmd" -w 5 -t mangle -C INPUT -j "NET_DNS_Q_IN" 2>/dev/null; do
+        "$cmd" -w 5 -t mangle -D INPUT -j "NET_DNS_Q_IN" 2>/dev/null || break
+        i=$((i+1)); [ $i -ge 10 ] && break
+    done
+    "$cmd" -w 5 -t mangle -F "NET_DNS_Q_IN" 2>/dev/null
+    "$cmd" -w 5 -t mangle -X "NET_DNS_Q_IN" 2>/dev/null
     if "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; then clean=0; fi
+    if "$cmd" -w 5 -t mangle -C INPUT -j "NET_DNS_Q_IN" 2>/dev/null; then clean=0; fi
 done
 if [ "$clean" = "1" ]; then
     echo "My Love 去广告已卸载，引擎已停、拦截规则已清除"

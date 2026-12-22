@@ -15,7 +15,7 @@ CHAIN_IN="NET_DNS_Q_IN"
 # 靠 CONNMARK 标记深度应用的 DNS 查询、INPUT 链按 connmark 把应答
 # 送同一 NFQUEUE。深度规则全部软失败（模块不支持只丢该项能力，
 # 绝不拖垮 DNS 拦截主链）。
-DEEP_MARK="0x4d4c"
+DEEP_MARK="0x4d4c/0xffff"
 DOH_IPS4="8.8.8.8 8.8.4.4 1.1.1.1 1.0.0.1 9.9.9.9 149.112.112.112 94.140.14.14 94.140.15.15 208.67.222.222 208.67.220.220 223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53"
 DOH_IPS6="2001:4860:4860::8888 2001:4860:4860::8844 2606:4700:4700::1111 2606:4700:4700::1001 2620:fe::fe 2620:fe::9 2a10:50c0::ad1:ff 2a10:50c0::ad2:ff"
 IPT="${ML_IPTABLES:-iptables}"
@@ -307,10 +307,12 @@ cmd_watchdog() {
     echo '{"ok":true,"watchdog":"disabled"}'
 }
 # 包名 -> UID 列表（空格分隔），严格校验包名格式
-expand_uids() { # 主 UID -> 各 user 变体（双开/工作资料 userId*100000+appId）
-    users="0 10 11 12 13 14 15"
-    if [ -d /data/user ]; then
-        for d in /data/user/*; do
+expand_uids() { # 主 UID -> 实际存在的 user 变体（v3.4 只扩 /data/user 实有，
+    # 不再无条件 0,10-15 七倍下规则：开关重建 iptables 次数大降）
+    users="0"
+    user_dir="${ML_USER_DIR:-/data/user}"
+    if [ -d "$user_dir" ]; then
+        for d in "$user_dir"/*; do
             u=${d##*/}; case "$u" in ''|*[!0-9]*) continue ;; esac
             users="$users $u"
         done
@@ -1429,8 +1431,14 @@ cmd_reload() {
     fi
     kill -USR2 "$pid" 2>/dev/null || { echo '{"ok":false,"error":"重载信号发送失败"}'; return 1; }
     if ipt_apply; then
-        printf '{"ok":true,"running":true,"ipv4_active":%s,"ipv6_active":%s}\n' \
-            "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")"
+        if [ "$IPT4_OK" != "1" ] || [ "$IPT6_OK" != "1" ]; then
+            printf '{"ok":true,"running":true,"ipv4_active":%s,"ipv6_active":%s,"warning":"单栈规则下发失败：%s 未拦截，请看诊断"}\n' \
+                "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")" \
+                "$([ "$IPT4_OK" = "1" ] && echo IPv6 || echo IPv4)"
+        else
+            printf '{"ok":true,"running":true,"ipv4_active":%s,"ipv6_active":%s}\n' \
+                "$(bool_json "$IPT4_OK")" "$(bool_json "$IPT6_OK")"
+        fi
     else
         echo '{"ok":false,"running":true,"ipv4_active":false,"ipv6_active":false,"error":"iptables 规则下发失败"}'
         return 1
@@ -1734,6 +1742,16 @@ cmd_add_source() { # b64(url)
 
 # 配置已落盘但立即重载失败：如实报 warning，不假装没改成
 # （WebUI 回滚界面会误导用户以为重启也不生效）
+# v3.4 引擎类开关只发重载信号，不重建双栈 iptables（开关延迟主因之一）
+reload_engine_only() {
+    pid=$(daemon_pid)
+    if [ -z "$pid" ]; then echo '{"ok":true,"running":false}'; return 0; fi
+    if kill -USR2 "$pid" 2>/dev/null; then
+        echo '{"ok":true,"running":true}'
+    else
+        echo '{"ok":true,"saved":true,"warning":"已保存，但立即生效失败，重启引擎后生效"}'
+    fi
+}
 reload_or_warn() {
     out=$(cmd_reload)
     case "$out" in
@@ -1745,7 +1763,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -1826,10 +1844,10 @@ case "$1" in
         case "$2" in 0|1) ensure_defaults; cfg_set block_dot "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-doh)
-        case "$2" in 0|1) ensure_defaults; cfg_set block_doh "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in 0|1) ensure_defaults; cfg_set block_doh "$2"; reload_engine_only ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-tcp-strict)
-        case "$2" in 0|1) ensure_defaults; cfg_set tcp_strict "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in 0|1) ensure_defaults; cfg_set tcp_strict "$2"; reload_engine_only ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-deep)
         case "$2" in
@@ -1848,13 +1866,25 @@ case "$1" in
         ;;
     set-log)
         case "$2" in
-            1) ensure_defaults; cfg_set log 1; cfg_set log_since "$(date +%s)"; reload_or_warn ;;
-            0) ensure_defaults; cfg_set log 0; cfg_set log_since 0; reload_or_warn ;;
+            1) ensure_defaults; cfg_set log 1; cfg_set log_since "$(date +%s)"; reload_engine_only ;;
+            0) ensure_defaults; cfg_set log 0; cfg_set log_since 0; reload_engine_only ;;
             *) echo '{"ok":false}'; exit 1 ;;
         esac
         ;;
     set-response)
-        case "$2" in zero|nxdomain) ensure_defaults; cfg_set response "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in zero|nxdomain) ensure_defaults; cfg_set response "$2"; reload_engine_only ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        ;;
+    open-url)
+        # v3.4 浏览器净化一键直达：只许固定白名单地址，绝不拼用户输入
+        case "$2" in
+            ublock) url="https://addons.mozilla.org/zh-CN/android/addon/ublock-origin/" ;;
+            *) echo '{"ok":false,"error":"bad url key"}'; exit 1 ;;
+        esac
+        if am start -a android.intent.action.VIEW -d "$url" >/dev/null 2>&1; then
+            echo '{"ok":true}'
+        else
+            echo '{"ok":false,"error":"无法打开浏览器"}'; exit 1
+        fi
         ;;
     check-domain) cmd_check_domain "$2" ;;
     get-log) cmd_get_log ;;
@@ -1979,7 +2009,7 @@ case "$1" in
         else echo '{"ok":false}'; exit 1; fi
         ;;
     set-mp-ad|set-tencent-ad|set-wechat-ad)
-        case "$2" in 0|1) ensure_defaults; cfg_set mp_ad "$2"; cfg_set tencent_ad "$2"; cfg_set wechat_ad "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in 0|1) ensure_defaults; cfg_set mp_ad "$2"; cfg_set tencent_ad "$2"; cfg_set wechat_ad "$2"; reload_engine_only ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-autostart)
         case "$2" in

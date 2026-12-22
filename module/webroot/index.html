@@ -147,9 +147,9 @@ button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var
 .row .t{font-weight:700;font-size:14px}.row .d{color:var(--muted);font-size:12px;margin-top:1px}
 .switch{position:relative;width:50px;height:29px;flex:none}
 .switch input{opacity:0;width:0;height:0}
-.switch i{position:absolute;inset:0;border-radius:99px;background:var(--user-off,var(--pink-soft));transition:.12s;cursor:pointer;box-shadow:inset 0 1px 3px rgba(0,0,0,.18)}
+.switch i{position:absolute;inset:0;border-radius:99px;background:var(--user-off,var(--pink-soft));transition:background .08s;cursor:pointer;box-shadow:inset 0 1px 3px rgba(0,0,0,.18)}
 .switch i:before{content:"";position:absolute;width:23px;height:23px;border-radius:50%;
-  background:#fff;top:3px;left:3px;transition:.12s;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+  background:#fff;top:3px;left:3px;transition:transform .08s;will-change:transform;box-shadow:0 2px 6px rgba(0,0,0,.2)}
 .switch input:checked + i{background:linear-gradient(135deg,var(--user-on,var(--pink)),var(--user-on2,var(--pink2)))}
 .switch input:checked + i:before{transform:translateX(21px)}
 .switch input:disabled + i{opacity:.45;cursor:not-allowed}
@@ -291,13 +291,13 @@ nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2))
   background:var(--soft);border:1px solid var(--line);font-size:13px;font-weight:700;max-width:46vw}
 .pickbtn .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pickbtn .caret{color:var(--muted);font-size:11px;flex:none}
-.pickmenu{position:absolute;right:0;top:calc(100% + 8px);z-index:60;min-width:216px;max-height:62vh;overflow-y:auto;
-  padding:6px;border-radius:18px;background:var(--card2);border:1px solid var(--line);
+.pickmenu{position:absolute;right:0;top:calc(100% + 8px);z-index:60;min-width:216px;max-height:62vh;overflow-y:auto;overscroll-behavior:contain;
+  padding:6px;border-radius:18px;background:var(--card2);color:var(--text);border:1px solid var(--line);
   box-shadow:0 18px 44px rgba(0,0,0,.35);display:none;opacity:1}
+.pickmenu.up{top:auto;bottom:calc(100% + 8px)}
 .pickmenu.open{display:block}
-:root[data-theme="dark"] .pickmenu{background:#2d1b47}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .pickmenu{background:#2d1b47}}
-.pickopt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+/* v3.4：菜单底色只跟风格 card2，删全局深紫强制（报纸/便当浅色单模黑字压深紫不可读） */
+.pickopt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;color:var(--text);
   padding:11px 12px;border-radius:13px;background:transparent;font-size:13.5px}
 .pickopt small{display:block;color:var(--muted);font-size:11.5px;font-weight:500;margin-top:1px}
 .pickopt .tick{margin-left:auto;color:var(--pink);font-weight:900;visibility:hidden;flex:none}
@@ -331,6 +331,9 @@ nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2))
 .swatch .tick{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
   color:#fff;font-weight:900;font-size:15px;text-shadow:0 1px 4px rgba(0,0,0,.55)}
 .swatch.active .tick{display:flex}
+button:focus-visible,.switch input:focus-visible + i{outline:2.5px solid var(--pink);outline-offset:2px}
+.topbar{flex-wrap:wrap}
+nav{overflow-x:auto;scrollbar-width:none}
 @media (prefers-reduced-motion:reduce){
   *,*:before,*:after{animation:none!important;transition:none!important}}
 .wrap{padding-top:18px}
@@ -373,12 +376,24 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   border-radius:99px;font-size:10.5px;font-weight:800;color:#fff;
   background:linear-gradient(135deg,var(--press1),var(--press2));
   box-shadow:0 4px 12px rgba(0,0,0,.25)}
+#appsListToggle .choice.active:after{content:none!important}
+.choice{padding-right:30px}
 /* ===== v3.2 五骨架风格（换布局骨架不只换色，旧五套不变） ===== */
-/* A 终端台账：左侧竖排导航 + 等宽台账 + [X] 勾选行 */
+/* v3.4 骨架补语义色/color-scheme/按钮配色：不随主题漂移、不被按键色刷花 */
+:root[data-style="terminal"],:root[data-style="hud"],:root[data-style="amp"]{color-scheme:dark;--green:#5fd69b;--green-soft:rgba(76,195,138,.16);--red:#ff8792;--red-soft:rgba(255,135,146,.14);--amber:#eec27a;--amber-soft:rgba(238,194,122,.16)}
+:root[data-style="newspaper"],:root[data-style="bento"]{color-scheme:light;--green:#14713f;--green-soft:rgba(46,158,107,.14);--red:#b4232e;--red-soft:rgba(180,35,46,.10);--amber:#8a5a08;--amber-soft:rgba(217,164,65,.18)}
+:root[data-style="terminal"] .actions button,:root[data-style="terminal"] .btns button,:root[data-style="terminal"] nav button:not(.active),
+:root[data-style="hud"] .actions button,:root[data-style="hud"] .btns button,:root[data-style="hud"] nav button:not(.active),
+:root[data-style="amp"] .actions button,:root[data-style="amp"] .btns button,:root[data-style="amp"] nav button:not(.active),
+:root[data-style="newspaper"] .actions button,:root[data-style="newspaper"] .btns button,:root[data-style="newspaper"] nav button:not(.active),
+:root[data-style="bento"] .actions button,:root[data-style="bento"] .btns button{background:var(--soft);color:var(--text)}
+:root[data-style="jade"]{--pink:#c2185b}
+:root[data-style="miuix"]{--pink:#d81b60}
+/* A 终端台账：左侧竖排导航 + 等宽台账 + 左色条勾选行（v3.4 去括号） */
 :root[data-style="terminal"]{--press1:#0b6e3f;--press2:#075c33;--bg:#04120b;--orb:#0a2e1a;--card:#071a10;--card2:#0a2114;--soft:#0a2114;--text:#d7ffe4;--muted:#9fd8b4;--line:rgba(0,255,140,.28);--pink:#2dff8f;--pink2:#8fffc0;--pink-soft:rgba(0,255,140,.12);--shadow:none;--radius:4px}
 :root[data-style="terminal"] body{background:#04120b;font-family:ui-monospace,Menlo,Consolas,monospace}
-:root[data-style="terminal"] .wrap{padding-left:86px}
-:root[data-style="terminal"] nav{left:10px;top:50%;bottom:auto;transform:translateY(-50%);flex-direction:column;width:62px;border-radius:6px;background:#06170e}
+:root[data-style="terminal"] .wrap{padding-left:82px}
+:root[data-style="terminal"] nav{left:10px;top:50%;bottom:auto;transform:translateY(-50%);flex-direction:column;width:60px;max-height:92vh;overflow-y:auto;border-radius:6px;background:#06170e}
 :root[data-style="terminal"] nav button{border-radius:4px;padding:12px 0;font-size:11.5px;white-space:normal;line-height:1.3}
 :root[data-style="terminal"] .brand-name{font-size:15px}
 :root[data-style="terminal"] .brand-sub{white-space:nowrap}
@@ -388,16 +403,18 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 :root[data-style="terminal"] .metric{border:0;border-bottom:1px dashed var(--line);border-radius:0;background:transparent;display:flex;justify-content:space-between;align-items:baseline;padding:8px 2px}
 :root[data-style="terminal"] .choices{grid-template-columns:1fr}
 :root[data-style="terminal"] .choice{border-radius:4px}
-:root[data-style="terminal"] .choice b:before{content:"[ ] ";color:var(--muted)}
-:root[data-style="terminal"] .choice.active b:before{content:"[X] ";color:var(--pink)}
+:root[data-style="terminal"] .choice{border-left:3px solid rgba(45,255,143,.25);padding-left:20px}
+:root[data-style="terminal"] .choice.active{border-left:3px solid var(--pink);background:linear-gradient(90deg,rgba(45,255,143,.14),#071a10 62%)}
+:root[data-style="terminal"] .choice.active:after{content:"✓";border-radius:4px;padding:2px 8px;background:#0b6e3f}
+:root[data-style="terminal"] .sec-head h2{letter-spacing:.5px}
 :root[data-style="terminal"] .actions button,:root[data-style="terminal"] .btns button{border-radius:4px;border:1px solid var(--pink)}
 :root[data-style="terminal"] .sec-head h2:before{content:"> ";color:var(--pink)}
 :root[data-style="terminal"] .chip{border-radius:4px}
 /* B 报纸头版：顶部文字导航 + 刊名报头 + 衬线大标题 + 纸面分栏 */
 :root[data-style="newspaper"]{--press1:#9c1c1c;--press2:#7a1414;--bg:#f6efe0;--orb:#eadfc6;--card:#fdf8ec;--card2:#fbf4e2;--soft:#f1e7d0;--text:#221c12;--muted:#5c5140;--line:rgba(60,45,20,.35);--pink:#a61c1c;--pink2:#c0392b;--pink-soft:rgba(166,28,28,.10);--shadow:none;--radius:2px}
 :root[data-style="newspaper"] body{background:#f6efe0;font-family:Georgia,"Songti SC","STSong",serif}
-:root[data-style="newspaper"] .wrap{padding-top:84px}
-:root[data-style="newspaper"] nav{top:0;bottom:auto;left:0;transform:none;width:100%;max-width:none;border-radius:0;justify-content:center;background:#f6efe0;border:0;border-bottom:3px double #221c12;backdrop-filter:none}
+:root[data-style="newspaper"] .wrap{padding-top:calc(84px + env(safe-area-inset-top,0px))}
+:root[data-style="newspaper"] nav{top:0;padding-top:calc(5px + env(safe-area-inset-top,0px));bottom:auto;left:0;transform:none;width:100%;max-width:none;border-radius:0;justify-content:center;background:#f6efe0;border:0;border-bottom:3px double #221c12;backdrop-filter:none}
 :root[data-style="newspaper"] nav button{border-radius:0;font-family:inherit}
 :root[data-style="newspaper"] nav button.active{background:none;color:var(--pink);box-shadow:none;border-bottom:2px solid var(--pink)}
 :root[data-style="newspaper"] .topbar{justify-content:center;text-align:center;border-bottom:3px double #221c12;padding-bottom:12px}
@@ -412,21 +429,23 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 /* C 机甲 HUD：雷达圆环英雄区 + 切角卡片 + 斜切操作台 */
 :root[data-style="hud"]{--press1:#b35400;--press2:#8a3d00;--bg:#040d1f;--orb:#0a2a4a;--card:#071a33;--card2:#0a2242;--soft:#0a2242;--text:#e6f6ff;--muted:#a8d4f0;--line:rgba(0,200,255,.4);--pink:#ffb020;--pink2:#00c8ff;--pink-soft:rgba(0,200,255,.12);--shadow:0 0 24px rgba(0,200,255,.18);--radius:0}
 :root[data-style="hud"] body{background:linear-gradient(rgba(0,200,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(0,200,255,.07) 1px,transparent 1px),#040d1f;background-size:28px 28px}
-:root[data-style="hud"] .hero{text-align:center;border-radius:0;clip-path:polygon(18px 0,100% 0,100% calc(100% - 18px),calc(100% - 18px) 100%,0 100%,0 18px);background:radial-gradient(circle at 50% 42%,transparent 58px,rgba(0,200,255,.35) 59px,transparent 61px),radial-gradient(circle at 50% 42%,transparent 84px,rgba(255,176,32,.4) 85px,transparent 87px),#071a33;padding-top:34px}
+:root[data-style="hud"] .hero{text-align:center;border-radius:0;background:radial-gradient(circle at 50% 42%,transparent 58px,rgba(0,200,255,.16) 59px,transparent 61px),radial-gradient(circle at 50% 42%,transparent 84px,rgba(255,176,32,.18) 85px,transparent 87px),#071a33;padding-top:34px}
 :root[data-style="hud"] .hero .big{font-size:38px;color:#ffb020;text-shadow:0 0 18px rgba(255,176,32,.55)}
 :root[data-style="hud"] .metric{border-radius:0;background:rgba(0,200,255,.08)}
 :root[data-style="hud"] .choices{grid-template-columns:1fr}
-:root[data-style="hud"] .choice{border-radius:0;clip-path:polygon(14px 0,100% 0,calc(100% - 14px) 100%,0 100%)}
-:root[data-style="hud"] .card{border-radius:0;clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px)}
-:root[data-style="hud"] .actions button{border-radius:0;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%)}
+:root[data-style="hud"] .choice{border-radius:0;border-left:3px solid rgba(0,200,255,.45);padding-right:34px}
+:root[data-style="hud"] .choice.active{border-left:3px solid #ffb020}
+/* v3.4：卡片禁 clip-path（会裁掉卡内下拉菜单=机甲被遮挡根因），切角感靠左边框+直角 */
+:root[data-style="hud"] .card{border-radius:0;border-left:3px solid rgba(0,200,255,.45)}
+:root[data-style="hud"] .actions button,:root[data-style="hud"] .btns button,:root[data-style="hud"] .pickbtn,:root[data-style="hud"] .pickmenu,:root[data-style="hud"] .pickopt{border-radius:0}
 :root[data-style="hud"] nav{border-radius:0;background:#071a33}
 :root[data-style="hud"] nav button{border-radius:0}
-:root[data-style="hud"] .chip{border-radius:0;clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%)}
+:root[data-style="hud"] .chip{border-radius:0}
 /* D 拟物音响：拉丝金属面板 + 螺丝 + 大旋钮 + 拨动开关行 */
 :root[data-style="amp"]{--press1:#b35400;--press2:#8a3d00;--bg:#26262a;--orb:#3a3a40;--card:#333338;--card2:#3d3d43;--soft:#3d3d43;--text:#f2ead8;--muted:#cfc6ae;--line:rgba(255,255,255,.18);--pink:#ffb020;--pink2:#ffcf6e;--pink-soft:rgba(255,176,32,.14);--shadow:inset 0 1px 0 rgba(255,255,255,.25),0 10px 26px rgba(0,0,0,.45);--radius:14px}
 :root[data-style="amp"] body{background:repeating-linear-gradient(90deg,#2b2b30 0 2px,#26262a 2px 4px)}
 :root[data-style="amp"] .hero{position:relative;text-align:center;background:radial-gradient(circle 7px at 16px 16px,#888 40%,#444 60%,transparent 62%),radial-gradient(circle 7px at calc(100% - 16px) 16px,#888 40%,#444 60%,transparent 62%),radial-gradient(circle 7px at 16px calc(100% - 16px),#888 40%,#444 60%,transparent 62%),radial-gradient(circle 7px at calc(100% - 16px) calc(100% - 16px),#888 40%,#444 60%,transparent 62%),linear-gradient(180deg,#3d3d43,#2e2e33)}
-:root[data-style="amp"] .hero .big{display:flex;align-items:center;justify-content:center;width:148px;height:148px;margin:10px auto;border-radius:50%;font-size:24px;color:#ffb020;background:radial-gradient(circle at 35% 30%,#55555e,#26262a 70%);border:3px solid #17171a;box-shadow:0 10px 24px rgba(0,0,0,.6),inset 0 2px 6px rgba(255,255,255,.35)}
+:root[data-style="amp"] .hero .big{display:flex;align-items:center;justify-content:center;width:148px;height:148px;margin:10px auto;border-radius:50%;font-size:clamp(18px,6vw,24px);padding:14px;text-align:center;color:#ffb020;background:radial-gradient(circle at 35% 30%,#55555e,#26262a 70%);border:3px solid #17171a;box-shadow:0 10px 24px rgba(0,0,0,.6),inset 0 2px 6px rgba(255,255,255,.35)}
 :root[data-style="amp"] .metric{background:#1e1e22;border-radius:8px}
 :root[data-style="amp"] .choices{grid-template-columns:1fr}
 :root[data-style="amp"] .choice{border-radius:12px;padding-right:76px}
@@ -439,7 +458,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 /* E 泡泡便当：不规则拼贴 + 粗描边硬阴影 + 旋转贴纸徽标 */
 :root[data-style="bento"]{--press1:#c2185b;--press2:#8e0e3f;--bg:#fff6e8;--orb:#ffe3ec;--card:#ffffff;--card2:#fffdf7;--soft:#fff1de;--text:#241a12;--muted:#5c4a38;--line:#241a12;--pink:#e91e63;--pink2:#ff8a3d;--pink-soft:rgba(233,30,99,.10);--shadow:5px 5px 0 #241a12;--radius:26px}
 :root[data-style="bento"] body{background:radial-gradient(circle 5px at 12% 22%,rgba(233,30,99,.35) 98%,transparent),radial-gradient(circle 4px at 88% 14%,rgba(0,170,200,.4) 98%,transparent),radial-gradient(circle 6px at 78% 82%,rgba(255,176,32,.45) 98%,transparent),#fff6e8}
-:root[data-style="bento"] .hero{border:2.5px solid #241a12;background:linear-gradient(135deg,#ff5c8a,#ff8a3d);color:#fff}
+:root[data-style="bento"] .hero{border:2.5px solid #241a12;background:linear-gradient(135deg,#c2185b,#d35400);color:#fff}
 :root[data-style="bento"] .hero .label,:root[data-style="bento"] .hero .desc{color:#fff}
 :root[data-style="bento"] .hero .big{color:#fff;font-size:36px}
 :root[data-style="bento"] .metric{background:#fff;border:2px solid #241a12;color:#241a12}
@@ -755,21 +774,42 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
     <div class="card pad" id="deepGuideCard">
       <h2><span class="chip" data-tone="violet" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>深度净化（模式二）操作说明</h2>
-      <p><b>三步操作：</b>① 首页打开「深度净化（模式二）」开关（会先弹确认说明，讲清能解决什么、可能的问题与检测面）；② 点开关旁「选深度应用」，到应用页「深度净化名单」勾选要净化的应用并保存（名单为空不生效）；③ 某个应用联网异常/变慢时先关开关排查，关掉即完全恢复。</p>
-      <p style="margin-top:8px"><b>标记记忆：</b>广告没拦住时，先开首页「流量日志」复现一次广告，再到本页流量日志区「最近放行域名」点「标记拦截」，该域名及子域名以后都被拦（误标可在自定义规则删除）。</p>
-      <p style="margin-top:8px"><b>浏览器元素拾取：</b>网页弹窗/广告块用 uBlock Origin 元素拾取器（滴管图标）点选 → 预览 → 创建，规则存 My filters 以后同站自动隐藏（详见下方浏览器净化引导）。</p>
-      <p style="margin-top:8px"><b>检测面如实：</b>不注入、不开 VPN、不装证书，新增检测面极小；但手机已有 root/模块/iptables 痕迹，任何方案都不能保证绝对不被检测到 root，介意者不要开深度净化。</p>
+      <p><b>这是干什么的：</b>有些应用会绕开普通拦截偷偷连广告。打开这个开关后，只对你勾选的应用多查一层，把这种偷连也断掉。没勾选的应用不受影响。</p>
+      <p style="margin-top:8px"><b>怎么用（照着点）：</b>① 点下面这个开关打开（会先弹一个说明框，看完点「确认开启」）；② 点「选深度应用」，把广告多的应用打勾，点保存；③ 哪个应用打开后没网/变慢，先回来把这个开关关掉试试，关掉就恢复原样。</p>
+      <p style="margin-top:8px"><b>看到广告没拦住怎么办：</b>先到首页打开「流量日志」，再打开那个应用让广告出来一次，回来本页上面的流量日志区，点「查看日志」，找到不认识的地址点「标记拦截」，以后它就被拦了。标错了去「自定义规则」删掉那一行就行。</p>
+      <p style="margin-top:8px"><b>网页里的弹窗：</b>看下面「浏览器里还有弹窗广告？照着点就行」那一节，照着三步点。</p>
+      <div class="row" style="margin-top:8px"><div class="grow"><div class="t">深度净化开关（就地开/关，不用回首页）</div><div class="d" id="deepGuideState">当前状态读取中</div></div>
+        <button id="btnPickDeepApps2" aria-label="去应用页选择深度净化应用">选深度应用</button>
+        <label class="switch"><input type="checkbox" id="swDeep2" data-act aria-label="深度净化就地开关"><i></i></label></div>
+      <p style="margin-top:8px"><b>实话：</b>这个开关不会往应用里塞东西，也不开 VPN、不装证书，被发现的可能性增加得很少；但只要手机刷了 root，任何办法都不能保证百分百不被发现，介意就不要开。</p>
     </div>
     <div class="card pad" id="browserGuideCard">
-      <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>浏览器净化引导</h2>
-      <p>DNS 拦截只能断广告域名请求，删不掉网页里已经下发的弹窗、悬浮按钮、点击劫持（点空白处跳广告/下载）和同域名广告卡。这类页面内广告要靠浏览器扩展按页面元素删。</p>
-      <p style="margin-top:8px"><b>做法：</b>装支持扩展的浏览器（Firefox 或 Kiwi Browser），在扩展商店装 <b>uBlock Origin</b>，打开它的设置 → 过滤列表 → 自定义，导入下面两个清单地址（点复制后粘贴），并启用 EasyList China。本模块清单管国内弹窗/劫持常见域名与元素，EasyList China 管中文站点广告元素，两个一起用。</p>
+      <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>浏览器里还有弹窗广告？照着点就行</h2>
+      <p>有些广告是网页自己画在页面上的（弹窗、悬浮小窗、点空白处乱跳），本模块拦不住这种。要在浏览器里装一个免费的去广告小工具，叫 <b>uBlock Origin</b>（红色盾牌图标），装好后它会自动把这些弹窗删掉。</p>
+      <p style="margin-top:10px"><b>第 1 步：装小工具。</b>先确认手机里有 Firefox（橙色狐狸图标）或 Kiwi Browser，没有就先在应用商店装一个。然后点下面第一个按钮，会打开安装页，点页面上的「添加到 Firefox / 安装」。</p>
+      <p style="margin-top:8px"><b>第 2 步：复制名单。</b>点下面第二个按钮，两个名单地址就复制好了，不用自己打字。</p>
+      <p style="margin-top:8px"><b>第 3 步：把名单粘进去。</b>打开 Firefox，点右下角「⋮」三个点 →「扩展程序」→ 点红色盾牌 uBlock Origin →「设置」→ 上面一排找「过滤列表」→ 滑到最下面「自定义」→ 点「导入」，长按空白处粘贴，再点右上角「应用更改」。以后打开网页弹窗就少了。</p>
+      <svg viewBox="0 0 340 86" style="width:100%;max-width:420px;display:block;margin:12px auto" role="img" aria-label="三步图示：装小工具、复制名单、粘贴导入">
+        <circle cx="45" cy="34" r="24" fill="#c2185b"/><text x="45" y="42" text-anchor="middle" fill="#fff" font-size="20" font-weight="bold">1</text>
+        <text x="45" y="78" text-anchor="middle" fill="currentColor" font-size="12">装小工具</text>
+        <path d="M78 34h34" stroke="currentColor" stroke-width="3"/><path d="M104 26l10 8-10 8" fill="none" stroke="currentColor" stroke-width="3"/>
+        <circle cx="170" cy="34" r="24" fill="#1565c0"/><text x="170" y="42" text-anchor="middle" fill="#fff" font-size="20" font-weight="bold">2</text>
+        <text x="170" y="78" text-anchor="middle" fill="currentColor" font-size="12">复制名单</text>
+        <path d="M203 34h34" stroke="currentColor" stroke-width="3"/><path d="M229 26l10 8-10 8" fill="none" stroke="currentColor" stroke-width="3"/>
+        <circle cx="295" cy="34" r="24" fill="#0d9488"/><text x="295" y="42" text-anchor="middle" fill="#fff" font-size="20" font-weight="bold">3</text>
+        <text x="295" y="78" text-anchor="middle" fill="currentColor" font-size="12">粘贴导入</text>
+      </svg>
       <div class="btns">
-        <button id="btnCopyBrowserFilters" aria-label="复制 My Love 浏览器过滤清单地址">复制本模块过滤清单地址</button>
-        <button id="btnCopyEasylistChina" aria-label="复制 EasyList China 过滤清单地址">复制 EasyList China 地址</button>
+        <button id="btnBrowserStep1" aria-label="第一步打开 uBlock Origin 安装页">① 打开安装页（装小工具）</button>
+        <button id="btnBrowserStep2" aria-label="第二步一键复制两个过滤清单地址">② 一键复制名单</button>
+        <button id="btnBrowserStep3" aria-label="第三步复制后打开安装页">③ 复制名单并打开安装页</button>
       </div>
-      <p style="margin-top:8px"><b>元素标记记忆：</b>还有漏网的弹窗/广告块时，点 uBlock Origin 的元素拾取器（滴管图标），点选广告元素 → 预览确认删对了 → 创建。规则会存进 My filters（我的过滤规则），以后同站打开自动隐藏，不用再点。</p>
-      <p style="margin-top:8px">如实说明：扩展只管这个浏览器里打开的网页，浏览器内可点选元素隐藏；<b>微信内置浏览器（公众号/小程序里打开的页面）管不到</b>，其它应用内嵌网页也管不到。弹窗还多时，在浏览器设置里关掉「弹窗与重定向」和站点通知权限；来路不明的「允许通知」一律拒绝。</p>
+      <p style="margin-top:10px"><b>还有个别广告没删掉怎么办？</b>在那个网页里，点浏览器右下角「⋮」→「扩展程序」→ 红色盾牌 uBlock Origin，会弹出一个小面板。面板下面有一排小图标，找到像<b>吸管/滴管</b>的那个（就是取色吸管的样子），点它，然后点一下页面上那个广告，它会变色，再点「创建」，这个广告以后在这个网站就不再出现。</p>
+      <p style="margin-top:8px">实话：这个小工具只管 Firefox/Kiwi 里打开的网页。<b>微信里面打开的页面（公众号、小程序）它管不到</b>，其它应用里面的网页也管不到。弹窗特别多时，再去浏览器设置里把「弹窗与重定向」关掉，网站问「允许通知吗」一律点拒绝。</p>
+      <div class="btns">
+        <button id="btnCopyBrowserFilters" aria-label="复制 My Love 浏览器过滤清单地址">只复制本模块名单</button>
+        <button id="btnCopyEasylistChina" aria-label="复制 EasyList China 过滤清单地址">只复制中文名单</button>
+      </div>
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg></span>诊断（出问题截图发我）</h2>
@@ -1331,6 +1371,11 @@ function renderStatus(error){
   setSwitch("#swLog", "set-log", !!state.log);
   setSwitch("#swMpAd", "set-mp-ad", (state.mp_ad !== undefined ? state.mp_ad : (state.tencent_ad !== undefined ? state.tencent_ad : state.wechat_ad)) !== 0);
   setSwitch("#swDeep", "set-deep", !!state.deep_mode);
+  setSwitch("#swDeep2", "set-deep", !!state.deep_mode);
+  const dgs = $("#deepGuideState");
+  if (dgs) dgs.textContent = state.deep_mode ?
+    "当前已开启，只对深度名单勾选的应用生效；异常先关这里排查" :
+    "当前已关闭，点右边开关开启（会先弹确认说明）";
   const deepStats = $("#deepStats");
   if (deepStats){
     if (state.deep_count !== undefined || state.deep_blocked !== undefined){
@@ -1729,7 +1774,11 @@ function enqueueJob(job){
   job.promise = new Promise(res => job.resolvers.push(res));
   actQueue.push(job);
   pendAdd(job.key); busy = true;
-  pumpActQueue();
+  /* v3.4 开关延迟根因：桥同步阻塞主线程，不等一帧开关动画画不出来。
+     先让乐观更新画一帧，下一帧再进桥（与 goPage 同款）。 */
+  if (window.requestAnimationFrame)
+    requestAnimationFrame(() => setTimeout(pumpActQueue, 0));
+  setTimeout(pumpActQueue, 50);  /* rAF 不触发环境兜底，pump 自带防重入 */
   return job.promise;
 }
 async function pumpActQueue(){
@@ -1904,7 +1953,16 @@ function closeMenus(except){
 function toggleMenu(btnId, menuId){
   const menu = $(menuId), willOpen = !menu.classList.contains("open");
   closeMenus();
-  if (willOpen) menu.classList.add("open");
+  if (willOpen){
+    menu.classList.add("open");
+    /* v3.4 菜单向上翻转：下方空间不够时向上开，不出屏被导航压 */
+    try{
+      const r = $(btnId).getBoundingClientRect();
+      const need = Math.min(menu.scrollHeight || 320, window.innerHeight * .62);
+      menu.classList.toggle("up",
+        window.innerHeight - r.bottom < need + 16 && r.top > need + 16);
+    }catch(e){}
+  }
   $(btnId).setAttribute("aria-expanded", willOpen ? "true" : "false");
 }
 $("#btnStylePick").onclick = e => { e.stopPropagation();
@@ -2200,14 +2258,20 @@ $("#swMpAd").onchange = e => switchAct(e.target,
   v => { state.mp_ad = v ? 1 : 0; state.tencent_ad = state.mp_ad; state.wechat_ad = state.mp_ad; });
 /* 深度净化开启前先弹确认（能解决什么/可能问题/检测面），
    确认后才开启，取消保持关闭；关闭直接生效不弹窗。 */
-$("#swDeep").onchange = e => {
+function deepToggle(e){
   if (!e.target.checked){
+    $("#swDeep").checked = false; $("#swDeep2").checked = false;
     switchAct(e.target, "set-deep 0", "深度净化设置已保存",
       v => { state.deep_mode = v ? 1 : 0; renderStatus(""); });
     return;
   }
   e.target.checked = false;
   $("#deepConfirmDialog").style.display = "flex";
+}
+$("#swDeep").onchange = deepToggle;
+$("#swDeep2").onchange = deepToggle;
+$("#btnPickDeepApps2").onclick = () => {
+  appsListMode = "deep"; renderAppsHead(); goPage("apps");
 };
 $("#btnDeepCancel").onclick = () => {
   $("#deepConfirmDialog").style.display = "none";
@@ -2222,7 +2286,7 @@ $("#deepConfirmDialog").onclick = e => {
 $("#btnDeepConfirm").onclick = () => {
   $("#deepConfirmDialog").style.display = "none";
   const sw = $("#swDeep");
-  sw.checked = true;
+  sw.checked = true; $("#swDeep2").checked = true;
   switchAct(sw, "set-deep 1", "深度净化设置已保存",
     v => { state.deep_mode = v ? 1 : 0; renderStatus(""); });
 };
@@ -2273,6 +2337,27 @@ $("#btnCopyBrowserFilters").onclick = () =>
   copyGuideUrl(BROWSER_FILTERS_URL, "本模块过滤清单");
 $("#btnCopyEasylistChina").onclick = () =>
   copyGuideUrl(EASYLIST_CHINA_URL, "EasyList China");
+async function openGuidePage(){
+  if (!hasBridge()){ toast("预览模式，未连接引擎"); return false; }
+  try {
+    const r = await ctl("open-url ublock");
+    if (r && r.ok){ toast("已打开 uBlock Origin 安装页"); return true; }
+    toast("打开失败：" + ((r && r.error) || "未知错误") +
+      "，请手动在 Firefox/Kiwi 扩展商店搜 uBlock Origin");
+  } catch(e){ toast("打开失败，请手动搜 uBlock Origin"); }
+  return false;
+}
+$("#btnBrowserStep1").onclick = () => openGuidePage();
+$("#btnBrowserStep2").onclick = async () => {
+  const ok = await copyText(BROWSER_FILTERS_URL + "\n" + EASYLIST_CHINA_URL);
+  toast(ok ? "两个清单地址已复制，去 uBlock Origin 自定义过滤列表粘贴导入"
+           : "复制失败，请用下面两个按钮分别复制");
+};
+$("#btnBrowserStep3").onclick = async () => {
+  const ok = await copyText(BROWSER_FILTERS_URL + "\n" + EASYLIST_CHINA_URL);
+  toast(ok ? "清单已复制，正在打开安装页" : "复制失败，正在打开安装页");
+  openGuidePage();
+};
 function confirmSave(name, text){
   const lines = text.split("\n").filter(l => l.trim() && !l.trim().startsWith("#")).length;
   return confirm("确定保存" + name + "吗？共 " + lines + " 条有效行" +

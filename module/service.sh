@@ -19,8 +19,10 @@ DATA="${ML_DATA:-/data/adb/young_hosts}"
 PATH="/system/bin:/system/xbin:/vendor/bin:/sbin:$PATH"
 export PATH
 mkdir -p "$DATA" 2>/dev/null
+BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null | cut -c1-8)
 slog() {
-    printf '[%s] %s\n' "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" "$1" \
+    printf '[%s boot=%s up=%ss] %s\n' "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" \
+        "${BOOT_ID:-?}" "$(cut -d' ' -f1 /proc/uptime 2>/dev/null | cut -d. -f1)" "$1" \
         >> "$DATA/service.log" 2>/dev/null
     size=$(wc -c < "$DATA/service.log" 2>/dev/null | tr -d ' ')
     case "$size" in ''|*[!0-9]*) size=0 ;; esac
@@ -111,13 +113,37 @@ slog "boot_completed=1（等待约 ${i}s）"
 # （标记 .autostart_off，升级不覆盖）。
 autostart=$(grep -E '^autostart=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
 slog "autostart=${autostart:-未设置} marker=$([ -f "$DATA/.autostart_off" ] && echo 有 || echo 无)"
-if [ "$autostart" = "0" ] && [ -f "$DATA/.autostart_off" ]; then
+# v3.4 bootloop 熔断：start 前写尝试标记，稳定运行 120s 后清除；
+# 连续两次开机标记未清（疑似 start 后 panic/重启）则本次跳过自启，
+# 防每次开机原样再崩。手动 WebUI 启动不受影响，成功稳定后自清。
+boot_fuse=0
+if [ -f "$DATA/.boot_attempt" ]; then
+    read -r ba_boot ba_count < "$DATA/.boot_attempt" 2>/dev/null
+    case "$ba_count" in ''|*[!0-9]*) ba_count=0 ;; esac
+    if [ -n "$ba_boot" ] && [ "$ba_boot" != "$BOOT_ID" ]; then
+        ba_count=$((ba_count + 1))
+        slog "上次开机启动标记未清（第 ${ba_count} 次）"
+        [ "$ba_count" -ge 2 ] && boot_fuse=1
+    fi
+fi
+if [ "$boot_fuse" = "1" ]; then
+    slog "bootloop 熔断：连续两次开机未稳定，本次跳过自启（WebUI 可手动启动）"
+    printf '%s 0\n' "$BOOT_ID" > "$DATA/.boot_attempt" 2>/dev/null
+    autostart=0; : > "$DATA/.boot_fuse" 2>/dev/null
+else
+    rm -f "$DATA/.boot_fuse" 2>/dev/null
+    printf '%s %s\n' "$BOOT_ID" "${ba_count:-0}" > "$DATA/.boot_attempt" 2>/dev/null
+    ( sleep 120; rm -f "$DATA/.boot_attempt" ) >/dev/null 2>&1 </dev/null &
+fi
+if [ "$boot_fuse" = "1" ]; then
+    slog "熔断跳过自启"
+elif [ "$autostart" = "0" ] && [ -f "$DATA/.autostart_off" ]; then
     slog "autostart=0（用户已关闭），不自启"
 else
-    # 退避重试约 10 分钟：开机早期 netfilter/iptables 可能未就绪
+    # 退避重试 5 次约 2.5 分钟：开机早期 netfilter/iptables 可能未就绪
     started=0
     attempt=1
-    for delay in 0 5 10 20 40 60 90 120 120 120; do
+    for delay in 0 5 15 40 90; do
         [ "$delay" -gt 0 ] && sleep "$delay"
         # 每次重试前复查：用户已手动停止/关自启/禁用/卸载模块时
         # 不许把引擎复活
@@ -144,7 +170,7 @@ else
         esac
         attempt=$((attempt + 1))
     done
-    [ "$started" = "1" ] || slog "自启重试约10分钟均失败，可在 WebUI 手动启动；原因见上与 engine.log"
+    [ "$started" = "1" ] || slog "自启重试 5 次均失败，可在 WebUI 手动启动；原因见上与 engine.log"
 fi
 # v1.6：不再开机预热 app_process 图标缓存。官方 API 主路已真机
 # 验证通（459 包），辅助程序断言崩溃 rc=134，自动跑只耗电刷日志。
