@@ -30,6 +30,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/epoll.h>
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -44,7 +45,7 @@
 
 #include "vendor/ed25519_verify.c"
 
-#define ML_VERSION "1.2"
+#define ML_VERSION "1.5"
 #define MAX_DOMAIN 253
 #define DEFAULT_QUEUE 42137
 #define RULES_FILE_MAX (32u * 1024u * 1024u) /* hard cap per rules file */
@@ -1215,14 +1216,41 @@ static int nl_add_attr(uint8_t *buf, size_t bufsz, size_t *off,
     *off += padded;
     return 0;
 }
+static uint32_t g_nl_seq = 1;
+/* 等内核 ACK：NLMSG_ERROR error=0 成功，负数即 -errno。
+ * 无 ACK 时队列被占用/标志未生效也会假报就绪（假守护）。 */
+static int nfq_wait_ack(int sock, uint32_t seq) {
+    uint8_t buf[4096];
+    for (int i = 0; i < 50; i++) {
+        struct pollfd pfd = { .fd = sock, .events = POLLIN };
+        int pr = poll(&pfd, 1, 100);
+        if (pr < 0) { if (errno == EINTR) continue; return -1; }
+        if (pr == 0) continue;
+        ssize_t r = recv(sock, buf, sizeof(buf), 0);
+        if (r < 0) { if (errno == EINTR) continue; return -1; }
+        for (struct nlmsghdr *h = (struct nlmsghdr *)buf;
+             NLMSG_OK(h, (unsigned)r); h = NLMSG_NEXT(h, r)) {
+            if (h->nlmsg_seq != seq) continue;
+            if (h->nlmsg_type == NLMSG_ERROR) {
+                struct nlmsgerr *e = (struct nlmsgerr *)NLMSG_DATA(h);
+                if (e->error == 0) return 0;
+                errno = -e->error;
+                return -1;
+            }
+            if (h->nlmsg_type == NLMSG_DONE) return 0;
+        }
+    }
+    errno = ETIMEDOUT;
+    return -1;
+}
 static int nfq_send_config(int sock, uint16_t queue, uint8_t cmd, uint16_t pf,
                            const void *extra_attr, size_t extra_len, uint16_t extra_type) {
     uint8_t buf[512];
     memset(buf, 0, sizeof(buf));
     struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
     nlh->nlmsg_type = (NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_CONFIG;
-    nlh->nlmsg_flags = NLM_F_REQUEST;
-    nlh->nlmsg_seq = 1;
+    nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+    nlh->nlmsg_seq = g_nl_seq++;
     struct nfgenmsg *nfgen = (struct nfgenmsg *)(buf + sizeof(*nlh));
     nfgen->nfgen_family = AF_UNSPEC;
     nfgen->version = NFNETLINK_V0;
@@ -1239,7 +1267,9 @@ static int nfq_send_config(int sock, uint16_t queue, uint8_t cmd, uint16_t pf,
     nlh->nlmsg_len = off;
     struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst));
     dst.nl_family = AF_NETLINK;
-    return sendto(sock, buf, off, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0 ? -1 : 0;
+    if (sendto(sock, buf, off, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0)
+        return -1;
+    return nfq_wait_ack(sock, nlh->nlmsg_seq);
 }
 static int nfq_setup(Daemon *d) {
     int s = socket(AF_NETLINK, SOCK_RAW, NETLINK_NETFILTER);
@@ -1250,21 +1280,30 @@ static int nfq_setup(Daemon *d) {
     addr.nl_family = AF_NETLINK;
     if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) { close(s); return -1; }
     uint16_t q = (uint16_t)d->cfg.queue_num;
-    nfq_send_config(s, 0, NFQNL_CFG_CMD_PF_BIND, AF_INET, NULL, 0, 0);
-    nfq_send_config(s, 0, NFQNL_CFG_CMD_PF_BIND, AF_INET6, NULL, 0, 0);
-    if (nfq_send_config(s, q, NFQNL_CFG_CMD_BIND, 0, NULL, 0, 0) < 0) { close(s); return -1; }
+    if (nfq_send_config(s, 0, NFQNL_CFG_CMD_PF_BIND, AF_INET, NULL, 0, 0) < 0)
+        fprintf(stderr, "young_hosts: PF_BIND IPv4: %s\n", strerror(errno));
+    if (nfq_send_config(s, 0, NFQNL_CFG_CMD_PF_BIND, AF_INET6, NULL, 0, 0) < 0)
+        fprintf(stderr, "young_hosts: PF_BIND IPv6: %s\n", strerror(errno));
+    if (nfq_send_config(s, q, NFQNL_CFG_CMD_BIND, 0, NULL, 0, 0) < 0) {
+        fprintf(stderr, "young_hosts: NFQUEUE %u bind failed: %s\n",
+                q, strerror(errno));
+        close(s); return -1;
+    }
     struct nfqnl_msg_config_params params;
     memset(&params, 0, sizeof(params));
     params.copy_range = htonl(2048); /* DNS packets are small (P2-1) */
     params.copy_mode = NFQNL_COPY_PACKET;
-    nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &params, sizeof(params), NFQA_CFG_PARAMS);
+    if (nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &params, sizeof(params), NFQA_CFG_PARAMS) < 0)
+        fprintf(stderr, "young_hosts: NFQUEUE params: %s\n", strerror(errno));
     uint32_t maxlen = htonl(4096);
-    nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &maxlen, 4, NFQA_CFG_QUEUE_MAXLEN);
+    if (nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &maxlen, 4, NFQA_CFG_QUEUE_MAXLEN) < 0)
+        fprintf(stderr, "young_hosts: NFQUEUE maxlen: %s\n", strerror(errno));
     /* request UID/GID per packet + fail-open at queue level */
     uint8_t buf[512]; memset(buf, 0, sizeof(buf));
     struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
     nlh->nlmsg_type = (NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_CONFIG;
-    nlh->nlmsg_flags = NLM_F_REQUEST;
+    nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+    nlh->nlmsg_seq = g_nl_seq++;
     struct nfgenmsg *nfgen = (struct nfgenmsg *)(buf + sizeof(*nlh));
     nfgen->nfgen_family = AF_UNSPEC; nfgen->version = NFNETLINK_V0;
     nfgen->res_id = htons(q);
@@ -1275,7 +1314,13 @@ static int nfq_setup(Daemon *d) {
     nl_add_attr(buf, sizeof(buf), &off, NFQA_CFG_FLAGS, &flags, 4);
     nlh->nlmsg_len = off;
     struct sockaddr_nl dst; memset(&dst, 0, sizeof(dst)); dst.nl_family = AF_NETLINK;
-    sendto(s, buf, off, 0, (struct sockaddr *)&dst, sizeof(dst));
+    if (sendto(s, buf, off, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0 ||
+        nfq_wait_ack(s, nlh->nlmsg_seq) < 0) {
+        /* FAIL_OPEN/UID_GID 标志未生效不许假守护 */
+        fprintf(stderr, "young_hosts: NFQUEUE flags failed: %s\n",
+                strerror(errno));
+        close(s); return -1;
+    }
     d->nl_sock = s;
     d->bound_queue = d->cfg.queue_num;
     return 0;
@@ -1517,7 +1562,7 @@ static int run_daemon(const char *data_dir, int daemonize) {
         if (devnull >= 0) {
             dup2(devnull, STDIN_FILENO);
             dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
+            /* stderr 保留：ctl 重定向到 engine.log，诊断区可见失败原因 */
         }
         /* re-acquire lock in final child (flock is per open-file-description,
          * inherited fd keeps it; rewrite pid below) */
@@ -1582,8 +1627,11 @@ static int run_daemon(const char *data_dir, int daemonize) {
     while (!g_stop) {
         if (g_reload) { g_reload = 0; daemon_load_all(&d); }
         if (g_stats) { g_stats = 0; daemon_write_state(&d); }
+        if (g_reload || g_stats) continue; /* 重载期间到的信号不吞 */
         struct epoll_event events[4];
-        int n = epoll_wait(ep, events, 4, -1); /* event-driven, no polling */
+        /* 5s 超时兜底复查信号标志（信号在重载/批处理期间到达时
+         * 不会再唤醒 epoll）；平时仍事件驱动，耗电可忽略 */
+        int n = epoll_wait(ep, events, 4, 5000);
         if (n < 0) { if (errno == EINTR) continue; break; }
         for (int i = 0; i < n; i++) {
             int enobufs_streak = 0;
@@ -1601,6 +1649,11 @@ static int run_daemon(const char *data_dir, int daemonize) {
                     d.stat_errors++;
                     if (++enobufs_streak > 16) break;
                     continue;
+                }
+                if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                    /* 持续 recv 错误防忙循环 */
+                    struct timespec ts = {0, 100 * 1000 * 1000};
+                    nanosleep(&ts, NULL);
                 }
                 break; /* EAGAIN: drained */
             }
@@ -1648,7 +1701,7 @@ int base64_decode(const char *in, uint8_t *out, size_t outsz, size_t *outlen) {
         int v;
         if (*p == 'A') v = 0;
         else if ((v = T[*p]) == 0) return 0;
-        acc = (acc << 6) | v;
+        acc = ((acc << 6) | v) & 0x3fffff; /* 防长串累加器溢出 UB */
         accbits += 6;
         if (accbits >= 8) {
             accbits -= 8;
@@ -1776,7 +1829,11 @@ int main(int argc, char **argv) {
         char path[640];
         Config cfg; path_join(path, sizeof(path), data_dir, "config.conf");
         config_load(&cfg, path);
-        load_profile_rules(&r, data_dir, cfg.profile_full);
+        if (load_profile_rules(&r, data_dir, cfg.profile_full) < 0) {
+            printf("error\nmatched=\n");
+            rules_free(&r);
+            return 1;
+        }
         path_join(path, sizeof(path), data_dir, "custom_rules.txt");
         rules_load_file(&r, path, NULL);
         char matched[MAX_DOMAIN + 1];

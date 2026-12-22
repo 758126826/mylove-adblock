@@ -3,6 +3,9 @@
 # 环境变量覆盖仅供本地测试：ML_MODDIR / ML_DATA / ML_IPTABLES / ML_IP6TABLES
 case "$0" in */*) MODDIR="${0%/*}" ;; *) MODDIR="." ;; esac
 MODDIR="${ML_MODDIR:-$MODDIR}"
+# PATH 硬化：service 上下文 PATH 可能极简，裸命令（getprop/iptables 等）会找不到
+PATH="/system/bin:/system/xbin:/vendor/bin:/sbin:/data/adb/ksu/bin:/data/adb/magisk:$PATH"
+export PATH
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 ENGINE="$MODDIR/young_hosts"
 CHAIN="NET_DNS_Q"
@@ -53,7 +56,10 @@ lock_busy() { # waited_seconds
 flock_usable() {
     command -v flock >/dev/null 2>&1 || return 1
     # 探活：在无人持有的探活文件上试 -n，失败说明 flock 实现不可用
-    ( exec 7>>"$DATA/.flock.probe" 2>/dev/null && flock -n 7 2>/dev/null ) 
+    ( exec 7>>"$DATA/.flock.probe.$$" 2>/dev/null && flock -n 7 2>/dev/null )
+    probe_rc=$?
+    rm -f "$DATA/.flock.probe.$$" 2>/dev/null
+    return $probe_rc
 }
 # _lock_acquire KIND FD LOCKFILE TIMEOUT LABEL -> 0 成功 1 超时
 _lock_acquire() {
@@ -176,7 +182,7 @@ queue_num() {
     if bq=$(bound_queue); then echo "$bq"; return; fi
     v=$(cfg_get queue 42137)
     case "$v" in ''|*[!0-9]*) echo 42137; return ;; esac
-    if [ "$v" -ge 0 ] && [ "$v" -le 65535 ]; then echo "$v"; else echo 42137; fi
+    if [ "$v" -ge 1 ] && [ "$v" -le 65535 ]; then echo "$v"; else echo 42137; fi
 }
 json_escape() {
     printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037\177' | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g'
@@ -211,28 +217,29 @@ resolve_uids() {
 # ---------- iptables：逐栈逐条校验（P1-4）、DoT 开关（P1-14） ----------
 stack_active() {
     command -v "$1" >/dev/null 2>&1 || return 1
-    "$1" -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null || return 1
-    "$1" -t mangle -S "$CHAIN" 2>/dev/null | grep -q 'NFQUEUE'
+    "$1" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null || return 1
+    "$1" -w 5 -t mangle -S "$CHAIN" 2>/dev/null | grep -q 'NFQUEUE'
 }
 ipt_remove() {
+    rm -f "$DATA/.quic_cache" 2>/dev/null
     rc=0
     for cmd in "$IPT" "$IP6T"; do
         command -v "$cmd" >/dev/null 2>&1 || continue
         i=0
-        while "$cmd" -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; do
-            "$cmd" -t mangle -D OUTPUT -j "$CHAIN" 2>/dev/null || break
+        while "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; do
+            "$cmd" -w 5 -t mangle -D OUTPUT -j "$CHAIN" 2>/dev/null || break
             i=$((i+1)); [ $i -ge 10 ] && break
         done
-        "$cmd" -t mangle -F "$CHAIN" 2>/dev/null
-        "$cmd" -t mangle -X "$CHAIN" 2>/dev/null
-        if "$cmd" -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; then rc=1; fi
+        "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null
+        "$cmd" -w 5 -t mangle -X "$CHAIN" 2>/dev/null
+        if "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; then rc=1; fi
     done
     return $rc
 }
 # rule_op op cmd proto dport uid target extra(已校验的固定字符串)
 rule_op() {
     op="$1"; cmd="$2"; proto="$3"; dport="$4"; uid="$5"; target="$6"; extra="$7"
-    set -- -t mangle "$op" "$CHAIN"
+    set -- -w 5 -t mangle "$op" "$CHAIN"
     [ -n "$proto" ] && set -- "$@" -p "$proto" --dport "$dport"
     [ -n "$uid" ] && set -- "$@" -m owner --uid-owner "$uid"
     # shellcheck disable=SC2086
@@ -252,7 +259,7 @@ apply_stack() { # cmd -> 0 全条校验通过
     dot=$(cfg_bool block_dot 0)
     q=$(queue_num)
     nfq="--queue-num $q --queue-bypass"
-    "$cmd" -t mangle -N "$CHAIN" 2>/dev/null || "$cmd" -t mangle -F "$CHAIN" 2>/dev/null || return 1
+    "$cmd" -w 5 -t mangle -N "$CHAIN" 2>/dev/null || "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null || return 1
     STACK_OK=1
     if [ "$scope" = "apps" ]; then
         for uid in $(resolve_uids "$DATA/block_apps.txt"); do
@@ -278,29 +285,52 @@ apply_stack() { # cmd -> 0 全条校验通过
         add_rule "$cmd" udp 53 "" NFQUEUE "$nfq"
         add_rule "$cmd" tcp 53 "" NFQUEUE "$nfq"
     fi
-    if ! "$cmd" -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; then
-        "$cmd" -t mangle -A OUTPUT -j "$CHAIN" 2>/dev/null || STACK_OK=0
+    if ! "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; then
+        "$cmd" -w 5 -t mangle -A OUTPUT -j "$CHAIN" 2>/dev/null || STACK_OK=0
     fi
-    "$cmd" -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null || STACK_OK=0
-    [ "$STACK_OK" = "1" ]
+    "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null || STACK_OK=0
+    if [ "$STACK_OK" != "1" ]; then
+        # 单栈失败回滚该栈：不留部分 DROP 规则冒充未拦截
+        i=0
+        while "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; do
+            "$cmd" -w 5 -t mangle -D OUTPUT -j "$CHAIN" 2>/dev/null || break
+            i=$((i+1)); [ $i -ge 10 ] && break
+        done
+        "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null
+        "$cmd" -w 5 -t mangle -X "$CHAIN" 2>/dev/null
+        return 1
+    fi
+    return 0
 }
 IPT4_OK=0; IPT6_OK=0
 ipt_apply() {
+    rm -f "$DATA/.quic_cache" 2>/dev/null
     ipt_remove
     IPT4_OK=0; IPT6_OK=0
     apply_stack "$IPT" && IPT4_OK=1
     apply_stack "$IP6T" && IPT6_OK=1
     [ "$IPT4_OK" = "1" ] || [ "$IPT6_OK" = "1" ]
 }
-quic_dropped() { # P1-15：解析 iptables 计数器，失败为 0
+quic_dropped() { # P1-15：解析 iptables 计数器，失败为 0；v1.5 缓存 10 秒防 status 慢
+    cache="$DATA/.quic_cache"
+    now=$(date +%s)
+    if [ -f "$cache" ]; then
+        read -r c_ts c_val < "$cache" 2>/dev/null
+        case "$c_ts" in ''|*[!0-9]*) c_ts=0 ;; esac
+        case "$c_val" in ''|*[!0-9]*) c_val="" ;; esac
+        if [ -n "$c_val" ] && [ $((now - c_ts)) -lt 10 ] && [ $((now - c_ts)) -ge 0 ]; then
+            echo "$c_val"; return
+        fi
+    fi
     total=0
     for cmd in "$IPT" "$IP6T"; do
         command -v "$cmd" >/dev/null 2>&1 || continue
-        n=$("$cmd" -t mangle -L "$CHAIN" -v -n -x 2>/dev/null | \
+        n=$("$cmd" -w 5 -t mangle -L "$CHAIN" -v -n -x 2>/dev/null | \
             awk '$3=="DROP" && /dpt:443/ {s+=$1} END {print s+0}')
         case "$n" in ''|*[!0-9]*) n=0 ;; esac
         total=$((total + n))
     done
+    printf '%s %s\n' "$now" "$total" > "$cache" 2>/dev/null
     echo "$total"
 }
 count_black() {
@@ -388,7 +418,19 @@ ensure_defaults() {
     # 曾因初始化加锁与写操作同报"另一操作进行中"）；写命令在分发处
     # 已持主锁，同步路径的替换在 update_rules 内持主锁。初始化本身
     # 幂等（只补缺失文件/键），并发执行结果一致。
+    # v1.5 快速路径：关键文件齐全时跳过逐键 grep（status 每次都跑
+    # 十余次 grep+cmp 是点击延迟来源之一）。customize 升级时会删标记
+    # 强制全量迁移检查；标记缺失或文件缺失才走完整初始化。
+    if [ -f "$DATA/.defaults_ok" ] && [ -f "$DATA/config.conf" ] && \
+       [ -f "$DATA/rules.txt" ] && [ -f "$DATA/rules_light.txt" ] && \
+       [ -f "$DATA/rules_full.txt" ] && [ -f "$DATA/custom_rules.txt" ] && \
+       [ -f "$DATA/allow_apps.txt" ] && [ -f "$DATA/block_apps.txt" ] && \
+       [ -f "$DATA/sources.conf" ] && \
+       [ "$(grep -cE '^(update_network|autostart|profile)=' "$DATA/config.conf" 2>/dev/null)" -ge 3 ]; then
+        return 0
+    fi
     ensure_defaults_inner
+    [ -f "$DATA/config.conf" ] && : > "$DATA/.defaults_ok" 2>/dev/null
 }
 state_raw() {
     grep -E "^$1=" "$DATA/runtime.state" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r\000-\010\013\014\016-\037\177' | head -c 512
@@ -460,6 +502,12 @@ meta_state() { # ready|generating|stale|none
 }
 meta_trigger() {
     [ "${ML_NO_AUTOGEN:-}" = "1" ] && return 0
+    # 失败退避：10 分钟内不重复 spawn app_process 费电卡界面
+    if [ -f "$DATA/.meta_failed" ]; then
+        read -r f_ts f_rest < "$DATA/.meta_failed" 2>/dev/null
+        case "$f_ts" in ''|*[!0-9]*) f_ts=0 ;; esac
+        [ $(( $(date +%s) - f_ts )) -lt 600 ] && return 0
+    fi
     st=$(meta_state)
     [ "$st" = "ready" ] || [ "$st" = "generating" ] && return 0
     ( sh "$MODDIR/ctl.sh" gen-apps-meta >/dev/null 2>&1 </dev/null & ) 2>/dev/null
@@ -469,10 +517,17 @@ cmd_gen_apps_meta() {
     ensure_defaults
     lockdir="$DATA/.meta.lock.d"
     if ! mkdir "$lockdir" 2>/dev/null; then
-        # 已有生成在跑（或陈旧锁）：持有者活着就退出，死了回收
+        # 已有生成在跑（或陈旧锁）：owner 未写完给宽限期，不当陈旧删
+        # （删赢家锁会双跑嵌套目录）；持有者活着退出，死了回收。
         read -r m_pid m_rest < "$lockdir/owner" 2>/dev/null
         case "$m_pid" in
-            ''|*[!0-9]*) rm -rf "$lockdir" ;;
+            ''|*[!0-9]*)
+                lock_mtime=$(stat -c %Y "$lockdir" 2>/dev/null)
+                case "$lock_mtime" in ''|*[!0-9]*) lock_mtime=0 ;; esac
+                if [ $(( $(date +%s) - lock_mtime )) -lt 10 ]; then
+                    echo '{"ok":true,"skipped":"generating"}'; return 0
+                fi
+                rm -rf "$lockdir" ;;
             *) kill -0 "$m_pid" 2>/dev/null && { echo '{"ok":true,"skipped":"generating"}'; return 0; }
                rm -rf "$lockdir" ;;
         esac
@@ -484,16 +539,37 @@ cmd_gen_apps_meta() {
     rm -rf "$tmpdir"; mkdir -p "$tmpdir/icons" 2>/dev/null
     app_process_bin="${ML_APP_PROCESS:-app_process}"
     rc=1
+    # v1.5：补齐 app_process 必需环境（ksud/manager shell 常缺
+    # ANDROID_ROOT/ANDROID_DATA，缺了 app_process 直接失败零产出），
+    # 输出留档 meta.log 供诊断区查看，不再丢弃。
+    printf '[%s] gen-apps-meta dex=%s bin=%s\n' \
+        "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" \
+        "$([ -f "$MODDIR/appmeta.dex" ] && echo ok || echo missing)" \
+        "$(command -v "$app_process_bin" 2>/dev/null || echo missing)" \
+        >> "$DATA/meta.log" 2>/dev/null
     if [ -f "$MODDIR/appmeta.dex" ] && command -v "$app_process_bin" >/dev/null 2>&1; then
         if command -v timeout >/dev/null 2>&1; then
+            ANDROID_ROOT=/system ANDROID_DATA=/data \
+            ANDROID_STORAGE=/storage EXTERNAL_STORAGE=/sdcard \
             CLASSPATH="$MODDIR/appmeta.dex" timeout 120 "$app_process_bin" \
-                /system/bin mlmeta.AppMeta "$tmpdir" >/dev/null 2>&1
+                /system/bin mlmeta.AppMeta "$tmpdir" >> "$DATA/meta.log" 2>&1
             rc=$?
         else
+            ANDROID_ROOT=/system ANDROID_DATA=/data \
+            ANDROID_STORAGE=/storage EXTERNAL_STORAGE=/sdcard \
             CLASSPATH="$MODDIR/appmeta.dex" "$app_process_bin" \
-                /system/bin mlmeta.AppMeta "$tmpdir" >/dev/null 2>&1
+                /system/bin mlmeta.AppMeta "$tmpdir" >> "$DATA/meta.log" 2>&1
             rc=$?
         fi
+    fi
+    printf '[%s] gen-apps-meta rc=%s\n' \
+        "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" "$rc" >> "$DATA/meta.log" 2>/dev/null
+    # meta.log 只留尾部约 8KB
+    msize=$(wc -c < "$DATA/meta.log" 2>/dev/null | tr -d ' ')
+    case "$msize" in ''|*[!0-9]*) msize=0 ;; esac
+    if [ "$msize" -gt 8192 ]; then
+        tail -c 4096 "$DATA/meta.log" > "$DATA/meta.log.tmp" 2>/dev/null \
+            && mv -f "$DATA/meta.log.tmp" "$DATA/meta.log" 2>/dev/null
     fi
     if [ $rc -eq 0 ] && [ -s "$tmpdir/apps_meta.tsv" ]; then
         printf '%s' "$key_before" > "$tmpdir/meta.key"
@@ -502,12 +578,14 @@ cmd_gen_apps_meta() {
         if mv -f "$tmpdir" "$META_DIR" 2>/dev/null; then
             rm -rf "$META_DIR.old"
             rm -rf "$lockdir"
+            rm -f "$DATA/.meta_failed"
             echo '{"ok":true,"meta_state":"ready"}'
             return 0
         fi
         [ -d "$META_DIR.old" ] && mv -f "$META_DIR.old" "$META_DIR" 2>/dev/null
     fi
     rm -rf "$tmpdir" "$lockdir"
+    printf '%s\n' "$(date +%s)" > "$DATA/.meta_failed" 2>/dev/null
     echo '{"ok":false,"error":"应用名称/图标生成失败，已保留旧缓存"}'
     return 1
 }
@@ -552,7 +630,7 @@ cmd_status() {
     if [ -n "$pid" ]; then
         before=$(cat "$DATA/runtime.state" 2>/dev/null)
         kill -USR1 "$pid" 2>/dev/null
-        i=0; while [ $i -lt 6 ]; do
+        i=0; while [ $i -lt 4 ]; do
             sleep 0.05 2>/dev/null || sleep_tick; i=$((i+1))
             after=$(cat "$DATA/runtime.state" 2>/dev/null)
             [ "$after" != "$before" ] && break
@@ -583,6 +661,19 @@ cmd_status() {
     fi
     ipv4_active=false; stack_active "$IPT" && ipv4_active=true
     ipv6_active=false; stack_active "$IP6T" && ipv6_active=true
+    if [ -z "$pid" ] && { [ "$ipv4_active" = "true" ] || [ "$ipv6_active" = "true" ]; }; then
+        # 引擎已死但链残留（OOM/kill -9）：QUIC/DoT DROP 无人清理会
+        # 永久生效。非阻塞抢主锁，抢到且复查引擎仍死才清链，
+        # 抢不到说明有操作进行中，本次跳过不阻塞 status。
+        if lock_acquire_main "清理残留链" 0; then
+            if [ -z "$(daemon_pid)" ]; then
+                ipt_remove
+                ipv4_active=false; stack_active "$IPT" && ipv4_active=true
+                ipv6_active=false; stack_active "$IP6T" && ipv6_active=true
+            fi
+            lock_release_main
+        fi
+    fi
     forge_ok=false; forge4=false; forge6=false; load_error=0; load_error_msg=""; top=""
     if [ -n "$pid" ]; then
         [ "$(state_raw forge_ok)" = "1" ] && forge_ok=true
@@ -610,32 +701,65 @@ cmd_status() {
         "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes)" \
         "$(cfg_bool autostart 1)"
 }
+launch_engine() {
+    rm -f "$DATA/daemon.ready"
+    # 8>&- 9>&-：守护进程不能继承锁 fd，否则锁永不释放
+    # v1.5：引擎 stderr 留档 engine.log（诊断区可见），不再丢弃无据可查
+    printf '[%s] start engine\n' "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" \
+        >> "$DATA/engine.log" 2>/dev/null
+    esize=$(wc -c < "$DATA/engine.log" 2>/dev/null | tr -d ' ')
+    case "$esize" in ''|*[!0-9]*) esize=0 ;; esac
+    if [ "$esize" -gt 8192 ]; then
+        tail -c 4096 "$DATA/engine.log" > "$DATA/engine.log.tmp" 2>/dev/null \
+            && mv -f "$DATA/engine.log.tmp" "$DATA/engine.log" 2>/dev/null
+    fi
+    "$ENGINE" --daemon --data-dir "$DATA" --daemonize 8>&- 9>&- \
+        >> "$DATA/engine.log" 2>&1
+}
+wait_ready() { # timeout_s -> 0 ready
+    deadline=$(( $(date +%s) + $1 ))
+    while :; do
+        pid=$(daemon_pid)
+        if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
+            rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
+            case "$rpid" in
+                ''|*[!0-9]*) return 0 ;;
+                *) [ "$rpid" = "$pid" ] && return 0 ;;
+            esac
+        fi
+        [ "$(date +%s)" -ge "$deadline" ] && return 1
+        sleep_tick
+    done
+}
 cmd_start() {
     ensure_defaults
     chmod 755 "$ENGINE" 2>/dev/null
     pid=$(daemon_pid)
     started_here=0
+    if [ -n "$pid" ] && ! wait_ready 3; then
+        # 引擎活着但长期无 ready（假死/ready 被删/升级未重启）：
+        # 身份已由 daemon_pid 校验，TERM->KILL 后重启自愈，
+        # 不再等满超时拆链报失败、重试永远修不好。
+        printf '[%s] engine pid %s alive but not ready, restarting\n' \
+            "$(date '+%m-%d %H:%M:%S' 2>/dev/null)" "$pid" >> "$DATA/engine.log" 2>/dev/null
+        kill "$pid" 2>/dev/null
+        i=0; while [ -n "$(daemon_pid)" ] && [ $i -lt 30 ]; do sleep_tick; i=$((i+1)); done
+        if [ -n "$(daemon_pid)" ]; then
+            kill -9 "$(daemon_pid)" 2>/dev/null
+            i=0; while [ -n "$(daemon_pid)" ] && [ $i -lt 20 ]; do sleep_tick; i=$((i+1)); done
+        fi
+        pid=$(daemon_pid)
+    fi
     if [ -z "$pid" ]; then
-        rm -f "$DATA/daemon.ready"
-        # 8>&- 9>&-：守护进程不能继承锁 fd，否则锁永不释放
-        "$ENGINE" --daemon --data-dir "$DATA" --daemonize 8>&- 9>&- 2>/dev/null
+        launch_engine
         started_here=1
     fi
     # P1-9：等 daemon.ready 才算启动成功，超时明确失败并清理 iptables
     timeout_s="${ML_READY_TIMEOUT:-8}"
     case "$timeout_s" in ''|*[!0-9]*) timeout_s=8 ;; esac
-    deadline=$(( $(date +%s) + timeout_s ))
     ready=0
-    while :; do
-        pid=$(daemon_pid)
-        if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
-            rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
-            case "$rpid" in ''|*[!0-9]*) ready=1 ;; *) [ "$rpid" = "$pid" ] && ready=1 ;; esac
-            [ "$ready" = "1" ] && break
-        fi
-        [ "$(date +%s)" -ge "$deadline" ] && break
-        sleep_tick
-    done
+    wait_ready "$timeout_s" && ready=1
+    pid=$(daemon_pid)
     if [ "$ready" != "1" ]; then
         ipt_remove
         if [ "$started_here" = "1" ] && [ -n "$pid" ]; then
@@ -717,7 +841,7 @@ validate_rules_file() {
             if (line ~ /^(0\.0\.0\.0|127\.0\.0\.1|::1?)[[:space:]]+[A-Za-z0-9._-]+([[:space:]]+[A-Za-z0-9._-]+)*([[:space:]]+#.*)?$/) next
             sub(/^@@/, "", line); sub(/^\|\|/, "", line)
             sub(/[\^$].*$/, "", line)
-            if (line ~ /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+\.?$/) next
+            if (line ~ /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+\.?$/) next
             bad++
         }
         END { print bad+0 }
@@ -774,10 +898,68 @@ cmd_get_log() {
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
 }
 
+cmd_diag() {
+    # v1.5 诊断区数据源：自启/引擎/meta 日志尾部 + 关键状态，
+    # Young 截图即可定位自启与图标问题，不用再盲试。
+    ensure_defaults
+    tail_b64() {
+        if [ -f "$1" ]; then tail -c 4096 "$1" 2>/dev/null | base64 | tr -d '\n'
+        else printf ''; fi
+    }
+    pid=$(daemon_pid)
+    icons_count=0
+    if [ -d "$META_DIR/icons" ]; then
+        icons_count=$(ls "$META_DIR/icons" 2>/dev/null | grep -c '\.png$')
+        case "$icons_count" in ''|*[!0-9]*) icons_count=0 ;; esac
+    fi
+    meta_lines=0
+    if [ -f "$META_DIR/apps_meta.tsv" ]; then
+        meta_lines=$(grep -c . "$META_DIR/apps_meta.tsv" 2>/dev/null)
+        case "$meta_lines" in ''|*[!0-9]*) meta_lines=0 ;; esac
+    fi
+    boot_completed=$(getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')
+    tools=""
+    for t in curl wget busybox flock setsid timeout iptables ip6tables app_process getprop; do
+        if command -v "$t" >/dev/null 2>&1; then tools="$tools $t=有"
+        else tools="$tools $t=无"; fi
+    done
+    ready_ok=false
+    if [ -n "$pid" ] && [ -f "$DATA/daemon.ready" ]; then
+        rpid=$(cat "$DATA/daemon.ready" 2>/dev/null | tr -d ' \r\n')
+        case "$rpid" in ''|*[!0-9]*) ready_ok=true ;; *) [ "$rpid" = "$pid" ] && ready_ok=true ;; esac
+    fi
+    case "$boot_completed" in 0|1) ;; *) boot_completed="?" ;; esac
+    version=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')
+    version=$(trim "$version")
+    echo "$version" | grep -Eq '^v[0-9]+(\.[0-9]+)*$' || version="unknown"
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s"}\n' \
+        "$(json_escape "$version")" \
+        "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
+        "$ready_ok" \
+        "$(cfg_bool autostart 1)" \
+        "$([ -f "$DATA/.autostart_off" ] && echo true || echo false)" \
+        "$boot_completed" "$(profile_get)" \
+        "$(cfg_enum scope global global apps)" \
+        "$(meta_state)" "$meta_lines" "$icons_count" "$(json_escape "$tools")" \
+        "$(tail_b64 "$DATA/service.log")" \
+        "$(tail_b64 "$DATA/engine.log")" \
+        "$(tail_b64 "$DATA/meta.log")"
+}
+
+# 配置已落盘但立即重载失败：如实报 warning，不假装没改成
+# （WebUI 回滚界面会误导用户以为重启也不生效）
+reload_or_warn() {
+    out=$(cmd_reload)
+    case "$out" in
+        *'"ok":true'*) printf '%s\n' "$out" ;;
+        *) echo '{"ok":true,"saved":true,"warning":"已保存，但立即生效失败，重启引擎后生效"}' ;;
+    esac
+}
+
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto|get-icon|gen-apps-meta|diag) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -787,6 +969,7 @@ trap 'lock_release_main' EXIT
 
 case "$1" in
     status) cmd_status ;;
+    diag) cmd_diag ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
     reload) cmd_reload ;;
@@ -824,31 +1007,34 @@ case "$1" in
     set-profile)
         ensure_defaults
         case "$2" in
-            light|full) ensure_defaults; oldp=$(profile_get); cfg_set profile "$2"; if ! activate_profile; then cfg_set profile "$oldp"; echo '{"ok":false,"error":"档位规则文件缺失"}'; exit 1; fi; cmd_reload ;;
+            light|full) ensure_defaults; oldp=$(profile_get); cfg_set profile "$2"; if ! activate_profile; then cfg_set profile "$oldp"; echo '{"ok":false,"error":"档位规则文件缺失"}'; exit 1; fi; reload_or_warn ;;
             *) echo '{"ok":false,"error":"bad profile"}'; exit 1 ;;
         esac
         ;;
     set-scope)
-        case "$2" in global|apps) ensure_defaults; cfg_set scope "$2"; cmd_reload ;; *) echo '{"ok":false,"error":"bad scope"}'; exit 1 ;; esac
+        case "$2" in global|apps) ensure_defaults; cfg_set scope "$2"; reload_or_warn ;; *) echo '{"ok":false,"error":"bad scope"}'; exit 1 ;; esac
         ;;
     set-quic)
-        case "$2" in 0|1) ensure_defaults; cfg_set block_quic "$2"; cmd_reload ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in 0|1) ensure_defaults; cfg_set block_quic "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-dot)
-        case "$2" in 0|1) ensure_defaults; cfg_set block_dot "$2"; cmd_reload ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in 0|1) ensure_defaults; cfg_set block_dot "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-tcp-strict)
-        case "$2" in 0|1) ensure_defaults; cfg_set tcp_strict "$2"; cmd_reload ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in 0|1) ensure_defaults; cfg_set tcp_strict "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-log)
-        case "$2" in 0|1) ensure_defaults; cfg_set log "$2"; cmd_reload ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in 0|1) ensure_defaults; cfg_set log "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     set-response)
-        case "$2" in zero|nxdomain) ensure_defaults; cfg_set response "$2"; cmd_reload ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in zero|nxdomain) ensure_defaults; cfg_set response "$2"; reload_or_warn ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     check-domain) cmd_check_domain "$2" ;;
     get-log) cmd_get_log ;;
-    clear-log) rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"; echo '{"ok":true}' ;;
+    clear-log)
+        rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"
+        pid=$(daemon_pid); [ -n "$pid" ] && kill -HUP "$pid" 2>/dev/null
+        echo '{"ok":true}' ;;
     get-app-lists)
         # 只返回放行/拦截名单（快）：应用名/图标由 WebUI 原生 API 取
         ensure_defaults
@@ -958,10 +1144,16 @@ case "$1" in
         if [ "$bad" != "0" ]; then rm -f "$tmp"; echo '{"ok":false,"error":"包名格式错误"}'; exit 1; fi
         grep -E '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$' "$tmp" | sort -u > "$target.tmp" || true
         mv -f "$target.tmp" "$target"; rm -f "$tmp"
-        cmd_reload
+        "$ENGINE" --fsync "$target" "$DATA" 2>/dev/null
+        reload_or_warn
         ;;
     get-custom)
         ensure_defaults
+        sz=$(wc -c < "$DATA/custom_rules.txt" 2>/dev/null | tr -d ' ')
+        case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+        if [ "$sz" -gt 98304 ]; then
+            echo '{"ok":false,"error":"自定义规则文件过大（>96KB），请精简后重试"}'; exit 1
+        fi
         printf '{"custom":"%s"}\n' "$(base64 < "$DATA/custom_rules.txt" | tr -d '\n')"
         ;;
     set-custom)
@@ -971,12 +1163,17 @@ case "$1" in
         if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大（上限96KB）或解码失败"}'; exit 1; fi
         bad=$(validate_rules_file "$tmp")
         if [ "$bad" != "0" ]; then rm -f "$tmp"; printf '{"ok":false,"error":"有 %s 行格式错误，未保存"}\n' "$bad"; exit 1; fi
-        cp -f "$DATA/custom_rules.txt" "$DATA/custom_rules.txt.bak" 2>/dev/null
         mv -f "$tmp" "$DATA/custom_rules.txt"
-        cmd_reload
+        "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
+        reload_or_warn
         ;;
     get-sources)
         ensure_defaults
+        sz=$(wc -c < "$DATA/sources.conf" 2>/dev/null | tr -d ' ')
+        case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+        if [ "$sz" -gt 98304 ]; then
+            echo '{"ok":false,"error":"更新源文件过大（>96KB），请精简后重试"}'; exit 1
+        fi
         printf '{"sources":"%s"}\n' "$(base64 < "$DATA/sources.conf" | tr -d '\n')"
         ;;
     set-sources)

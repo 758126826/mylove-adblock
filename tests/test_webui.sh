@@ -24,10 +24,16 @@ window.ksu = {exec: async cmd => {
   await new Promise(r => setTimeout(r, delay));
   if (window.__failDot && cmd.includes(' set-dot')) return {errno:1, stdout: JSON.stringify({ok:false, error:"模拟失败"})};
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
-    running:!!window.__running, ready:!!window.__running, version:"v1.4", autostart:1, black:13209, white:0, queries:0,
+    running:!!window.__running, ready:!!window.__running, version:"v1.5", autostart:1, black:13209, white:0, queries:0,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
     allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0,
     tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
+  if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v1.5",
+    running:true, pid:123, ready:true, autostart:1, autostart_off_marker:false,
+    boot_completed:"1", profile:"light", scope:"global", meta_state:"ready",
+    meta_lines:3, meta_icons:1,
+    service_log:btoa(unescape(encodeURIComponent("[13:00:00] service.sh ok autostart"))),
+    engine_log:btoa(""), meta_log:btoa("")})};
   if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
     {allow:["com.example.chat"], block:[]})};
   if (cmd.includes(' get-icon')) return {errno:0, stdout: JSON.stringify(
@@ -53,10 +59,17 @@ window.ksu = {exec: async cmd => {
     return {errno:0, stdout: JSON.stringify({ok:true, changed:true})}; }
   return {errno:0, stdout: JSON.stringify({ok:true})};
 }};
-window.ksu.listPackages = t => ["com.example.chat", "com.android.systemui", "com.example.noicon"];
-window.ksu.getPackagesInfo = names => names.map(n => ({
-  packageName:n, isSystem:n.includes("systemui"), uid:10001,
-  appLabel:{"com.example.chat":"聊天应用","com.android.systemui":"系统界面"}[n] || ""}));
+/* 官方桥签名：listPackages 返回 JSON 字符串，
+   getPackagesInfo 收 JSON 字符串、返回 JSON 字符串（v1.3 根因回归） */
+window.ksu.listPackages = t => JSON.stringify(
+  ["com.example.chat", "com.android.settings", "com.android.dialer", "com.example.noicon"]);
+window.ksu.getPackagesInfo = json => {
+  const names = JSON.parse(json);
+  return JSON.stringify(names.map(n => ({
+    packageName:n, isSystem:n.startsWith("com.android."), uid:10001,
+    appLabel:{"com.example.chat":"聊天应用","com.android.settings":"设置",
+              "com.android.dialer":"电话"}[n] || ""})));
+};
 window.addEventListener('error', e => { document.title = 'JSERR:' + e.message; });
 </script>'''
 s = s.replace('<script>\n"use strict";', fake + '<script>\n"use strict";', 1)
@@ -70,13 +83,14 @@ setTimeout(async () => {
   // 三页切换
   document.querySelector('[data-page="apps"]').click(); await sleep(50);
   out.push('appsInstant=' + active('#page-apps'));
-  await waitFor(() => document.querySelector('#appList').innerHTML.includes('data:image/png'));
+  await waitFor(() => document.querySelector('#appList').innerHTML.includes('ksu://icon/'));
   await sleep(300);
   out.push('apps=' + active('#page-apps'));
   const listHtml = document.querySelector('#appList').innerHTML;
   out.push('labelShown=' + (listHtml.includes('聊天应用') && listHtml.includes('设置') && listHtml.includes('电话')));
   out.push('pkgShown=' + listHtml.includes('com.example.chat'));
-  out.push('iconSrc=' + listHtml.includes('data:image/png;base64'));
+  renderApps();
+  out.push('iconSrc=' + document.querySelector('#appList').innerHTML.includes('ksu://icon/com.android.settings'));
   out.push('iconFallback=' + listHtml.includes('icon-fallback'));
   const search = document.querySelector('#appSearch');
   search.value = '聊天'; search.dispatchEvent(new Event('input')); await sleep(300);
@@ -174,6 +188,13 @@ setTimeout(async () => {
   window.__failDot = false;
   // 自启开关存在且默认开
   out.push('autostartSwitch=' + (document.querySelector('#swAutostart') && document.querySelector('#swAutostart').checked === true));
+  // 诊断区：API 路径/包数/设置名称/service.log
+  document.querySelector('[data-page="settings"]').click(); await sleep(600);
+  const diagText = document.querySelector('#diagView').textContent;
+  out.push('diagApi=' + (diagText.includes('应用 API 路径') && diagText.includes('设置名称=设置')));
+  out.push('diagServiceLog=' + diagText.includes('autostart'));
+  out.push('diagAutostart=' + diagText.includes('开机自启: 开'));
+  document.querySelector('[data-page="home"]').click(); await sleep(200);
   // 慢状态请求期间导航立即切换
   window.__slowStatus = true;
   document.querySelector('#btnRetry').click(); await sleep(200);
@@ -191,7 +212,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

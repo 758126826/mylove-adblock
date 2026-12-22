@@ -69,6 +69,10 @@ cat > "$T/fake_ipt_impl.sh" <<'IPTEOF'
 #!/bin/sh
 echo "$@" >> "$IPT_LOG"
 touch "$IPT_STATE"
+# 剥掉 -w N（xtables 锁等待）
+while [ $# -gt 0 ]; do
+  case "$1" in -w) shift 2 ;; *) break ;; esac
+done
 args="$*"
 case "$args" in
   "-t mangle -N "*)
@@ -123,7 +127,7 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v1.4' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v1.5' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
@@ -134,7 +138,7 @@ mkdir -p "$T/srv"
 printf '||server-ads.example.com^\n@@||safe.example.com^\n0.0.0.0 hosts-ads.example.net\nplain.example.org\n' > "$T/srv/rules.txt"
 gzip -9 -kf "$T/srv/rules.txt"
 SHA=$(sha256sum "$T/srv/rules.txt.gz" | awk '{print $1}')
-printf '{"version":"t","rules_file":"rules.txt.gz","sha256":"%s","black":13212,"white":1}\n' "$SHA" > "$T/srv/manifest.json"
+printf '{"version":"t","updated":1797911607,"rules_file":"rules.txt.gz","sha256":"%s","black":13212,"white":1}\n' "$SHA" > "$T/srv/manifest.json"
 printf 'VALIDSIG\n' > "$T/srv/manifest.json.sig"
 printf 'ecs|file://%s/srv/manifest.json|manifest\n' "$T" > "$DATA/sources.conf"
 cp "$DATA/rules_light.txt" "$T/light.before"
@@ -453,18 +457,32 @@ cp "$MOD/service.sh" "$MOD/ctl.sh" "$MOD/update_rules.sh" "$MOD/sources.conf" \
 printf '#!/bin/sh\necho 1\n' > "$T/bin/getprop"; chmod +x "$T/bin/getprop"
 PATH="$T/bin:$PATH" ML_MODDIR="$T/svcmod" timeout 20 sh "$T/svcmod/service.sh"
 [ $? -eq 0 ] || fail "service rc"
-out=$(timeout 10 sh "$MOD/ctl.sh" status)
+# v1.5 分离 worker：轮询等自启完成，入口日志必须先有
+i=0; out=""
+while [ $i -lt 50 ]; do
+  out=$(timeout 10 sh "$MOD/ctl.sh" status)
+  case "$out" in *'"running":true'*) break ;; esac
+  sleep 0.2; i=$((i+1))
+done
 pycheck "$out" "d['running']==True"
+grep -q 'service.sh 已执行' "$DATA/service.log" || fail "service entry log missing"
+grep -q 'boot_completed=1' "$DATA/service.log" || fail "service boot log missing"
 timeout 15 sh "$MOD/ctl.sh" stop >/dev/null
 mkdir -p "$T/bin0" "$T/data2"
 printf '#!/bin/sh\necho 0\n' > "$T/bin0/getprop"; chmod +x "$T/bin0/getprop"
-start_ts=$(date +%s)
 PATH="$T/bin0:$PATH" ML_MODDIR="$T/svcmod" ML_DATA="$T/data2" ML_BOOT_TIMEOUT=2 \
   timeout 20 sh "$T/svcmod/service.sh"; rc=$?
-elapsed=$(( $(date +%s) - start_ts ))
-[ $rc -eq 0 ] && [ ! -f "$T/data2/daemon.pid" ] || fail "service timeout should not start"
-[ $elapsed -ge 2 ] && [ $elapsed -lt 10 ] || fail "service timeout elapsed ${elapsed}s"
-ok "service 开机启动 + 超时放弃启动（${elapsed}s）"
+[ $rc -eq 0 ] || fail "service timeout rc"
+# worker 后台等待超时：轮询日志出现放弃记录，且引擎未启动
+i=0
+while [ $i -lt 50 ]; do
+  grep -q '等待超时' "$T/data2/service.log" 2>/dev/null && break
+  sleep 0.2; i=$((i+1))
+done
+grep -q 'service.sh 已执行' "$T/data2/service.log" || fail "service timeout entry log"
+grep -q '等待超时' "$T/data2/service.log" || fail "service timeout log missing"
+[ ! -f "$T/data2/daemon.pid" ] || fail "service timeout should not start"
+ok "service 分离 worker 开机启动 + 超时放弃启动（日志可查）"
 
 # ---- customize：架构拒绝 + 升级迁移 ----
 mkdir -p "$T/custmod" "$T/custdata"
@@ -491,7 +509,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v1.4' || fail "customize banner: $out"
+echo "$out" | grep -q 'v1.5' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -719,14 +737,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v1.4' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=6' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v1.5' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=7' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v1.4/versionCode 6、签名注释、无原作者标识"
+ok "v1.5/versionCode 7、签名注释、无原作者标识"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -772,6 +790,41 @@ ok "set-autostart 标记与状态回显"
 # service 自启日志
 grep -q '自启成功' "$DATA/service.log" || fail "service.log autostart success missing"
 ok "service 自启成功写日志可查"
+
+# ---- v1.5 排查修复回归 ----
+# 假死引擎（活着无 ready）start 自愈重启
+FAKE_NO_READY=1 timeout 15 sh "$MOD/ctl.sh" start >/dev/null 2>&1 || true
+# 上面 start 超时已杀掉半启动引擎；手工造假死：起引擎后删 ready
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v15 start for stuck test"
+rm -f "$DATA/daemon.ready"
+out=$(timeout 20 sh "$MOD/ctl.sh" start) || fail "stuck engine self-heal: $out"
+pycheck "$out" "d['ok']==True and d['ready']==True"
+ok "假死引擎 start 自愈重启"
+# 引擎死后残留链 status 自动清理
+epid=$(cat "$DATA/daemon.pid"); kill -9 "$epid" 2>/dev/null; sleep 1
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==False and d['ipv4_active']==False and d['ipv6_active']==False"
+grep -q '^OUTPUT|' "$T/ipt4.state" && fail "residual chain not cleaned"
+ok "引擎死亡残留链 status 自动清理"
+# customize 引擎运行时不删 ready
+timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v15 restart for customize test"
+mkdir -p "$T/custmod3" "$T/bin4"
+cp "$ROOT/module/customize.sh" "$ROOT/module/sources.conf" "$T/custmod3/"
+printf 'newseed.example.com\n' > "$T/custmod3/seed_rules.txt"
+printf '#!/bin/sh\necho "young_hosts 1.5"\n' > "$T/custmod3/young_hosts"; chmod +x "$T/custmod3/young_hosts"
+cp "$ROOT/module/appmeta.dex" "$T/custmod3/" 2>/dev/null || true
+mkdir -p "$T/custmod3/webroot"; : > "$T/custmod3/webroot/index.html"; : > "$T/custmod3/webroot/icon.png"
+printf '#!/bin/sh\necho aarch64\n' > "$T/bin4/uname"; chmod +x "$T/bin4/uname"
+out=$(PATH="$T/bin4:$PATH" MODPATH="$T/custmod3" ML_DATA="$DATA" timeout 10 sh -c \
+  'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
+[ -f "$DATA/daemon.ready" ] || fail "customize deleted ready while engine running: $out"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null
+ok "customize 升级不删运行中引擎 ready"
+
+# ---- v1.5 诊断命令 ----
+out=$(timeout 10 sh "$MOD/ctl.sh" diag)
+pycheck "$out" "d['ok']==True and d['version']=='v1.5' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1"
+ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"

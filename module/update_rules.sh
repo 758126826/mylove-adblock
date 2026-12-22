@@ -11,6 +11,8 @@ case "$0" in */*) MODDIR="${0%/*}" ;; *) MODDIR="." ;; esac
 MODDIR="${ML_MODDIR:-$MODDIR}"
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 ENGINE="$MODDIR/young_hosts"
+PATH="/system/bin:/system/xbin:/vendor/bin:/sbin:/data/adb/ksu/bin:/data/adb/magisk:$PATH"
+export PATH
 mkdir -p "$DATA" 2>/dev/null
 
 # ---------- 并发锁（v1.3 修复真机根因） ----------
@@ -55,7 +57,10 @@ lock_busy() { # waited_seconds
 flock_usable() {
     command -v flock >/dev/null 2>&1 || return 1
     # 探活：在无人持有的探活文件上试 -n，失败说明 flock 实现不可用
-    ( exec 7>>"$DATA/.flock.probe" 2>/dev/null && flock -n 7 2>/dev/null ) 
+    ( exec 7>>"$DATA/.flock.probe.$$" 2>/dev/null && flock -n 7 2>/dev/null )
+    probe_rc=$?
+    rm -f "$DATA/.flock.probe.$$" 2>/dev/null
+    return $probe_rc
 }
 # _lock_acquire KIND FD LOCKFILE TIMEOUT LABEL -> 0 成功 1 超时
 _lock_acquire() {
@@ -236,7 +241,7 @@ count_black() {
 MANIFEST_SHA=""; SEED_SHA=""; MANIFEST_BLACK=0; PACKAGE_BYTES=0; MANIFEST_UPDATED=0; MANIFEST_VERSION=""
 try_manifest() {
     # 返回 0=已下载, 2=清单哈希无变化跳过下载, 1=失败
-    url="$1"
+    url=$(printf '%s' "$1" | sed 's/[?#].*$//')
     manifest="$TMPDIR_U/manifest.json"
     sig="$TMPDIR_U/manifest.json.sig"
     download "$url" "$manifest" 65536 15 || return 1
@@ -256,8 +261,11 @@ try_manifest() {
     MANIFEST_VERSION=$(manifest_field version "$manifest")
     stored_upd=$(grep -E '^updated=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
     case "$stored_upd" in ''|*[!0-9]*) stored_upd=0 ;; esac
-    if [ "$MANIFEST_UPDATED" -gt 0 ] && [ "$MANIFEST_UPDATED" -lt "$stored_upd" ]; then
+    if [ "$stored_upd" -gt 0 ] && [ "$MANIFEST_UPDATED" -lt "$stored_upd" ]; then
         echo "update: 清单版本旧于已安装（重放降级），拒绝该源" >&2; return 1
+    fi
+    if [ "$MANIFEST_UPDATED" -le 0 ]; then
+        echo "update: 清单缺 updated 时间戳，拒绝该源" >&2; return 1
     fi
     case "$rules_file" in ''|*/*|*..*) return 1 ;; esac
     case "$sha" in *[!0-9a-f]*|'') return 1 ;; esac
@@ -267,7 +275,7 @@ try_manifest() {
     stored_seed=$(grep -E '^seed_sha=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
     stored_merged=$(grep -E '^merged_sha=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
     local_merged=$(sha256sum "$DATA/rules_full.txt" 2>/dev/null | awk '{print $1}')
-    if [ "$sha" = "$stored_sha" ] && [ "$seed_sha" = "$stored_seed" ] && [ -s "$DATA/rules_full.txt" ] && { [ -z "$stored_merged" ] || [ "$stored_merged" = "$local_merged" ]; }; then
+    if [ "$sha" = "$stored_sha" ] && [ "$seed_sha" = "$stored_seed" ] && [ -s "$DATA/rules_full.txt" ] && [ -n "$stored_merged" ] && [ "$stored_merged" = "$local_merged" ]; then
         echo "update: 清单哈希无变化，跳过下载规则包"
         return 2
     fi
@@ -380,7 +388,6 @@ yield_if_manual
 if ! lock_acquire_main "同步规则" 30; then
     echo "update: 规则替换等待主锁超时，保留旧规则" >&2; exit 1
 fi
-cp -f "$DATA/rules_full.txt" "$DATA/rules_full.txt.bak" 2>/dev/null
 mv -f "$TMPDIR_U/merged.txt" "$DATA/rules_full.txt" || exit 1
 "$ENGINE" --fsync "$DATA/rules_full.txt" "$DATA" 2>/dev/null
 [ -f "$TMPDIR_U/stats.txt" ] || printf 'final_black=%s\nupdated=%s\n' "$merged_black" "$(date +%s)" > "$TMPDIR_U/stats.txt"

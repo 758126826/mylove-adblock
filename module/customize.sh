@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v1.4"
+ui_print "       My Love 去广告 v1.5"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -22,6 +22,9 @@ esac
 
 chmod 755 "$MODPATH/young_hosts" "$MODPATH/ctl.sh" "$MODPATH/update_rules.sh" \
           "$MODPATH/service.sh" "$MODPATH/uninstall.sh" "$MODPATH/action.sh" 2>/dev/null
+chmod 644 "$MODPATH/module.prop" "$MODPATH/seed_rules.txt" "$MODPATH/sources.conf" \
+          "$MODPATH/appmeta.dex" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
+chmod 755 "$MODPATH/webroot" 2>/dev/null
 
 if ! "$MODPATH/young_hosts" --version >/dev/null 2>&1; then
     ui_print "✗ 引擎二进制无法运行（架构或系统不兼容），安装中止"
@@ -95,13 +98,28 @@ else
         ui_print "- 已为自定义规则源补上签名清单源"
     fi
 fi
-# 清掉旧就绪标志，避免升级后误判引擎已就绪
-rm -f "$DATA/daemon.ready"
-# 清掉 v1.2 遗留的锁残留（陈旧锁目录/占用记录/手动标记），
-# 避免升级后误报"另一操作进行中"；flock 文件本身无害保留。
-rm -rf "$DATA/.lock.d" "$DATA/.sync.lock.d"
-rm -f "$DATA/.lock.owner" "$DATA/.sync.lock.owner" "$DATA/.manual_sync"
-rm -rf "$DATA/.meta.lock.d"
+# 清旧就绪标志/锁残留：仅引擎未运行时清。升级未重启时旧引擎还在跑，
+# 删 ready 会让它再也 start 不起来且链被拆（v1.5 排查 P1）。
+engine_running=0
+epid=$(cat "$DATA/daemon.pid" 2>/dev/null | tr -d ' \r\n')
+case "$epid" in
+    ''|*[!0-9]*) ;;
+    *) if kill -0 "$epid" 2>/dev/null; then
+           ecmd=$(tr '\0' ' ' < "/proc/$epid/cmdline" 2>/dev/null)
+           case "$ecmd" in *young_hosts*|*dns_guard*) engine_running=1 ;; esac
+       fi ;;
+esac
+if [ "$engine_running" = "0" ]; then
+    rm -f "$DATA/daemon.ready"
+    rm -rf "$DATA/.lock.d" "$DATA/.sync.lock.d"
+    rm -f "$DATA/.lock.owner" "$DATA/.sync.lock.owner" "$DATA/.manual_sync"
+    rm -rf "$DATA/.meta.lock.d" "$DATA/.service_worker.lock.d"
+else
+    ui_print "- 检测到旧引擎运行中，保留其状态；重启后新版生效"
+fi
+# v1.5：清初始化快速路径标记与状态缓存，升级后首跑全量迁移检查
+rm -f "$DATA/.defaults_ok" "$DATA/.quic_cache" "$DATA/apps_cache.json" "$DATA/apps_cache.key"
+rm -f "$DATA/rules_full.txt.bak" "$DATA/custom_rules.txt.bak"
 
 ui_print "✅ 安装完成，重启后默认自动启动引擎（默认轻量规则，WebUI 可切全量）"
 ui_print "👉 请先停用其它去广告模块，避免冲突"
