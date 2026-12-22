@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.5"
+ui_print "       My Love 去广告 v3.6"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -64,6 +64,15 @@ ensure_key tcp_strict 0
 ensure_key mp_ad 1
 ensure_key deep_mode 0
 ensure_key float_mark 0
+# v3.6 Young 定版：默认风格泡泡便当。一次性迁移（标记文件），
+# 之后用户自己改的风格不再被覆盖。
+if [ ! -f "$DATA/.ui_bento_default_v36" ]; then
+    tmp="$DATA/config.conf.tmp.$$"
+    grep -vE '^ui_style=' "$DATA/config.conf" 2>/dev/null > "$tmp"
+    echo 'ui_style=bento' >> "$tmp"
+    mv -f "$tmp" "$DATA/config.conf"
+    : > "$DATA/.ui_bento_default_v36" 2>/dev/null
+fi
 # v1.4 自启规则：新装/升级默认开机自启；只有用户在 WebUI 主动关过
 # （.autostart_off 标记）才保留关闭。旧配置里残留的 autostart=0
 # （无标记）一律改回 1，修真机「重启后仍已暂停」。

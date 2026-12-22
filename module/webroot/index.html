@@ -28,8 +28,8 @@ try{ var _t = localStorage.getItem("ml-theme");
     _r.setProperty("--user-btn-text", _bl > 150 ? "#1a1025" : "#ffffff"); }
   var _s = localStorage.getItem("ml-style");
   document.documentElement.dataset.style =
-    ["jade","material","miuix","aurora","glass","terminal","newspaper","hud","amp","bento"].indexOf(_s) >= 0 ? _s : "glass";
-}catch(e){ document.documentElement.dataset.style = "glass"; }
+    ["jade","material","miuix","aurora","glass","terminal","newspaper","hud","amp","bento"].indexOf(_s) >= 0 ? _s : "bento";
+}catch(e){ document.documentElement.dataset.style = "bento"; }
 </script>
 <style>
 :root{
@@ -813,7 +813,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnCleanClose" aria-label="关闭净化浏览" style="display:none">关闭</button>
       </div>
       <p id="cleanStatus" style="margin-top:8px;color:var(--muted)"></p>
-      <iframe id="cleanFrame" title="净化浏览" style="display:none;width:100%;height:70vh;border:1px solid var(--border,#8884);border-radius:14px;background:#fff" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+      <iframe id="cleanFrame" title="净化浏览" style="display:none;width:100%;height:70vh;border:1px solid var(--border,#8884);border-radius:14px;background:#fff" sandbox="allow-scripts allow-forms"></iframe>
     </div>
     <div class="card pad" id="browserGuideCard">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>浏览器里还有弹窗广告？照着点就行</h2>
@@ -2444,31 +2444,26 @@ function cleanSelector(el){
   return path.join(" > ");
 }
 async function applyCleanHide(){
-  const frame = $("#cleanFrame");
-  try {
-    const doc = frame.contentDocument; if (!doc) return;
+  /* v3.6: iframe is opaque-origin (no allow-same-origin):
+   * page scripts cannot reach this WebUI or the root bridge.
+   * Picking works via postMessage from the injected script;
+   * remembered selectors are injected by ctl server-side. */
+  if (window.__mlCleanListener) return;
+  window.__mlCleanListener = true;
+  window.addEventListener("message", async e => {
+    const frame = $("#cleanFrame");
+    if (!frame || e.source !== frame.contentWindow) return;
+    if (!e.data || e.data.ml !== "hide") return;
+    const sel = String(e.data.selector || "");
+    if (!cleanHost || !/^[A-Za-z0-9_#.:> \[\]=~^$*+()-]{1,200}$/.test(sel)) return;
     const rules = await loadCleanHide();
-    const sels = rules.filter(l => l.startsWith(cleanHost + "|"))
-      .map(l => l.slice(cleanHost.length + 1));
-    if (sels.length){
-      const st = doc.createElement("style");
-      st.textContent = sels.join(",") + "{display:none!important}";
-      (doc.head || doc.documentElement).appendChild(st);
+    const line = cleanHost + "|" + sel;
+    if (!rules.includes(line)){
+      rules.push(line);
+      try { await ctl("set-clean-hide " + b64(rules.join("\n") + "\n")); } catch(err){}
     }
-    doc.addEventListener("click", async e => {
-      if (!cleanPicking) return;
-      e.preventDefault(); e.stopPropagation();
-      const sel = cleanSelector(e.target);
-      e.target.style.display = "none";
-      const line = cleanHost + "|" + sel;
-      if (!cleanHideRules.includes(line)){
-        cleanHideRules.push(line);
-        try { await ctl("set-clean-hide " + b64(cleanHideRules.join("\n") + "\n")); }
-        catch(err){}
-      }
-      toast("已隐藏并记住，以后这个网站不再出现");
-    }, true);
-  } catch(e){}
+    toast("已隐藏并记住，以后这个网站不再出现");
+  });
 }
 $("#btnCleanOpen").onclick = async e => {
   let url = $("#cleanUrl").value.trim();
@@ -2492,6 +2487,7 @@ $("#btnCleanOpen").onclick = async e => {
 };
 $("#btnCleanPick").onclick = e => {
   cleanPicking = !cleanPicking;
+  try { $("#cleanFrame").contentWindow.postMessage({ml:"pick", on:cleanPicking}, "*"); } catch(err){}
   e.currentTarget.textContent = cleanPicking ? "点选隐藏中…点广告（再点这里结束）" : "点选隐藏广告";
   toast(cleanPicking ? "现在点一下页面上那个广告，它会消失并被记住" : "点选隐藏已结束");
 };

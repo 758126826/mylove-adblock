@@ -38,6 +38,9 @@ public class FloatMark {
     static final int TYPE_APPLICATION_OVERLAY = 2038;
     static final int TYPE_PHONE = 2002;
     static final int TYPE_SYSTEM_ALERT = 2003;
+    static final int TYPE_SYSTEM_OVERLAY = 2006;
+    static final int TYPE_SYSTEM_ERROR = 2010;
+    static final int TYPE_ACCESSIBILITY_OVERLAY = 2032;
     static final int FLAG_NOT_FOCUSABLE = 0x00000008;
     static final int FLAG_NOT_TOUCH_MODAL = 0x00000020;
     static final int FLAG_LAYOUT_IN_SCREEN = 0x00000100;
@@ -276,6 +279,7 @@ public class FloatMark {
                 FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN,
                 FORMAT_TRANSLUCENT);
         setField(p, "gravity", GRAVITY_TOP_LEFT);
+        try { setField(p, "packageName", "android"); } catch (Throwable ignored) { }
         setField(p, "x", x);
         setField(p, "y", y);
         return p;
@@ -895,7 +899,9 @@ public class FloatMark {
             buildViews();
 
             // 加小按钮：2038 → 2002 → 2003 依次试，成功哪个用哪个
-            int[] types = {TYPE_APPLICATION_OVERLAY, TYPE_PHONE, TYPE_SYSTEM_ALERT};
+            int[] types = {TYPE_APPLICATION_OVERLAY, TYPE_SYSTEM_ERROR,
+                    TYPE_SYSTEM_OVERLAY, TYPE_PHONE, TYPE_SYSTEM_ALERT,
+                    TYPE_ACCESSIBILITY_OVERLAY};
             Throwable lastErr = null;
             for (int type : types) {
                 try {

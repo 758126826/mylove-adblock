@@ -223,8 +223,10 @@ int main(void) {
     CHECK(!rules_is_blocked(&doh, "one.one.one.one"));
     CHECK(!rules_is_blocked(&doh, "doh.dns.apple.com"));
     rules_add_line(&doh, "@@dns.google", NULL);
-    CHECK(!rules_is_blocked(&doh, "dns.google")); /* 白名单优先放行 */
-    rules_add_line(&doh, "@@dot.pub", NULL);
+    CHECK(rules_is_blocked(&doh, "dns.google")); /* v3.6 普通白压不过重要黑 */
+    rules_add_line(&doh, "@@||dns.google^$important", NULL);
+    CHECK(!rules_is_blocked(&doh, "dns.google")); /* 重要白放行 */
+    rules_add_line(&doh, "@@||dot.pub^$important", NULL);
     CHECK(!rules_is_blocked(&doh, "dot.pub")); /* 私人 DNS 可单独放行 */
     rules_free(&doh);
     Config cfg9; config_defaults(&cfg9); CHECK(cfg9.block_doh == 1);
@@ -447,7 +449,7 @@ int main(void) {
     }
     /* ---- v1.2: forge-failure / tcp-strict verdict policy ---- */
     CHECK(verdict_for_blocked(1, 1) == NF_DROP);
-    CHECK(verdict_for_blocked(1, 0) == NF_ACCEPT);  /* forge failed: pass */
+    CHECK(verdict_for_blocked(1, 0) == NF_DROP);    /* v3.6 forge failed: still drop */
     CHECK(verdict_for_blocked(0, 0) == NF_DROP);    /* TCP complete block */
     CHECK(verdict_for_tcp_incomplete(0) == NF_ACCEPT);
     CHECK(verdict_for_tcp_incomplete(1) == NF_DROP);
@@ -705,14 +707,14 @@ int main(void) {
         CHECK(daemon_load_all(&rd) == 0);
         /* 2 条规则 + v2.9 DoH 清单（block_doh 默认开） */
         CHECK(rules_black_count(&rd.rules) ==
-              2 + sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS));
+              2 + sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS) + sizeof(BUILTIN_BLACK)/sizeof(*BUILTIN_BLACK));
         CHECK(rd.cfg.queue_num == 1111);      /* queue change ignored */
         CHECK(rd.load_error == 0);
         write_text("/tmp/yh_reload_test/rules_light.txt", "");  /* truncated */
         CHECK(daemon_load_all(&rd) == -1);
         CHECK(rd.load_error == 1);
         CHECK(rules_black_count(&rd.rules) ==
-              2 + sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS)); /* old kept */
+              2 + sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS) + sizeof(BUILTIN_BLACK)/sizeof(*BUILTIN_BLACK)); /* old kept */
         CHECK(rules_is_blocked(&rd.rules, "ads.example.com"));
         unlink("/tmp/yh_reload_test/rules_light.txt");
         unlink("/tmp/yh_reload_test/rules.txt");
@@ -970,14 +972,14 @@ int main(void) {
         CHECK(!dns_query_is_standard(q, ql, 3));
         handle_packet(&d, 4, pkt, build_udp_packet(pkt, q, ql), 0, 0);
         CHECK(d.stat_queries == 0 && d.stat_blocked == 0 && d.stat_allowed == 0);
-        /* standard query still judged (forge fails: raw=-1, counts allowed) */
+        /* standard query still judged (v3.6 forge fails: raw=-1, still blocked) */
         ql = build_query(q, "ads.example.com", 1);
         CHECK(dns_query_is_standard(q, ql, 1));
         handle_packet(&d, 5, pkt, build_udp_packet(pkt, q, ql), 0, 0);
-        CHECK(d.stat_queries == 1 && d.stat_allowed == 1 && d.stat_blocked == 0);
+        CHECK(d.stat_queries == 1 && d.stat_allowed == 0 && d.stat_blocked == 1);
         rules_free(&d.rules);
     }
-    /* ---- P2: qname log sanitization + forge-fail logs ALLOW ---- */
+    /* ---- P2: qname log sanitization + forge-fail logs BLOCK ---- */
     {
         char safe[256];
         sanitize_log_domain("evil\n123 BLOCK fake.example.com", safe, sizeof(safe));
@@ -993,8 +995,8 @@ int main(void) {
         handle_packet(&d, 1, pkt, build_udp_packet(pkt, q, ql), 10123, 1);
         daemon_log(&d, "evil\n999 BLOCK forged.example.com", 1, 1000);
         fclose(d.logf); d.logf = NULL;
-        CHECK(file_contains("/tmp/yh_v31_dns.log", "ALLOW ads.example.com"));
-        CHECK(!file_contains("/tmp/yh_v31_dns.log", "BLOCK ads.example.com"));
+        CHECK(file_contains("/tmp/yh_v31_dns.log", "BLOCK ads.example.com"));
+        CHECK(!file_contains("/tmp/yh_v31_dns.log", "ALLOW ads.example.com"));
         CHECK(!file_contains("/tmp/yh_v31_dns.log", "\n999 BLOCK"));
         CHECK(file_contains("/tmp/yh_v31_dns.log", "evil?999?BLOCK?forged.example.com"));
         rules_free(&d.rules);

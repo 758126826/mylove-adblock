@@ -1198,7 +1198,7 @@ cmd_status() {
     esac
     case "$cfg_ui_style" in
         jade|material|miuix|aurora|glass|terminal|newspaper|hud|amp|bento) ui_style="$cfg_ui_style" ;;
-        *) ui_style=glass ;;
+        *) ui_style=bento ;;
     esac
     ui_colors=$(printf '%s' "$cfg_ui_colors" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)
     mp_ad_raw="$cfg_mp_ad"
@@ -1545,7 +1545,17 @@ float_start() {
             >> "$DATA/floatmark.log" 2>&1 8>&- 9>&- &
     fi
     echo $! > "$DATA/floatmark.pid" 2>/dev/null
-    return 0
+    # v3.6: verify the helper actually stayed up (window add can
+    # fail and exit instantly; previously reported ok anyway and
+    # the switch looked dead). Wait up to ~2s for pid+cmdline.
+    i=0
+    while [ "$i" -lt 10 ]; do
+        sleep 0.2 2>/dev/null || sleep 1
+        [ -n "$(float_pid)" ] && return 0
+        i=$((i+1))
+    done
+    rm -f "$DATA/floatmark.pid" 2>/dev/null
+    return 1
 }
 float_stop() {
     fpid=$(float_pid)
@@ -1665,7 +1675,16 @@ cmd_clean_fetch() { # b64(url)
     fi
     # 注入：base 让相对链接指向原站；样式隐藏常见广告位；
     # 脚本拦弹窗/新窗口跳转（window.open 与 target=_blank 广告）
-    inject='<base href="'"$url"'"><style id="ml-clean">[class*="ad-"],[class*="-ad"],[id*="ad-"],[class*="advert"],[class*="banner-ad"],[class*="popup"],[class*="pop-up"],ins.adsbygoogle,iframe[src*="doubleclick"],iframe[src*="googlesyndication"]{display:none!important}</style><script>window.open=function(){return null};document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a");if(a&&a.target==="_blank"){e.preventDefault();location.href=a.href}},true);</script>'
+    # v3.6: remembered hide selectors for this host, injected
+    # server-side (iframe is opaque-origin now, parent cannot
+    # touch its DOM -- that was a sandbox escape to the root
+    # bridge). Selectors are re-validated, no <> {} ; allowed.
+    hide_sels=""
+    if [ -f "$DATA/clean_hide.txt" ]; then
+        hide_sels=$(awk -F'|' -v h="$host" '$1==h && $2 ~ /^[A-Za-z0-9_#.:> \[\]=~^$*+()-]+$/ {printf "%s%s", (n++?",":""), $2}' "$DATA/clean_hide.txt" 2>/dev/null)
+    fi
+    [ -n "$hide_sels" ] || hide_sels=".ml-none-xyz"
+    inject='<base href="'"$url"'"><style id="ml-clean">[class*="ad-"],[class*="-ad"],[id*="ad-"],[class*="advert"],[class*="banner-ad"],[class*="popup"],[class*="pop-up"],ins.adsbygoogle,iframe[src*="doubleclick"],iframe[src*="googlesyndication"]{display:none!important}'"$hide_sels"'{display:none!important}</style><script>window.open=function(){return null};var mlPick=false;window.addEventListener("message",function(e){if(e.data&&e.data.ml==="pick")mlPick=!!e.data.on});document.addEventListener("click",function(e){if(mlPick){e.preventDefault();e.stopPropagation();var el=e.target,sel;if(el.id)sel="#"+el.id;else{var c=[].slice.call(el.classList||[]).slice(0,2);sel=c.length?el.tagName.toLowerCase()+"."+c.join("."):el.tagName.toLowerCase()}el.style.display="none";parent.postMessage({ml:"hide",selector:sel},"*");return}var a=e.target.closest&&e.target.closest("a");if(a&&a.target==="_blank"){e.preventDefault();location.href=a.href}},true);</script>'
     out="$DATA/.clean_out.$$"
     if grep -qi '</head>' "$tmp"; then
         awk -v inj="$inject" 'BEGIN{done=0} !done && /<\/head>/i {sub(/<\/head>/i, inj "</head>"); done=1} {print}' "$tmp" > "$out"

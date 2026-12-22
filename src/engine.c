@@ -2162,7 +2162,61 @@ static const char *DOH_DOMAINS[] = {
 static void rules_add_doh(Rules *r) {
     for (size_t i = 0; i < sizeof(DOH_DOMAINS)/sizeof(*DOH_DOMAINS); i++) {
         char line[300];
-        snprintf(line, sizeof(line), "%s\n", DOH_DOMAINS[i]);
+        snprintf(line, sizeof(line), "||%s^$important\n", DOH_DOMAINS[i]);
+        rules_add_line(r, line, NULL);
+    }
+}
+
+/* v3.6 built-in functional whitelist (white $important): captcha,
+ * login, image-CDN and Sogou cloud-keyboard domains verified
+ * 2026-12-22. Embedded in the engine so a stale cloud rule file
+ * on the device can never re-block them (Young log: ws-keyboard
+ * BLOCK despite the whitelist in current cloud rules). Same list
+ * as data whitelist files; keep in sync. */
+static const char *BUILTIN_WHITE[] = {
+    "ws-keyboard.shouji.sogou.com",
+    "cm.passport.iqiyi.com",
+    "youku-acs.m.taobao.com",
+    "verify.mob.com",
+    "sms.mob.com",
+    "static.tongdun.net",
+    "sphinx.tongdun.net",
+    "fp.tongdun.net",
+    "a.hcaptcha.com",
+    "js.hcaptcha.com",
+    "newassets.hcaptcha.com",
+    "imgs.hcaptcha.com",
+    "challenges.cloudflare.com",
+    "static.geetest.com",
+    "gcaptcha4.geetest.com",
+    "cstaticdun.126.net",
+    "verification.jiguang.cn",
+    "p1-tt.byteimg.com",
+    "p2-tt.byteimg.com",
+    "p3-tt.byteimg.com",
+    "p5-tt.byteimg.com",
+    "p6-tt.byteimg.com",
+    "sf1-ttcdn-tos.pstatp.com",
+    "sf3-ttcdn-tos.pstatp.com",
+    "sf6-ttcdn-tos.pstatp.com",
+    "mmbiz.qpic.cn",
+    "i0.hdslb.com",
+    "i1.hdslb.com",
+    "i2.hdslb.com",
+    "s1.hdslb.com"
+};
+/* v3.6: ad-SDK domains seen ALLOW in Young log (Coolapk session):
+ * Kuaishou ad JS host js.a.kspkg.com was in no rule set. */
+static const char *BUILTIN_BLACK[] = { "a.kspkg.com" };
+static void rules_add_builtin_white(Rules *r) {
+    for (size_t i = 0; i < sizeof(BUILTIN_BLACK)/sizeof(*BUILTIN_BLACK); i++) {
+        char line[300];
+        snprintf(line, sizeof(line), "||%s^$important\n", BUILTIN_BLACK[i]);
+        rules_add_line(r, line, NULL);
+    }
+    for (size_t i = 0; i < sizeof(BUILTIN_WHITE)/sizeof(*BUILTIN_WHITE); i++) {
+        char line[300];
+        snprintf(line, sizeof(line), "@@||%s^$important\n", BUILTIN_WHITE[i]);
         rules_add_line(r, line, NULL);
     }
 }
@@ -2219,6 +2273,7 @@ static int daemon_load_all(Daemon *d) {
     int fresh_ok;
     if (d->have_rules && d->rules_fp_valid && fp == d->rules_fingerprint) {
         fresh_ok = 1; /* unchanged: keep rules + cache as they are */
+        if (d->load_error == 1) d->load_error = 0; /* v3.6 stale error */
     } else {
         Rules fresh; rules_init(&fresh);
         int profile_rc = load_profile_rules(&fresh, d->data_dir,
@@ -2228,6 +2283,7 @@ static int daemon_load_all(Daemon *d) {
         rules_load_file(&fresh, path, NULL); /* optional */
         if (d->cfg.mp_ad) rules_add_mp_ad(&fresh);
         if (d->cfg.block_doh) rules_add_doh(&fresh);
+        rules_add_builtin_white(&fresh);
         fresh_ok = profile_ok && rules_black_count(&fresh) > 0;
         if (fresh_ok) {
             rules_free(&d->rules);
@@ -2462,8 +2518,13 @@ static int nfq_setup(Daemon *d) {
      * min(packet, range), so small DNS packets cost no more. */
     params.copy_range = htonl(4096);
     params.copy_mode = NFQNL_COPY_PACKET;
-    if (nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &params, sizeof(params), NFQA_CFG_PARAMS) < 0)
+    if (nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &params, sizeof(params), NFQA_CFG_PARAMS) < 0) {
+        /* v3.6: without COPY_PACKET the queue may deliver no
+         * payload and everything would pass while reporting
+         * ready -- refuse to fake-guard. */
         fprintf(stderr, "young_hosts: NFQUEUE params: %s\n", strerror(errno));
+        close(s); return -1;
+    }
     uint32_t maxlen = htonl(4096);
     if (nfq_send_config(s, q, NFQNL_CFG_CMD_NONE, 0, &maxlen, 4, NFQA_CFG_QUEUE_MAXLEN) < 0)
         fprintf(stderr, "young_hosts: NFQUEUE maxlen: %s\n", strerror(errno));
@@ -2544,14 +2605,18 @@ static int nfq_verdict(Daemon *d, uint32_t packet_id, uint32_t verdict) {
         d->nl_broken = 1;
     return -1;
 }
-/* Blocked-packet verdict policy (P0-2): UDP blocked queries are
- * dropped only when the forged response actually went out; if
- * forging failed (raw socket unavailable / send error) the original
- * query is let through.宁可漏拦，不断网。TCP has no forged
- * response; a complete blocked TCP query segment is dropped. */
+/* Blocked-packet verdict policy: a query judged blocked is always
+ * dropped. The forged response only makes the app fail fast. */
 int verdict_for_blocked(int is_udp, int forge_ok) {
-    if (!is_udp) return NF_DROP;
-    return forge_ok ? NF_DROP : NF_ACCEPT;
+    (void)is_udp; (void)forge_ok;
+    /* v3.6: forge is only a fast-fail courtesy. The domain was
+     * already judged blocked; letting the query through when the
+     * forged reply fails (seen on IPv6: dot.pub ALLOW bursts,
+     * dns.alidns.com alternating ALLOW/BLOCK in Young log) leaks
+     * exactly the DoH/DoT bypass this module must close. Drop the
+     * blocked query either way, same as TCP. Allowed domains are
+     * never affected. */
+    return NF_DROP;
 }
 /* Incomplete TCP DNS segment (length prefix beyond this segment):
  * default let through (no stream reassembly in engine; most apps
@@ -2591,11 +2656,11 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
     dst.sin6_port = htons(pi->sport); /* v1.9: was 0, forge never landed */
-    if (is_link_local6(&pi->src6)) dst.sin6_scope_id = scope_ifindex;
+    dst.sin6_scope_id = scope_ifindex;
     /* set source address to the DNS server the app queried */
     struct in6_pktinfo pktinfo; memset(&pktinfo, 0, sizeof(pktinfo));
     pktinfo.ipi6_addr = pi->dst6;
-    if (is_link_local6(&pi->dst6)) pktinfo.ipi6_ifindex = scope_ifindex;
+    pktinfo.ipi6_ifindex = scope_ifindex;
     _Alignas(8) char cbuf[CMSG_SPACE(sizeof(pktinfo))];
     struct iovec iov = { seg, n };
     struct msghdr msg; memset(&msg, 0, sizeof(msg));
@@ -2607,7 +2672,11 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
     cmsg->cmsg_type = IPV6_PKTINFO;
     cmsg->cmsg_len = CMSG_LEN(sizeof(pktinfo));
     memcpy(CMSG_DATA(cmsg), &pktinfo, sizeof(pktinfo));
-    return sendmsg(d->raw6, &msg, 0) < 0 ? -1 : 0;
+    if (sendmsg(d->raw6, &msg, 0) >= 0) return 0;
+    { static long forge_err_n; if (++forge_err_n <= 20 || forge_err_n % 1000 == 0)
+        fprintf(stderr, "young_hosts: forge6 sendmsg: %s (n=%ld)\n",
+                strerror(errno), forge_err_n); }
+    return -1;
 }
 /* v3.1 P2: best-effort forged RST for a blocked TCP segment, so
  * the app fails fast instead of retransmitting the dropped
@@ -2638,10 +2707,10 @@ static int forge_tcp_rst(Daemon *d, const PacketInfo *pi,
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
     dst.sin6_port = htons(pi->sport);
-    if (is_link_local6(&pi->src6)) dst.sin6_scope_id = scope_ifindex;
+    dst.sin6_scope_id = scope_ifindex;
     struct in6_pktinfo pktinfo; memset(&pktinfo, 0, sizeof(pktinfo));
     pktinfo.ipi6_addr = pi->dst6;
-    if (is_link_local6(&pi->dst6)) pktinfo.ipi6_ifindex = scope_ifindex;
+    pktinfo.ipi6_ifindex = scope_ifindex;
     _Alignas(8) char cbuf[CMSG_SPACE(sizeof(pktinfo))];
     struct iovec iov = { seg, n };
     struct msghdr msg; memset(&msg, 0, sizeof(msg));
@@ -3088,7 +3157,8 @@ static void reopen_raw(Daemon *d) {
     if (d->raw6 < 0) {
         d->raw6 = socket(AF_INET6, SOCK_RAW, IPPROTO_UDP);
 #ifdef IPV6_FREEBIND
-        if (d->raw6 >= 0) { int one = 1; setsockopt(d->raw6, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)); }
+        if (d->raw6 >= 0) { int one = 1; if (setsockopt(d->raw6, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)) < 0)
+            fprintf(stderr, "young_hosts: IPV6_FREEBIND: %s\n", strerror(errno)); }
 #endif
     }
     if (d->raw6tcp < 0) {
@@ -3611,6 +3681,7 @@ int main(int argc, char **argv) {
         rules_load_file(&r, path, NULL);
         if (cfg.mp_ad) rules_add_mp_ad(&r);
         if (cfg.block_doh) rules_add_doh(&r);
+        rules_add_builtin_white(&r);
         char matched[MAX_DOMAIN + 1];
         int blocked = rules_match(&r, dom, matched, sizeof(matched));
         printf("%s\nmatched=%s\n", blocked ? "block" : "allow", matched);
