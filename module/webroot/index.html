@@ -377,9 +377,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="row"><div><div class="t">TCP DNS 严格模式</div>
         <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
-      <div class="row"><div><div class="t">公众号广告加强</div>
+      <div class="row"><div><div class="t">公众号去广告加强</div>
         <div class="d">默认开：额外拦公众号文章广告位/小程序激励广告所用的广告专用域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com）。公众号文章域名不拦、阅读不受影响；小程序激励广告/公众号广告位可能空白。与文章同域名下发的图文广告 DNS 层无法区分，拦不了（见说明）。</div></div>
-        <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号广告加强"><i></i></label></div>
+        <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
@@ -564,7 +564,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         <button id="btnDiagCopy" aria-label="复制全部诊断内容">复制诊断</button>
         <button id="btnSelfcheck" aria-label="一键上传问题到服务器">一键上传问题</button>
       </div>
-      <p style="margin-top:6px">点「一键上传问题」自动复制诊断并弹出对话框，说明问题后点发送，说明与脱敏诊断（不含流量日志域名与个人信息）一起上传，验证属实立刻修复发版。</p>
+      <p style="margin-top:6px">点「一键上传问题」只弹出对话框填写问题；点发送时才复制诊断，并与问题说明一起上传脱敏诊断（不含流量日志域名与个人信息），验证属实立刻修复发版。</p>
       <div class="console" id="diagView" style="margin-top:10px;user-select:text;-webkit-user-select:text"
         aria-label="诊断信息">点「刷新诊断」查看</div>
     </div>
@@ -1545,7 +1545,7 @@ $("#swTcpStrict").onchange = e => switchAct(e.target,
   "set-tcp-strict " + (e.target.checked?1:0), "TCP 严格模式已保存",
   v => { state.tcp_strict = v ? 1 : 0; });
 $("#swMpAd").onchange = e => switchAct(e.target,
-  "set-mp-ad " + (e.target.checked?1:0), "公众号广告加强已保存",
+  "set-mp-ad " + (e.target.checked?1:0), "公众号去广告加强已保存",
   v => { state.mp_ad = v ? 1 : 0; state.tencent_ad = state.mp_ad; state.wechat_ad = state.mp_ad; });
 $("#swLog").onchange = e => {
   if (e.target.checked) toast("日志将记录全部查询域名，只存本机，排查完记得关");
@@ -1829,15 +1829,15 @@ $("#btnDiagCopy").onclick = async () => {
   }
 };
 
-let __issueLines = [], __issuePromise = null;
+let __issueLines = [];
 async function collectIssueDiag(){
   const d = await ctl("selfcheck");
   const lines = [];
-  lines.push("=== 一键上传问题（诊断已自动复制） ===");
+  lines.push("=== 一键上传问题（发送时复制诊断） ===");
   lines.push("引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
   lines.push("拦截链: IPv4=" + d.ipv4_active + "，IPv6=" + d.ipv6_active);
   lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked);
-  lines.push("档位: " + d.profile + "，公众号广告加强: " + ((d.mp_ad !== undefined ? d.mp_ad : (d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad)) ? "开" : "关"));
+  lines.push("档位: " + d.profile + "，公众号去广告加强: " + ((d.mp_ad !== undefined ? d.mp_ad : (d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad)) ? "开" : "关"));
   lines.push("域名判定: " + d.checks);
   lines.push(d.running && d.ready && (d.ipv4_active || d.ipv6_active)
     ? "自检结论: 规则正在工作。" : "自检结论: 规则未在工作。");
@@ -1849,20 +1849,14 @@ async function collectIssueDiag(){
     await navigator.clipboard.writeText(view.textContent); } catch(e){}
   return lines;
 }
-/* v2.5：点击立即弹窗（旧版先 await ctl selfcheck，其 sleep 2+1 秒
-   导致过很久才弹窗）；诊断后台收集，发送时合并等待。 */
+/* v2.7：点击只立即弹窗——不复制、不收集、不上传诊断，零阻塞；
+   只有点弹窗「发送」时才收集并复制诊断，与问题说明一起上传。 */
 $("#btnSelfcheck").onclick = () => {
+  const t0 = performance.now();
   $("#btnSelfcheck").classList.add("pressing");
-  const dlg = $("#issueDialog");
-  dlg.style.display = "flex";
-  const ta = $("#issueDesc"); if (ta) ta.focus();
-  $("#diagView").textContent = "收集诊断中（后台进行，可先填写问题说明）…";
-  __issuePromise = collectIssueDiag().catch(e => {
-    __issueLines = ["=== 一键上传问题 ===", "收集诊断失败：" + (e.message || e)];
-    $("#diagView").textContent = __issueLines.join("\n");
-    return __issueLines;
-  });
-  log("已弹出上传对话框，诊断后台收集");
+  $("#issueDialog").style.display = "flex";
+  window.__issueDialogMs = performance.now() - t0;
+  log("已弹出上传对话框（" + window.__issueDialogMs.toFixed(1) + "ms，未收集诊断）");
 };
 $("#btnIssueCancel").onclick = () => { $("#issueDialog").style.display = "none"; $("#btnSelfcheck").classList.remove("pressing"); };
 $("#btnIssueSend").onclick = async () => {
@@ -1870,8 +1864,9 @@ $("#btnIssueSend").onclick = async () => {
   const desc = ($("#issueDesc") ? $("#issueDesc").value.trim() : "").slice(0, 500);
   const cat = $("#issueCat") ? $("#issueCat").value : "其它";
   $("#issueDialog").style.display = "none";
-  view.textContent = "诊断收尾中，马上上传…";
-  if (__issuePromise) { try { await __issuePromise; } catch(e){} }
+  view.textContent = "正在复制诊断并上传…";
+  try { await collectIssueDiag(); }
+  catch(e){ __issueLines = ["=== 一键上传问题 ===", "收集诊断失败：" + (e.message || e)]; }
   view.textContent = __issueLines.join("\n") + "\n上传中…";
   try {
     const b64 = btoa(unescape(encodeURIComponent("[" + cat + "] " + desc)));
@@ -1886,6 +1881,8 @@ $("#btnIssueSend").onclick = async () => {
     window.__diagText = view.textContent;
   } catch(e){
     view.textContent = __issueLines.join("\n") + "\n上传失败：" + (e.message || e) + "。诊断已复制，可粘贴发我。";
+  } finally {
+    $("#btnSelfcheck").classList.remove("pressing");
   }
 };
 refresh().then(() => {

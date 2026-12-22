@@ -34,7 +34,7 @@ out = sys.argv[1]
 # 白名单：路径 -> 权限。运行时必需 + 许可证（LICENSE/NOTICE/source）
 files = {
     "module.prop": 0o644, "customize.sh": 0o755, "service.sh": 0o755,
-    "action.sh": 0o755, "uninstall.sh": 0o755, "ctl.sh": 0o755,
+"uninstall.sh": 0o755, "ctl.sh": 0o755,
     "update_rules.sh": 0o755, "sources.conf": 0o644,
     "seed_rules.txt": 0o644, "young_hosts": 0o755, "appmeta.dex": 0o644,
     "webroot/index.html": 0o644, "webroot/icon.png": 0o644,

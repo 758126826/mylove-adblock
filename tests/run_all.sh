@@ -11,7 +11,7 @@ gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra 
 ASAN_OPTIONS=detect_leaks=0 ./build/fuzz_engine 500000 module/seed_rules.txt
 sh tests/test_scripts.sh
 sh tests/test_webui.sh
-for f in module/customize.sh module/service.sh module/uninstall.sh module/action.sh module/ctl.sh module/update_rules.sh; do
+for f in module/customize.sh module/service.sh module/uninstall.sh module/ctl.sh module/update_rules.sh; do
     sh -n "$f" && echo "syntax OK $f"
 done
 echo "ALL TESTS PASSED"

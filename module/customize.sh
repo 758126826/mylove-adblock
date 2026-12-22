@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v2.6"
+ui_print "       My Love 去广告 v2.7"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -21,7 +21,9 @@ case "$ARCH" in
 esac
 
 chmod 755 "$MODPATH/young_hosts" "$MODPATH/ctl.sh" "$MODPATH/update_rules.sh" \
-          "$MODPATH/service.sh" "$MODPATH/uninstall.sh" "$MODPATH/action.sh" 2>/dev/null
+          "$MODPATH/service.sh" "$MODPATH/uninstall.sh" 2>/dev/null
+# v2.7 移除管理器 ▶ 按钮：升级时清掉旧版残留 action.sh
+rm -f "$MODPATH/action.sh"
 chmod 644 "$MODPATH/module.prop" "$MODPATH/seed_rules.txt" "$MODPATH/sources.conf" \
           "$MODPATH/appmeta.dex" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
 chmod 755 "$MODPATH/webroot" 2>/dev/null

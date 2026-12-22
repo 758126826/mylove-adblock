@@ -1282,7 +1282,7 @@ static int load_profile_rules(Rules *r, const char *data_dir, int profile_full) 
     rules_free(&fb);
     return -1;
 }
-/* 公众号广告加强（默认开）：公众号文章广告位/小程序激励广告所用的广告专用域名。
+/* 公众号去广告加强（默认开）：公众号文章广告位/小程序激励广告所用的广告专用域名。
  * 公众号文章域名 mp.weixin.qq.com 不在内、绝不误杀；与文章同
  * 域名下发的图文广告 DNS 层无法区分，如实标注盲区。 */
 static const char *TENCENT_AD_DOMAINS[] = {

@@ -440,7 +440,7 @@ ensure_defaults_inner() {
     fi
     ensure_key block_dot 0
     ensure_key tcp_strict 0
-    # v2.6 改名迁移：公众号广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
+    # v2.6 改名迁移：公众号去广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
     if ! grep -qE '^mp_ad=' "$DATA/config.conf" 2>/dev/null; then
         echo "mp_ad=$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" >> "$DATA/config.conf"
     fi

@@ -239,17 +239,20 @@ setTimeout(async () => {
   const bgOf = id => getComputedStyle(document.querySelector(id)).backgroundColor;
   out.push('btnGroupSameColor=' + (bgOf('#btnSaveSources') === bgOf('#btnSync2') &&
     bgOf('#btnDiag') === bgOf('#btnDiagCopy') && bgOf('#btnDiag') === bgOf('#btnSelfcheck')));
-  // v2.5 弹窗即时：自检慢 3 秒时点击后 150ms 内对话框已打开
-  window.__slowSelfcheck = true;
+  // v2.7 点击只弹窗：不收集/不复制诊断，弹窗延迟量化；发送才收集
+  const callsBefore = window.__calls.filter(c => c.includes(' selfcheck')).length;
   const t0 = performance.now();
-  document.querySelector('#btnSelfcheck').click(); await sleep(150);
+  document.querySelector('#btnSelfcheck').click();
+  const dialogMs = performance.now() - t0;
+  out.push('issueDialogMs=' + dialogMs.toFixed(1));
   out.push('issueDialogInstant=' + (document.querySelector('#issueDialog').style.display === 'flex' &&
-    performance.now() - t0 < 1000));
-  window.__slowSelfcheck = false;
-  await sleep(3400);
+    dialogMs < 50 && window.__issueDialogMs < 50));
+  await sleep(300);
+  out.push('issueNoCollectOnClick=' + (window.__calls.filter(c => c.includes(' selfcheck')).length === callsBefore));
   out.push('issueDialogOpen=' + (document.querySelector('#issueDialog').style.display === 'flex'));
   document.querySelector('#issueDesc').value = '酷安开屏广告还在';
-  document.querySelector('#btnIssueSend').click(); await sleep(600);
+  document.querySelector('#btnIssueSend').click(); await sleep(900);
+  out.push('issueCollectOnSend=' + (window.__calls.filter(c => c.includes(' selfcheck')).length === callsBefore + 1));
   const scText = document.querySelector('#diagView').textContent;
   out.push('selfcheckShown=' + (scText.includes('一键上传问题') && scText.includes('gdt.qq.com=block') && scText.includes('规则正在工作') && scText.includes('上传成功')));
   document.querySelector('[data-page="home"]').click(); await sleep(200);
@@ -298,7 +301,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

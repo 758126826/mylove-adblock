@@ -535,7 +535,7 @@ int main(void) {
         CHECK(rules_is_blocked(&rd.rules, "tracker.example.net"));
         rules_free(&rd.rules);
     }
-    /* ---- v1.6: 公众号广告加强域名 + 文章域名不误杀 ---- */
+    /* ---- v1.6: 公众号去广告加强域名 + 文章域名不误杀 ---- */
     {
         Rules wr; rules_init(&wr);
         rules_add_mp_ad(&wr);
