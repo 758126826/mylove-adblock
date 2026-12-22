@@ -3,7 +3,13 @@
 # POST /report  JSON <=64KB，每 IP 每小时 <=10 次；GET 仅 /health。
 import json, os, time
 from collections import defaultdict, deque
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
+try:
+    from http.server import ThreadingHTTPServer  # Python 3.7+
+except ImportError:  # ECS Python 3.6.8 无 ThreadingHTTPServer，兼容写法
+    import socketserver
+    class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
+        daemon_threads = True
 
 ISSUE_FILE = os.environ.get("ML_ISSUE_FILE", "/opt/mylove-issues/issues.jsonl")
 PORT = int(os.environ.get("ML_ISSUE_PORT", "8789"))

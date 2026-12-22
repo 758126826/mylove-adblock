@@ -58,6 +58,12 @@ body{margin:0;min-height:100vh;color:var(--text);
 @keyframes enter{from{opacity:.3;transform:translateY(6px)}to{opacity:1}}
 button{border:0;cursor:pointer;font:inherit;font-weight:700;color:var(--text)}
 button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
+/* v2.5 全按钮三态：默认同组同色、按下变色、完成恢复。
+   全局按下态兜底每个可点击按钮（含一键上传/下拉/导航/动态按钮），
+   选中态指示（nav/choice/开关）另行保留。 */
+button{transition:background .15s,color .15s,box-shadow .15s,transform .1s}
+button:active:not(:disabled){background:linear-gradient(135deg,var(--pink),var(--pink2))!important;
+  color:var(--on-accent)!important;box-shadow:0 8px 20px rgba(231,84,128,.32);transform:scale(.98)}
 /* 顶部品牌区：小图标 + 小名字 */
 .topbar{display:flex;align-items:center;gap:10px;margin:2px 2px 20px}
 .brand-icon{width:36px;height:36px;border-radius:10px;overflow:hidden;flex:none;
@@ -127,7 +133,7 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 .switch input:checked + i:before{transform:translateX(21px)}
 .switch input:disabled + i{opacity:.45;cursor:not-allowed}
 .netpick{flex:none;display:flex;align-items:center;gap:6px;padding:9px 14px;
-  border-radius:99px;background:var(--pink-soft);color:var(--pink);
+  border-radius:99px;background:var(--soft);color:var(--text);border:1px solid var(--line);
   font-weight:700;font-size:13px}
 .netpick:disabled{opacity:.45}
 .netopts{display:none;flex-direction:column;gap:8px;padding:0 0 14px}
@@ -150,9 +156,9 @@ textarea,input[type=search],input[type=text]{width:100%;border:1px solid var(--l
   font:13px/1.6 ui-monospace,Menlo,monospace}
 textarea{min-height:150px;resize:vertical;margin-top:10px}
 .btns{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
-.btns button{padding:11px 20px;border-radius:14px;background:var(--pink-soft)}
+.btns button{padding:11px 20px;border-radius:14px;background:var(--soft);border:1px solid var(--line)}
 .btns button{color:var(--text);transition:background .18s,color .18s,box-shadow .18s}
-.btns button:active:not(:disabled),.btns button.syncing{
+.btns button:active:not(:disabled),.btns button.syncing,.btns button.pressing,.pickbtn:active,.netpick:active,#btnTheme:active,[data-topwhite]:active,[data-del]:active,#btnRetry:active,#btnMoreApps:active{
   background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
 .app{display:flex;align-items:center;gap:12px;
@@ -403,7 +409,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div id="appList"></div>
       <div class="btns">
         <button id="btnMoreApps" aria-label="加载更多应用">加载更多</button>
-        <button class="primary" id="btnSaveApps" data-act aria-label="保存应用名单">保存名单</button>
+        <button id="btnSaveApps" data-act aria-label="保存应用名单">保存名单</button>
       </div>
     </div>
   </section>
@@ -417,7 +423,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <input type="text" id="quickDomain" placeholder="例：ads.example.com"
         aria-label="要添加的域名" autocomplete="off" autocapitalize="none" spellcheck="false">
       <div class="btns">
-        <button class="primary" id="btnQuickBlack" data-act aria-label="加入黑名单">＋ 加黑名单</button>
+        <button id="btnQuickBlack" data-act aria-label="加入黑名单">＋ 加黑名单</button>
         <button id="btnQuickWhite" data-act aria-label="加入白名单">＋ 加白名单</button>
       </div>
       <p id="customCount" style="margin-top:10px">自定义规则：读取中…</p>
@@ -433,7 +439,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="errbox" id="customErr2" style="display:none"></div>
       <textarea id="customText2" spellcheck="false" aria-label="自定义规则批量编辑框"
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com&#10;||tracker.example.net^"></textarea>
-      <div class="btns"><button class="primary" id="btnSaveCustom2" data-act
+      <div class="btns"><button id="btnSaveCustom2" data-act
         aria-label="保存自定义规则并生效">保存并立即生效</button></div>
     </div>
   </section>
@@ -447,7 +453,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <input type="text" id="checkDomain" placeholder="例：ads.example.com"
         aria-label="要测试的域名" autocomplete="off" autocapitalize="none" spellcheck="false">
       <div class="btns">
-        <button class="primary" id="btnCheck" data-act aria-label="测试域名是否被拦截">测试</button>
+        <button id="btnCheck" data-act aria-label="测试域名是否被拦截">测试</button>
         <button id="btnAddWhite" data-act aria-label="把测试域名加入白名单" style="display:none">加入白名单</button>
       </div>
       <div class="check-result" id="checkResult" aria-live="polite"></div>
@@ -458,7 +464,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="errbox" id="customErr" style="display:none"></div>
       <textarea id="customText" spellcheck="false" aria-label="自定义规则编辑框"
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com"></textarea>
-      <div class="btns"><button class="primary" id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button></div>
+      <div class="btns"><button id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button></div>
     </div>
     <div class="card">
       <div class="setrow"><span class="chip" data-tone="orange" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></svg></span>
@@ -535,7 +541,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <div class="errbox" id="sourcesErr" style="display:none"></div>
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
       <div class="btns">
-        <button class="primary" id="btnSaveSources" data-act aria-label="保存更新源">保存更新源</button>
+        <button id="btnSaveSources" data-act aria-label="保存更新源">保存更新源</button>
         <button id="btnSync2" data-act aria-label="立即同步当前档位规则">立即同步</button>
         <button id="btnReload" data-act aria-label="重载引擎">重载引擎</button>
       </div>
@@ -554,7 +560,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
       <p>自启、应用图标/名称、引擎状态的真实检测结果与日志尾部。
         重启后没自启、图标不显示时，打开这里截图即可定位。</p>
       <div class="btns">
-        <button class="primary" id="btnDiag" aria-label="刷新诊断信息">刷新诊断</button>
+        <button id="btnDiag" aria-label="刷新诊断信息">刷新诊断</button>
         <button id="btnDiagCopy" aria-label="复制全部诊断内容">复制诊断</button>
         <button id="btnSelfcheck" aria-label="一键上传问题到服务器">一键上传问题</button>
       </div>
@@ -583,7 +589,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 <div id="issueDialog" role="dialog" aria-label="上传问题" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
   <div style="width:100%;max-width:420px;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
     <h3 style="margin:0 0 6px">说明存在的问题</h3>
-    <p style="margin:0 0 10px;opacity:.75">诊断已自动复制，发送时与说明一起上传，便于定位。</p>
+    <p style="margin:0 0 10px;opacity:.75">诊断正在后台收集并自动复制，发送时与说明一起上传，便于定位。</p>
     <select id="issueCat" aria-label="问题分类" style="width:100%;margin-bottom:10px;box-sizing:border-box">
       <option value="广告没拦住">广告没拦住</option>
       <option value="引擎/自启异常">引擎/自启异常</option>
@@ -594,7 +600,7 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     </select>
     <textarea id="issueDesc" rows="4" maxlength="500" placeholder="请说明存在的问题（如：酷安开屏广告还在、重启后没自启）" aria-label="问题说明" style="width:100%;box-sizing:border-box"></textarea>
     <div class="btns" style="margin-top:12px">
-      <button class="primary" id="btnIssueSend" aria-label="发送问题">发送</button>
+      <button id="btnIssueSend" aria-label="发送问题">发送</button>
       <button id="btnIssueCancel" aria-label="取消上传">取消</button>
     </div>
   </div>
@@ -1823,40 +1829,49 @@ $("#btnDiagCopy").onclick = async () => {
   }
 };
 
-let __issueLines = [];
-$("#btnSelfcheck").onclick = async () => {
+let __issueLines = [], __issuePromise = null;
+async function collectIssueDiag(){
+  const d = await ctl("selfcheck");
+  const lines = [];
+  lines.push("=== 一键上传问题（诊断已自动复制） ===");
+  lines.push("引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
+  lines.push("拦截链: IPv4=" + d.ipv4_active + "，IPv6=" + d.ipv6_active);
+  lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked);
+  lines.push("档位: " + d.profile + "，腾讯去广告加强: " + ((d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad) ? "开" : "关"));
+  lines.push("域名判定: " + d.checks);
+  lines.push(d.running && d.ready && (d.ipv4_active || d.ipv6_active)
+    ? "自检结论: 规则正在工作。" : "自检结论: 规则未在工作。");
+  __issueLines = lines;
   const view = $("#diagView");
-  view.textContent = "收集诊断中…";
-  try {
-    const d = await ctl("selfcheck");
-    const lines = [];
-    lines.push("=== 一键上传问题（诊断已自动复制） ===");
-    lines.push("引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
-    lines.push("拦截链: IPv4=" + d.ipv4_active + "，IPv6=" + d.ipv6_active);
-    lines.push("查询累计: " + d.queries + "，拦截累计: " + d.blocked);
-    lines.push("档位: " + d.profile + "，腾讯去广告加强: " + ((d.tencent_ad !== undefined ? d.tencent_ad : d.wechat_ad) ? "开" : "关"));
-    lines.push("域名判定: " + d.checks);
-    lines.push(d.running && d.ready && (d.ipv4_active || d.ipv6_active)
-      ? "自检结论: 规则正在工作。" : "自检结论: 规则未在工作。");
-    __issueLines = lines;
-    view.textContent = lines.join("\n");
-    window.__diagText = view.textContent;
-    try { if (navigator.clipboard && navigator.clipboard.writeText)
-      await navigator.clipboard.writeText(view.textContent); } catch(e){}
-    const dlg = $("#issueDialog");
-    dlg.style.display = "flex";
-    const ta = $("#issueDesc"); if (ta) ta.focus();
-    log("诊断已自动复制，等待说明问题");
-  } catch(e){
-    view.textContent = "收集诊断失败：" + (e.message || e);
-  }
+  view.textContent = lines.join("\n");
+  window.__diagText = view.textContent;
+  try { if (navigator.clipboard && navigator.clipboard.writeText)
+    await navigator.clipboard.writeText(view.textContent); } catch(e){}
+  return lines;
+}
+/* v2.5：点击立即弹窗（旧版先 await ctl selfcheck，其 sleep 2+1 秒
+   导致过很久才弹窗）；诊断后台收集，发送时合并等待。 */
+$("#btnSelfcheck").onclick = () => {
+  $("#btnSelfcheck").classList.add("pressing");
+  const dlg = $("#issueDialog");
+  dlg.style.display = "flex";
+  const ta = $("#issueDesc"); if (ta) ta.focus();
+  $("#diagView").textContent = "收集诊断中（后台进行，可先填写问题说明）…";
+  __issuePromise = collectIssueDiag().catch(e => {
+    __issueLines = ["=== 一键上传问题 ===", "收集诊断失败：" + (e.message || e)];
+    $("#diagView").textContent = __issueLines.join("\n");
+    return __issueLines;
+  });
+  log("已弹出上传对话框，诊断后台收集");
 };
-$("#btnIssueCancel").onclick = () => { $("#issueDialog").style.display = "none"; };
+$("#btnIssueCancel").onclick = () => { $("#issueDialog").style.display = "none"; $("#btnSelfcheck").classList.remove("pressing"); };
 $("#btnIssueSend").onclick = async () => {
   const view = $("#diagView");
   const desc = ($("#issueDesc") ? $("#issueDesc").value.trim() : "").slice(0, 500);
   const cat = $("#issueCat") ? $("#issueCat").value : "其它";
   $("#issueDialog").style.display = "none";
+  view.textContent = "诊断收尾中，马上上传…";
+  if (__issuePromise) { try { await __issuePromise; } catch(e){} }
   view.textContent = __issueLines.join("\n") + "\n上传中…";
   try {
     const b64 = btoa(unescape(encodeURIComponent("[" + cat + "] " + desc)));

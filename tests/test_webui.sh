@@ -20,7 +20,7 @@ window.__calls = []; window.__profile='light'; window.__scope='global'; window._
 window.ksu = {exec: async cmd => {
   window.__calls.push(cmd);
   const slow = window.__slowStatus && cmd.includes(' status');
-  const delay = slow ? 4000 : (window.__slowAct && cmd.includes(' set-') ? 2500 : 60);
+  const delay = slow ? 4000 : (window.__slowSelfcheck && cmd.includes(' selfcheck') ? 3000 : (window.__slowAct && cmd.includes(' set-') ? 2500 : 60));
   await new Promise(r => setTimeout(r, delay));
   if (window.__failDot && cmd.includes(' set-dot')) return {errno:1, stdout: JSON.stringify({ok:false, error:"模拟失败"})};
   if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
@@ -229,7 +229,24 @@ setTimeout(async () => {
   }
   out.push('styleCtlCall=' + window.__calls.some(c => c.includes('set-ui-style glass')));
   out.push('tencentSwitchOn=' + (document.querySelector('#swTencentAd') && document.querySelector('#swTencentAd').checked === true));
-  document.querySelector('#btnSelfcheck').click(); await sleep(600);
+  // v2.5 无常驻高亮：无 primary 类、同组按钮默认底色一致
+  out.push('noPrimaryClass=' + (document.querySelectorAll('.primary').length === 0));
+  const allBtns = Array.from(document.querySelectorAll('button'));
+  out.push('allButtonsPressedRule=' + (allBtns.length >= 30 &&
+    Array.from(document.styleSheets).some(sh => { try {
+      return Array.from(sh.cssRules).some(r => r.selectorText === 'button:active:not(:disabled)');
+    } catch(e){ return false; } })));
+  const bgOf = id => getComputedStyle(document.querySelector(id)).backgroundColor;
+  out.push('btnGroupSameColor=' + (bgOf('#btnSaveSources') === bgOf('#btnSync2') &&
+    bgOf('#btnDiag') === bgOf('#btnDiagCopy') && bgOf('#btnDiag') === bgOf('#btnSelfcheck')));
+  // v2.5 弹窗即时：自检慢 3 秒时点击后 150ms 内对话框已打开
+  window.__slowSelfcheck = true;
+  const t0 = performance.now();
+  document.querySelector('#btnSelfcheck').click(); await sleep(150);
+  out.push('issueDialogInstant=' + (document.querySelector('#issueDialog').style.display === 'flex' &&
+    performance.now() - t0 < 1000));
+  window.__slowSelfcheck = false;
+  await sleep(3400);
   out.push('issueDialogOpen=' + (document.querySelector('#issueDialog').style.display === 'flex'));
   document.querySelector('#issueDesc').value = '酷安开屏广告还在';
   document.querySelector('#btnIssueSend').click(); await sleep(600);
@@ -281,7 +298,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'tencentSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'tencentSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"
