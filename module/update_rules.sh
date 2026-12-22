@@ -238,7 +238,7 @@ count_black() {
     [ -f "$1" ] || { echo 0; return; }
     awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$1" 2>/dev/null
 }
-MANIFEST_SHA=""; SEED_SHA=""; MANIFEST_BLACK=0; PACKAGE_BYTES=0; MANIFEST_UPDATED=0; MANIFEST_VERSION=""
+MANIFEST_SHA=""; SEED_SHA=""; MANIFEST_BLACK=0; PACKAGE_BYTES=0; MANIFEST_UPDATED=0; MANIFEST_VERSION=""; MANIFEST_ADDED=0; MANIFEST_REMOVED=0
 try_manifest() {
     # 返回 0=已下载, 2=清单哈希无变化跳过下载, 1=失败
     url=$(printf '%s' "$1" | sed 's/[?#].*$//')
@@ -259,6 +259,8 @@ try_manifest() {
     MANIFEST_BLACK=$(manifest_num black "$manifest")
     MANIFEST_UPDATED=$(manifest_num updated "$manifest")
     MANIFEST_VERSION=$(manifest_field version "$manifest")
+    MANIFEST_ADDED=$(manifest_num added "$manifest")
+    MANIFEST_REMOVED=$(manifest_num removed "$manifest")
     stored_upd=$(grep -E '^updated=' "$DATA/manifest.state" 2>/dev/null | cut -d= -f2)
     case "$stored_upd" in ''|*[!0-9]*) stored_upd=0 ;; esac
     if [ "$stored_upd" -gt 0 ] && [ "$MANIFEST_UPDATED" -lt "$stored_upd" ]; then
@@ -396,8 +398,8 @@ echo "package_bytes=$PACKAGE_BYTES" >> "$TMPDIR_U/stats.txt"
 mv -f "$TMPDIR_U/stats.txt" "$DATA/rules_stats.txt" 2>/dev/null
 if [ -n "$MANIFEST_SHA" ]; then
     merged_sha=$(sha256sum "$DATA/rules_full.txt" 2>/dev/null | awk '{print $1}')
-    printf 'sha=%s\nseed_sha=%s\npackage_bytes=%s\nupdated=%s\nversion=%s\nmerged_sha=%s\nmerged_black=%s\n' \
-        "$MANIFEST_SHA" "$SEED_SHA" "$PACKAGE_BYTES" "$MANIFEST_UPDATED" "$MANIFEST_VERSION" "$merged_sha" "$merged_black" > "$DATA/manifest.state.tmp.$$"
+    printf 'sha=%s\nseed_sha=%s\npackage_bytes=%s\nupdated=%s\nversion=%s\nmerged_sha=%s\nmerged_black=%s\nadded=%s\nremoved=%s\n' \
+        "$MANIFEST_SHA" "$SEED_SHA" "$PACKAGE_BYTES" "$MANIFEST_UPDATED" "$MANIFEST_VERSION" "$merged_sha" "$merged_black" "$MANIFEST_ADDED" "$MANIFEST_REMOVED" > "$DATA/manifest.state.tmp.$$"
     mv -f "$DATA/manifest.state.tmp.$$" "$DATA/manifest.state"
     "$ENGINE" --fsync "$DATA/manifest.state" "$DATA" "$DATA/rules_stats.txt" 2>/dev/null
 fi

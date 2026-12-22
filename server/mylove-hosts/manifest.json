@@ -1,14 +1,23 @@
 {
   "name": "My Love 去广告规则",
-  "version": "2026.12.22.2",
-  "updated": 1797913965,
+  "version": "2026.12.22.3",
+  "updated": 1797925370,
   "rules_file": "rules.txt.gz",
-  "sha256": "fe0dae85cdb65d7eed0ec3badcb8c68ecb88487a8758dbff610834278d64a0dc",
-  "black": 237297,
-  "white": 230,
+  "sha256": "dbd556e11e34ae6a12d9649901bf4eaf28f6422da63f42e5ea664b032045bcc3",
+  "black": 435373,
+  "white": 231,
   "sources": [
     "去广告 hosts 种子 17129 条",
     "anti-AD",
-    "AdGuard DNS filter"
-  ]
+    "AdGuard DNS filter",
+    "oisd big",
+    "AdRules",
+    "AWAvenue Ads Rule",
+    "hostsVN",
+    "StevenBlack porn 扩展差集",
+    "国内广告SDK精选与预测扩展"
+  ],
+  "added": 202432,
+  "removed": 4356,
+  "prev_version": "2026.12.22.2"
 }

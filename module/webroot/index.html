@@ -921,6 +921,7 @@ function renderStatus(error){
   const mb = state.package_bytes ? (state.package_bytes/1048576).toFixed(2) + " MB" : "-";
   $("#syncInfo").textContent = "上次同步：" +
     (state.updated ? new Date(state.updated*1000).toLocaleString() : "尚未同步（全量为内置占位）")
+    + (state.rules_version ? " · 规则版本 " + state.rules_version : "")
     + " · 全量规则包 " + mb + " · 清单仅几百字节，无变化不下载";
   renderTop();
 }
@@ -1206,8 +1207,16 @@ async function doSync(){
       await new Promise(res => setTimeout(res, 1500));
       r = await ctl("sync");
     }
-    const msg = !r.ok ? ("同步失败：" + (r.error || "未知错误"))
-      : r.changed === false ? "规则无变化，未下载规则包" : "全量规则已同步";
+    let msg;
+    if (!r.ok) msg = "同步失败：" + (r.error || "未知错误");
+    else if (r.changed === false)
+      msg = "已是最新规则" + (r.version ? "（版本 " + r.version + "）" : "")
+        + (r.new_black ? "，共 " + fmt(r.new_black) + " 条，无变化未下载" : "，无变化未下载");
+    else if (r.new_black !== undefined)
+      msg = "同步完成：新增 " + fmt(r.added || 0) + " 条，清理失效 " + fmt(r.removed || 0)
+        + " 条，总数 " + fmt(r.old_black || 0) + " → " + fmt(r.new_black) + " 条"
+        + (r.version ? "，版本 " + (r.old_version && r.old_version !== r.version ? r.old_version + " → " : "") + r.version : "");
+    else msg = "全量规则已同步";
     toast(msg); log(msg);
     return r;
   } catch(e){

@@ -627,9 +627,17 @@ cmd_gen_apps_meta() {
     return 1
 }
 
+black_list() { # rules file -> sorted black domains (v2.1 同步增删实测)
+    [ -f "$1" ] || return 0
+    sed -e 's/\r$//' -e '/^[[:space:]]*\([#!]\|@@\|$\)/d' -e 's#^||##' -e 's#[\^$].*$##' "$1" 2>/dev/null | sort -u
+}
+manifest_state_get() { grep -E "^$1=" "$DATA/manifest.state" 2>/dev/null | tail -n 1 | cut -d= -f2-; }
 cmd_sync() { # $1=manual|auto
     ensure_defaults
     mode="${1:-manual}"
+    sync_tmp="$DATA/.sync-diff.$$"; mkdir -p "$sync_tmp" 2>/dev/null
+    black_list "$DATA/rules_full.txt" > "$sync_tmp/old.txt"
+    old_black=$(wc -l < "$sync_tmp/old.txt" | tr -d ' '); old_version=$(manifest_state_get version)
     if [ "$mode" = "manual" ]; then
         # 标记手动请求：后台自动同步见此让行，手动优先
         printf '%s %s\n' "$$" "$(date +%s)" > "$DATA/.manual_sync" 2>/dev/null
@@ -638,9 +646,11 @@ cmd_sync() { # $1=manual|auto
     rc=$?
     [ "$mode" = "manual" ] && rm -f "$DATA/.manual_sync"
     if [ $rc -eq 3 ]; then
+        rm -rf "$sync_tmp"
         echo '{"ok":true,"skipped":"manual-priority"}'; return 0
     fi
     if [ $rc -ne 0 ]; then
+        rm -rf "$sync_tmp"
         echo '{"ok":false,"error":"规则更新失败，已保留旧规则"}'; return 1
     fi
     changed=true
@@ -655,7 +665,18 @@ cmd_sync() { # $1=manual|auto
         fi
         lock_release_main
     fi
-    printf '{"ok":true,"changed":%s}\n' "$changed"
+    black_list "$DATA/rules_full.txt" > "$sync_tmp/new.txt"
+    new_black=$(wc -l < "$sync_tmp/new.txt" | tr -d ' ')
+    if [ "$changed" = "true" ]; then
+        added=$(comm -13 "$sync_tmp/old.txt" "$sync_tmp/new.txt" 2>/dev/null | wc -l | tr -d ' ')
+        removed=$(comm -23 "$sync_tmp/old.txt" "$sync_tmp/new.txt" 2>/dev/null | wc -l | tr -d ' ')
+    else added=0; removed=0; fi
+    rm -rf "$sync_tmp"
+    case "$added" in ''|*[!0-9]*) added=0 ;; esac
+    case "$removed" in ''|*[!0-9]*) removed=0 ;; esac
+    new_version=$(manifest_state_get version)
+    printf '{"ok":true,"changed":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s"}\n' \
+        "$changed" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version"
 }
 cmd_status() {
     ensure_defaults
@@ -725,7 +746,7 @@ cmd_status() {
         esac
         top=$(state_raw top)
     fi
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","tencent_ad":%s,"wechat_ad":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"tcp_strict":%s,"log":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s"}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(state_get queries 0)" "$(state_get blocked 0)" "$(state_get allowed 0)" "$(state_get errors 0)" \
@@ -741,7 +762,8 @@ cmd_status() {
         "$(cfg_enum ui_style glass jade material miuix aurora glass)" \
         "$(cfg_get ui_colors "" | grep -E '^((on|off|accent|ambient)=(#[0-9a-fA-F]{6}|default),?)+$' || true)" \
         "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" \
-        "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")"
+        "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" \
+        "$(json_escape "$(manifest_state_get version)")"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
