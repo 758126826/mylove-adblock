@@ -272,9 +272,9 @@ setTimeout(async () => {
     navEl.getBoundingClientRect().width / 2 - document.documentElement.clientWidth / 2) < 3));
   document.querySelector('[data-page="settings"]').click(); await sleep(300);
   out.push('settingIcons=' + (document.querySelectorAll('.chip svg').length >= 8));
-  out.push('colorRows=' + (['on','off','accent','ambient'].every(k =>
+  out.push('colorRows=' + (['on','off','accent','ambient','btn'].every(k =>
     document.querySelector('[data-color-pick="' + k + '"]') &&
-    document.querySelectorAll('#palette-' + k + ' .swatch').length >= 8)));
+    document.querySelectorAll('#palette-' + k + ' .swatch').length >= 25)));
   document.querySelector('[data-color-pick="on"]').click(); await sleep(150);
   out.push('paletteOpen=' + document.querySelector('#palette-on').classList.contains('open'));
   document.querySelector('#palette-on .swatch[data-color-val="#0f9d63"]').click(); await sleep(200);
@@ -288,7 +288,24 @@ setTimeout(async () => {
   out.push('colorCtlCall=' + window.__calls.some(c => c.includes('set-ui-colors') && c.includes('on=#0f9d63')));
   out.push('colorContrastGuard=' + (typeof window.__mlContrast === 'function' &&
     window.__mlContrast('#ffffff', '#000000') > 20));
+  // v2.8 背景氛围色全风格：固定氛围层 + 选色瞬间生效（Miuix 亦然）
+  document.querySelector('[data-color-pick="ambient"]').click(); await sleep(150);
+  document.querySelector('#palette-ambient .swatch[data-color-val="#fcd34d"]').click(); await sleep(200);
+  const glowVar = getComputedStyle(document.documentElement).getPropertyValue('--ambient-glow');
+  const beforeCs = getComputedStyle(document.body, '::before');
+  out.push('ambientGlowVar=' + (glowVar.includes('252') && glowVar.includes('211')));
+  out.push('ambientLayerFixed=' + (beforeCs.position === 'fixed' &&
+    beforeCs.backgroundImage.includes('radial-gradient')));
+  // v2.8 按键颜色：默认态生效 + 文字对比守卫
+  document.querySelector('[data-color-pick="btn"]').click(); await sleep(150);
+  document.querySelector('#palette-btn .swatch[data-color-val="#2563eb"]').click(); await sleep(200);
+  out.push('btnColorApplied=' + (getComputedStyle(document.documentElement)
+    .getPropertyValue('--user-btn').trim() === '#2563eb'));
+  out.push('btnColorText=' + (getComputedStyle(document.documentElement)
+    .getPropertyValue('--user-btn-text').trim() === '#ffffff'));
   document.querySelector('[data-page="home"]').click(); await sleep(200);
+  const actBtn = document.querySelector('.actions button');
+  out.push('btnColorOnButton=' + (getComputedStyle(actBtn).backgroundColor === 'rgb(37, 99, 235)'));
   document.title = 'RESULT ' + out.join(' ');
 }, 100);
 </script></body>'''
@@ -301,7 +318,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"

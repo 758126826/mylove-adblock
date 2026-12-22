@@ -13,7 +13,19 @@ try{ var _t = localStorage.getItem("ml-theme");
   if (_c.on) { _r.setProperty("--user-on", _c.on); _r.setProperty("--user-on2", _c.on2 || _c.on); }
   if (_c.off) _r.setProperty("--user-off", _c.off);
   if (_c.accent) { _r.setProperty("--pink", _c.accent); _r.setProperty("--pink2", _c.accent2 || _c.accent); }
-  if (_c.ambient) _r.setProperty("--ambient", _c.ambient);
+  if (_c.ambient && /^#[0-9a-fA-F]{6}$/.test(_c.ambient)){
+    var _n = parseInt(_c.ambient.slice(1), 16);
+    var _rgb = (_n >> 16 & 255) + "," + (_n >> 8 & 255) + "," + (_n & 255);
+    var _dark = _t === "dark" || (_t !== "light" && window.matchMedia &&
+      matchMedia("(prefers-color-scheme:dark)").matches);
+    _r.setProperty("--ambient", "rgba(" + _rgb + "," + (_dark ? ".38" : ".5") + ")");
+    _r.setProperty("--ambient-glow", "rgba(" + _rgb + "," + (_dark ? ".36" : ".55") + ")");
+    _r.setProperty("--orb", _c.ambient); }
+  if (_c.btn && /^#[0-9a-fA-F]{6}$/.test(_c.btn)){
+    _r.setProperty("--user-btn", _c.btn);
+    var _bn = parseInt(_c.btn.slice(1), 16);
+    var _bl = .2126 * (_bn >> 16 & 255) + .7152 * (_bn >> 8 & 255) + .0722 * (_bn & 255);
+    _r.setProperty("--user-btn-text", _bl > 150 ? "#1a1025" : "#ffffff"); }
   var _s = localStorage.getItem("ml-style");
   document.documentElement.dataset.style =
     ["jade","material","miuix","aurora","glass"].indexOf(_s) >= 0 ? _s : "glass";
@@ -27,7 +39,7 @@ try{ var _t = localStorage.getItem("ml-theme");
   --green:#14713f; --green-soft:rgba(46,158,107,.13);
   --red:#d6455a; --red-soft:rgba(214,69,90,.11);
   --amber:#b97a12; --amber-soft:rgba(217,164,65,.16);
-  --shadow:0 8px 24px rgba(231,84,128,.10);
+  --shadow:0 8px 24px rgba(231,84,128,.10); --ambient-glow:rgba(247,168,184,.45);
 }
 :root[data-theme="dark"]{
   --bg:#1b1317; --orb:#3a2129; --card:rgba(44,31,37,.92); --card2:#31232a;
@@ -36,7 +48,7 @@ try{ var _t = localStorage.getItem("ml-theme");
   --green:#5fd69b; --green-soft:rgba(76,195,138,.15);
   --red:#ff8792; --red-soft:rgba(255,135,146,.13);
   --amber:#eec27a; --amber-soft:rgba(238,194,122,.14);
-  --shadow:0 8px 24px rgba(0,0,0,.32);
+  --shadow:0 8px 24px rgba(0,0,0,.32); --ambient-glow:rgba(255,122,162,.34);
 }
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
@@ -46,14 +58,19 @@ try{ var _t = localStorage.getItem("ml-theme");
     --green:#5fd69b; --green-soft:rgba(76,195,138,.15);
     --red:#ff8792; --red-soft:rgba(255,135,146,.13);
     --amber:#eec27a; --amber-soft:rgba(238,194,122,.14);
-    --shadow:0 8px 24px rgba(0,0,0,.32); }
+    --shadow:0 8px 24px rgba(0,0,0,.32); --ambient-glow:rgba(255,122,162,.34); }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;min-height:100vh;color:var(--text);
   font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
   background:radial-gradient(520px 340px at -12% -10%,var(--orb),transparent 65%),
              radial-gradient(460px 320px at 112% 2%,var(--pink-soft),transparent 60%),var(--bg)}
-.wrap{max-width:760px;margin:0 auto;padding:20px 16px 108px}
+/* v2.8 背景氛围色全风格生效：固定氛围层（左上+右下双光晕，滚动不消失），
+   五风格（含 Miuix 深色/极光）都明显可见；卡片不透明/近不透明，正文对比不受影响 */
+body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(620px 420px at -8% -6%,var(--ambient-glow),transparent 68%),
+             radial-gradient(560px 400px at 108% 104%,var(--ambient-glow),transparent 68%)}
+.wrap{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:20px 16px 108px}
 .page{display:none}.page.active{display:block;animation:enter .25s ease}
 @keyframes enter{from{opacity:.3;transform:translateY(6px)}to{opacity:1}}
 button{border:0;cursor:pointer;font:inherit;font-weight:700;color:var(--text)}
@@ -161,6 +178,10 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .btns button:active:not(:disabled),.btns button.syncing,.btns button.pressing,.pickbtn:active,.netpick:active,#btnTheme:active,[data-topwhite]:active,[data-del]:active,#btnRetry:active,#btnMoreApps:active{
   background:linear-gradient(135deg,var(--pink),var(--pink2));color:var(--on-accent);
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
+/* v2.8 按键颜色：全部按钮默认态（未按时）颜色，按下变色/完成恢复不变 */
+:root{--user-btn:var(--soft);--user-btn-text:var(--text)}
+.actions button,.btns button,.pickbtn{background:var(--user-btn);color:var(--user-btn-text)}
+.pickbtn .caret{color:inherit;opacity:.65}
 .app{display:flex;align-items:center;gap:12px;
   padding:10px 2px;border-bottom:1px solid var(--line)}
 .app:last-child{border-bottom:0}
@@ -296,9 +317,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
 /* v2.0 颜色设置：紧凑行 + 展开色板 */
 .color-dot{width:22px;height:22px;border-radius:50%;flex:none;
   border:2px solid rgba(255,255,255,.85);box-shadow:0 2px 8px rgba(0,0,0,.25),inset 0 1px 2px rgba(255,255,255,.6)}
-.palette{display:none;flex-wrap:wrap;gap:10px;padding:2px 0 16px 53px}
+.palette{display:none;flex-wrap:wrap;gap:8px;padding:2px 0 16px 53px}
 .palette.open{display:flex}
-.swatch{width:40px;height:40px;border-radius:50%;flex:none;position:relative;
+.swatch{width:34px;height:34px;border-radius:50%;flex:none;position:relative;
   border:2px solid rgba(255,255,255,.8);box-shadow:0 4px 12px rgba(0,0,0,.22),inset 0 2px 4px rgba(255,255,255,.55)}
 .swatch.active{outline:2.5px solid var(--pink);outline-offset:2.5px}
 .swatch .tick{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
@@ -490,31 +511,37 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     <div class="card">
       <div class="setrow"><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3c3.5 4.2 6 7.6 6 10.5a6 6 0 1 1-12 0C6 10.6 8.5 7.2 12 3z"/><circle cx="9.5" cy="14" r="1.4"/><circle cx="14.5" cy="11" r="1.2"/></svg></span>
         <div class="grow"><div class="t">界面颜色</div>
-        <div class="d">分别选开启、未开启、强调与氛围颜色，点击色块瞬间生效并记住</div></div></div>
+        <div class="d">分别选开启、未开启、强调、氛围与按键颜色，点击色块瞬间生效并记住</div></div></div>
       <div class="setrow"><span class="color-dot" id="dot-on" aria-hidden="true"></span>
         <div class="grow"><div class="t">开启状态颜色</div>
-        <div class="d">开关打开时的颜色</div></div>
+        <div class="d">开关打开时轨道的颜色</div></div>
         <button type="button" class="pickbtn" data-color-pick="on" aria-expanded="false"
           aria-label="选择开启状态颜色"><span class="cur" id="label-on">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
       <div class="palette" id="palette-on" role="radiogroup" aria-label="开启状态颜色色板"></div>
       <div class="setrow"><span class="color-dot" id="dot-off" aria-hidden="true"></span>
         <div class="grow"><div class="t">未开启状态颜色</div>
-        <div class="d">开关关闭时的轨道颜色</div></div>
+        <div class="d">开关关闭时轨道的颜色</div></div>
         <button type="button" class="pickbtn" data-color-pick="off" aria-expanded="false"
           aria-label="选择未开启状态颜色"><span class="cur" id="label-off">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
       <div class="palette" id="palette-off" role="radiogroup" aria-label="未开启状态颜色色板"></div>
       <div class="setrow"><span class="color-dot" id="dot-accent" aria-hidden="true"></span>
         <div class="grow"><div class="t">强调色</div>
-        <div class="d">按钮、选中态与重点文字的颜色</div></div>
+        <div class="d">按钮按下/选中时的颜色，也是重点文字颜色</div></div>
         <button type="button" class="pickbtn" data-color-pick="accent" aria-expanded="false"
           aria-label="选择强调色"><span class="cur" id="label-accent">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
       <div class="palette" id="palette-accent" role="radiogroup" aria-label="强调色色板"></div>
       <div class="setrow"><span class="color-dot" id="dot-ambient" aria-hidden="true"></span>
         <div class="grow"><div class="t">背景氛围色</div>
-        <div class="d">背景光晕的颜色</div></div>
+        <div class="d">页面背景光晕的颜色，五种风格都生效，滚动时也在</div></div>
         <button type="button" class="pickbtn" data-color-pick="ambient" aria-expanded="false"
           aria-label="选择背景氛围色"><span class="cur" id="label-ambient">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
       <div class="palette" id="palette-ambient" role="radiogroup" aria-label="背景氛围色色板"></div>
+      <div class="setrow"><span class="color-dot" id="dot-btn" aria-hidden="true"></span>
+        <div class="grow"><div class="t">按键颜色</div>
+        <div class="d">按钮未按时的底色，按下变色与完成恢复不变</div></div>
+        <button type="button" class="pickbtn" data-color-pick="btn" aria-expanded="false"
+          aria-label="选择按键颜色"><span class="cur" id="label-btn">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
+      <div class="palette" id="palette-btn" role="radiogroup" aria-label="按键颜色色板"></div>
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
@@ -846,7 +873,7 @@ async function refreshInner(){
       if (fresh.ui_colors && !localStorage.getItem("ml-colors")){
         const parsed = {};
         String(fresh.ui_colors).split(",").forEach(kv => {
-          const m = kv.match(/^(on|off|accent|ambient)=(#[0-9a-fA-F]{6})$/);
+          const m = kv.match(/^(on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6})$/);
           if (m) parsed[m[1]] = m[2].toLowerCase(); });
         if (Object.keys(parsed).length && typeof applyColors === "function"){
           uiColors = parsed; applyColors(false); }
@@ -1331,16 +1358,11 @@ applyStyle(document.documentElement.dataset.style || "glass", false);
 /* v2.0 界面颜色：开启/未开启/强调/氛围四色，精选色板点击瞬间生效，
    localStorage + ctl config 双持久化；对比度守卫自动调文字/强调明暗。 */
 const COLOR_PALETTES = {
-  on: [["默认",""],["爱心橙红","#d63a00"],["嫩粉","#e75480"],["玫红","#c2185b"],
-       ["翡翠绿","#0f9d63"],["天空蓝","#1e88e5"],["紫罗兰","#7c3aed"],
-       ["青碧","#0d9488"],["琥珀","#d97706"]],
-  off: [["默认",""],["雾灰紫","#8b7d9b"],["蓝灰","#7d8aa0"],["粉灰","#b08a96"],
-        ["青灰","#7a948f"],["暖灰","#9a8a80"],["深灰","#4b5563"],["浅银","#c3cad4"]],
-  accent: [["默认",""],["嫩粉","#e75480"],["爱心橙红","#d63a00"],["玫红","#c2185b"],
-       ["紫罗兰","#7c3aed"],["天空蓝","#1e88e5"],["翡翠绿","#0f9d63"],
-       ["青碧","#0d9488"],["琥珀","#b45309"]],
-  ambient: [["默认",""],["粉紫","#c084fc"],["嫩粉","#f9a8c9"],["天空蓝","#7dd3fc"],
-       ["青碧","#5eead4"],["琥珀","#fcd34d"],["爱心橙","#fdba74"],["紫罗兰","#a78bfa"]]
+  on: [["默认",""], ["爱心橙红","#d63a00"], ["嫩粉","#e75480"], ["玫红","#c2185b"], ["翡翠绿","#0f9d63"], ["天空蓝","#1e88e5"], ["紫罗兰","#7c3aed"], ["青碧","#0d9488"], ["琥珀","#d97706"], ["红宝石","#e11d48"], ["珊瑚红","#ff6b5e"], ["橘橙","#f97316"], ["金黄","#ca8a04"], ["青柠绿","#65a30d"], ["翠绿","#10b981"], ["墨绿","#047857"], ["青色","#06b6d4"], ["湖蓝","#0284c7"], ["宝蓝","#2563eb"], ["靛蓝","#4f46e5"], ["葡萄紫","#9333ea"], ["品红","#c026d3"], ["粉红","#ec4899"], ["玫瑰红","#f43f5e"], ["深红","#b91c1c"]],
+  off: [["默认",""], ["雾灰紫","#8b7d9b"], ["蓝灰","#7d8aa0"], ["粉灰","#b08a96"], ["青灰","#7a948f"], ["暖灰","#9a8a80"], ["深灰","#4b5563"], ["浅银","#c3cad4"], ["石板灰","#64748b"], ["炭灰","#374151"], ["银灰","#9ca3af"], ["深蓝灰","#475569"], ["雾蓝","#7c93b8"], ["湖灰","#6d8ea0"], ["浅灰蓝","#b6c2d2"], ["薰衣草灰","#9b8ec4"], ["藕荷","#b39eb5"], ["玫瑰灰","#c08a9a"], ["浅粉灰","#d8b4c0"], ["陶土灰","#b07d62"], ["沙色","#c2a878"], ["奶咖","#a68a64"], ["暖褐灰","#a1887f"], ["橄榄灰","#8a9160"], ["苔绿灰","#6b8f71"], ["浅青灰","#a8c3bc"]],
+  accent: [["默认",""], ["嫩粉","#e75480"], ["爱心橙红","#d63a00"], ["玫红","#c2185b"], ["紫罗兰","#7c3aed"], ["天空蓝","#1e88e5"], ["翡翠绿","#0f9d63"], ["青碧","#0d9488"], ["琥珀","#b45309"], ["红宝石","#e11d48"], ["珊瑚红","#e0524d"], ["橘橙","#ea580c"], ["金黄","#a16207"], ["青柠绿","#4d7c0f"], ["翠绿","#059669"], ["墨绿","#065f46"], ["青色","#0891b2"], ["湖蓝","#0369a1"], ["宝蓝","#1d4ed8"], ["靛蓝","#4338ca"], ["葡萄紫","#7e22ce"], ["品红","#a21caf"], ["粉红","#db2777"], ["玫瑰红","#be123c"], ["深红","#991b1b"]],
+  btn: [["默认",""], ["嫩粉","#f7a8b8"], ["樱花粉","#fbcfe8"], ["玫瑰粉","#fecdd3"], ["珊瑚","#fda4af"], ["蜜桃","#fed7aa"], ["杏黄","#fde68a"], ["柠檬","#fef08a"], ["青柠","#d9f99d"], ["薄荷","#a7f3d0"], ["天青","#a5f3fc"], ["浅蓝","#bfdbfe"], ["丁香","#ddd6fe"], ["薰衣草","#e9d5ff"], ["爱心橙红","#d63a00"], ["玫红","#c2185b"], ["粉红","#ec4899"], ["橘橙","#f97316"], ["琥珀","#d97706"], ["翡翠绿","#0f9d63"], ["青碧","#0d9488"], ["天空蓝","#1e88e5"], ["宝蓝","#2563eb"], ["紫罗兰","#7c3aed"], ["葡萄紫","#9333ea"], ["深灰","#4b5563"]],
+  ambient: [["默认",""], ["粉紫","#c084fc"], ["嫩粉","#f9a8c9"], ["天空蓝","#7dd3fc"], ["青碧","#5eead4"], ["琥珀","#fcd34d"], ["爱心橙","#fdba74"], ["紫罗兰","#a78bfa"], ["樱花粉","#fbcfe8"], ["玫瑰粉","#fecdd3"], ["珊瑚粉","#fda4af"], ["粉红","#f472b6"], ["蜜桃","#fed7aa"], ["杏黄","#fde68a"], ["柠檬黄","#fef08a"], ["青柠","#d9f99d"], ["薄荷","#a7f3d0"], ["翡翠浅","#6ee7b7"], ["天青","#a5f3fc"], ["湖蓝浅","#67e8f9"], ["浅蓝","#bfdbfe"], ["宝蓝浅","#93c5fd"], ["丁香","#ddd6fe"], ["薰衣草","#e9d5ff"], ["品红浅","#f0abfc"], ["紫罗兰深","#8b5cf6"]]
 };
 let uiColors = {};
 try { uiColors = JSON.parse(localStorage.getItem("ml-colors") || "{}") || {}; } catch(e){ uiColors = {}; }
@@ -1365,6 +1387,13 @@ function guardAccent(h){ const bg = isDarkNow() ? "#241536" : "#ffffff";
   return out; }
 function onAccentText(h){ return contrast(h, "#ffffff") >= contrast(h, "#1a1025")
   ? "#ffffff" : "#1a1025"; }
+/* 按键颜色守卫：文字取黑/白对比更高者，不足 4.5 就把底色向反方向调到够 */
+function guardBtn(h){ let out = h, guard = 0;
+  const best = () => Math.max(contrast(out, "#ffffff"), contrast(out, "#1a1025"));
+  while (best() < 4.5 && guard++ < 24)
+    out = mixHex(out, contrast(out, "#ffffff") >= contrast(out, "#1a1025")
+      ? "#000000" : "#ffffff", .08);
+  return out; }
 window.__mlContrast = contrast;
 function applyColors(persist){
   const r = document.documentElement.style;
@@ -1382,8 +1411,13 @@ function applyColors(persist){
   if (uiColors.ambient){ const a = hexRgb(uiColors.ambient);
     set("--ambient", "rgba(" + a[0] + "," + a[1] + "," + a[2] + "," +
       (isDarkNow() ? ".38" : ".5") + ")");
+    set("--ambient-glow", "rgba(" + a[0] + "," + a[1] + "," + a[2] + "," +
+      (isDarkNow() ? ".36" : ".55") + ")");
     set("--orb", uiColors.ambient); }
-  else { set("--ambient", ""); set("--orb", ""); }
+  else { set("--ambient", ""); set("--ambient-glow", ""); set("--orb", ""); }
+  if (uiColors.btn){ const g = guardBtn(uiColors.btn);
+    set("--user-btn", g); set("--user-btn-text", onAccentText(g)); }
+  else { set("--user-btn", ""); set("--user-btn-text", ""); }
   for (const key of Object.keys(COLOR_PALETTES)){
     const cur = uiColors[key] || "";
     const hit = COLOR_PALETTES[key].find(x => x[1] === cur);
@@ -1399,7 +1433,7 @@ function applyColors(persist){
   if (persist){
     try { localStorage.setItem("ml-colors", JSON.stringify(uiColors)); } catch(e){}
     if (hasBridge()){
-      const parts = ["on","off","accent","ambient"]
+      const parts = ["on","off","accent","ambient","btn"]
         .map(k => k + "=" + (uiColors[k] || "default")).join(",");
       ctl("set-ui-colors " + parts).catch(() => {});
     }

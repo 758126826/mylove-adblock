@@ -776,7 +776,7 @@ cmd_status() {
         "$([ "$(update_network_get)" = "wifi" ] && echo 1 || echo 0)" "$(stats_get package_bytes "$profile")" \
         "$(cfg_bool autostart 1)" \
         "$(cfg_enum ui_style glass jade material miuix aurora glass)" \
-        "$(cfg_get ui_colors "" | grep -E '^((on|off|accent|ambient)=(#[0-9a-fA-F]{6}|default),?)+$' || true)" \
+        "$(cfg_get ui_colors "" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)" \
         "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" \
         "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" \
         "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" \
@@ -1275,8 +1275,8 @@ case "$1" in
         esac
         ;;
     set-ui-colors)
-        # v2.0 界面颜色持久化：on/off/accent/ambient=#rrggbb|default 逗号分隔，严格校验
-        if echo "$2" | grep -Eq '^((on|off|accent|ambient)=(#[0-9a-fA-F]{6}|default),?)+$' \
+        # v2.0 界面颜色持久化：on/off/accent/ambient/btn=#rrggbb|default 逗号分隔，严格校验
+        if echo "$2" | grep -Eq '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' \
            && [ "${#2}" -le 80 ]; then
             ensure_defaults; cfg_set ui_colors "$2"; echo '{"ok":true}'
         else echo '{"ok":false}'; exit 1; fi
