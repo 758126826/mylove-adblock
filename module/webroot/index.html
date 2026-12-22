@@ -77,11 +77,12 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 .metric b{display:block;font-size:16px;font-weight:800}
 .metric span{font-size:11px;color:var(--muted)}
 /* 三按钮 */
-.actions{display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:10px;margin:14px 0 22px}
+.actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:14px 0 22px}
 .actions button{padding:14px 0;border-radius:16px;font-size:14px;border:1px solid var(--line)}
 .actions button:active:not(:disabled),.choice:active:not(:disabled){transform:scale(.98)}
-#btnStart{background:var(--green-soft);color:var(--green)}
-#btnStop{background:var(--red-soft);color:var(--red)}
+#btnToggle{background:var(--green-soft);color:var(--green)}
+#btnToggle.running{background:var(--red-soft);color:var(--red)}
+#btnCustomEntry{background:var(--pink-soft);color:var(--pink)}
 #btnSync{background:linear-gradient(135deg,var(--pink),var(--pink2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.32)}
 /* 分区标题 */
@@ -127,10 +128,18 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .btns button{padding:11px 20px;border-radius:14px;background:var(--pink-soft)}
 .btns button.primary{background:linear-gradient(135deg,var(--pink),var(--pink2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
-.app{display:flex;justify-content:space-between;align-items:center;gap:12px;
-  padding:11px 2px;border-bottom:1px solid var(--line)}
+.app{display:flex;align-items:center;gap:12px;
+  padding:10px 2px;border-bottom:1px solid var(--line)}
 .app:last-child{border-bottom:0}
-.app .pkg{word-break:break-all;font-size:13px}
+.app .icon{width:42px;height:42px;border-radius:11px;flex:none;object-fit:cover;
+  background:var(--pink-soft)}
+.app .icon-fallback{width:42px;height:42px;border-radius:11px;flex:none;
+  display:flex;align-items:center;justify-content:center;font-weight:800;
+  font-size:17px;color:var(--pink);background:var(--pink-soft)}
+.app .meta{flex:1;min-width:0}
+.app .label{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.app .pkg{word-break:break-all;font-size:11.5px;color:var(--muted)}
 .badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:99px;
   font-size:10.5px;font-weight:700;background:var(--amber-soft);color:var(--amber);
   vertical-align:1px;white-space:nowrap}
@@ -150,10 +159,12 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .check-result .pass{color:var(--green);font-weight:800}
 .check-result code{font:12px ui-monospace,Menlo,monospace;word-break:break-all}
 /* 底部导航 */
-nav{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;display:flex;gap:4px;
+nav{position:fixed;left:50%;transform:translateX(-50%);
+  bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;gap:4px;
   padding:5px;border-radius:99px;background:var(--card);border:1px solid var(--line);
-  box-shadow:var(--shadow);backdrop-filter:blur(16px);z-index:9}
-nav button{border-radius:99px;padding:10px 24px;background:transparent;white-space:nowrap;font-size:13.5px}
+  box-shadow:var(--shadow);backdrop-filter:blur(16px);z-index:50;pointer-events:auto}
+nav button{border-radius:99px;padding:12px 16px;min-height:48px;background:transparent;
+  white-space:nowrap;font-size:13.5px;touch-action:manipulation}
 nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));color:#fff;
   box-shadow:0 6px 16px rgba(231,84,128,.3)}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(20px);
@@ -190,9 +201,9 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
     </div>
 
     <div class="actions">
-      <button id="btnStart" data-act aria-label="启动去广告引擎">启动</button>
-      <button id="btnStop" data-act aria-label="停止去广告引擎">停止</button>
+      <button id="btnToggle" data-act aria-label="启动或停止去广告引擎">启动</button>
       <button id="btnSync" data-act aria-label="同步全量规则">同步规则</button>
+      <button id="btnCustomEntry" aria-label="打开手动添加规则页">自定义规则</button>
     </div>
 
     <div class="sec-head"><h2>规则强度</h2>
@@ -251,13 +262,43 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
         引擎看到的来源是系统而不是应用本身，所以按应用拦截/放行对这类应用
         <b>可能不生效</b>；只有应用自己直连 DNS 时才准。全局拦截最可靠。
         共享 UID 的应用（多个包名共用一个 UID）会一损俱损：勾一个等于勾同组全部。</div>
-      <input type="search" id="appSearch" placeholder="搜索包名…" aria-label="搜索应用包名">
+      <input type="search" id="appSearch" placeholder="搜索应用名称或包名…" aria-label="搜索应用包名">
       <p id="appCount" style="margin-top:10px">读取中…</p>
       <div id="appList"></div>
       <div class="btns">
         <button id="btnMoreApps" aria-label="加载更多应用">加载更多</button>
         <button class="primary" id="btnSaveApps" data-act aria-label="保存应用名单">保存名单</button>
       </div>
+    </div>
+  </section>
+
+  <section class="page" id="page-custom" aria-label="手动添加规则">
+    <div class="card pad">
+      <h2>手动添加规则</h2>
+      <p>输入域名，一键加入黑名单（拦截）或白名单（放行）。保存后立即重载生效，
+        轻量/全量两档都适用。</p>
+      <div style="height:10px"></div>
+      <input type="text" id="quickDomain" placeholder="例：ads.example.com"
+        aria-label="要添加的域名" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <div class="btns">
+        <button class="primary" id="btnQuickBlack" data-act aria-label="加入黑名单">＋ 加黑名单</button>
+        <button id="btnQuickWhite" data-act aria-label="加入白名单">＋ 加白名单</button>
+      </div>
+      <p id="customCount" style="margin-top:10px">自定义规则：读取中…</p>
+    </div>
+    <div class="card pad">
+      <h2>已有自定义规则</h2>
+      <div id="customList"></div>
+    </div>
+    <div class="card pad">
+      <h2>批量导入 / 编辑全部</h2>
+      <p>一行一条，支持纯域名、||domain^、@@ 白名单、hosts 格式（0.0.0.0 域名），
+        可直接粘贴多行。</p>
+      <div class="errbox" id="customErr2" style="display:none"></div>
+      <textarea id="customText2" spellcheck="false" aria-label="自定义规则批量编辑框"
+        placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com&#10;||tracker.example.net^"></textarea>
+      <div class="btns"><button class="primary" id="btnSaveCustom2" data-act
+        aria-label="保存自定义规则并生效">保存并立即生效</button></div>
     </div>
   </section>
 
@@ -322,9 +363,10 @@ nav button.active{background:linear-gradient(135deg,var(--pink),var(--pink2));co
   </section>
 </div>
 <nav aria-label="主导航">
-  <button data-page="home" class="active" aria-label="打开首页">首页</button>
-  <button data-page="apps" aria-label="打开应用名单页">放行应用</button>
-  <button data-page="settings" aria-label="打开设置页">设置</button>
+  <button type="button" data-page="home" class="active" aria-label="打开首页">首页</button>
+  <button type="button" data-page="apps" aria-label="打开应用名单页">放行应用</button>
+  <button type="button" data-page="custom" aria-label="打开手动添加规则页">添加规则</button>
+  <button type="button" data-page="settings" aria-label="打开设置页">设置</button>
 </nav>
 <div id="toast" role="status"></div>
 <script>
@@ -338,6 +380,26 @@ let state = {scope:"global", profile:"light"};
 let apps = [], appsLoaded = false, appRenderLimit = 100, busy = false, lastCheckDomain = "";
 let settingsLoaded = {custom:false, sources:false};
 let previewMode = false;
+/* 底部导航最先绑定（v1.3 真机修复）：不依赖后续任何初始化/状态请求，
+   点击立即切换页面，数据加载异步进行，绝不被状态轮询或忙碌禁用阻塞。 */
+function goPage(name){
+  document.querySelectorAll("nav button").forEach(x =>
+    x.classList.toggle("active", x.dataset.page === name));
+  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  const pg = document.querySelector("#page-" + name);
+  if (pg) pg.classList.add("active");
+  window.scrollTo(0, 0);
+  if (name === "apps" && typeof loadApps === "function") loadApps();
+  if (name === "settings" && typeof loadSettings === "function") loadSettings();
+  if (name === "custom" && typeof loadCustom === "function") loadCustom();
+}
+document.querySelectorAll("nav button").forEach(b => {
+  b.disabled = false;
+  b.addEventListener("click", () => goPage(b.dataset.page));
+});
+window.addEventListener("error", e => {
+  try { log("界面脚本错误：" + (e.message || e)); } catch(_){}
+});
 
 function esc(s){ return String(s == null ? "" : s)
   .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
@@ -359,11 +421,11 @@ async function exec(cmd){
   if (typeof ksu !== "undefined" && ksu.exec){
     const r = await ksu.exec(cmd);
     if (typeof r === "string") return {code:0, stdout:r, stderr:""};
-    return {code:Number(r.errno ?? r.code ?? 0), stdout:String(r.stdout||""), stderr:String(r.stderr||"")};
+    return {code:Number(r.errno != null ? r.errno : (r.code != null ? r.code : 0)), stdout:String(r.stdout||""), stderr:String(r.stderr||"")};
   }
   if (typeof apatch !== "undefined" && apatch.exec){
     const r = await apatch.exec(cmd);
-    return {code:Number(r.errno ?? r.code ?? 0),
+    return {code:Number(r.errno != null ? r.errno : (r.code != null ? r.code : 0)),
             stdout:String((r && r.stdout) || r || ""), stderr:String((r && r.stderr)||"")};
   }
   throw new Error("preview");
@@ -382,6 +444,7 @@ const fmt = n => Number(n||0).toLocaleString();
 function setBusy(on, label){
   busy = on;
   document.querySelectorAll("[data-act]").forEach(el => { el.disabled = on; });
+  document.querySelectorAll("nav button").forEach(el => { el.disabled = false; });
   const syncBtns = [$("#btnSync"), $("#btnSync2")];
   syncBtns.forEach(b => { if (b) b.textContent = on && label ? label
     : (b.id === "btnSync" ? "同步规则" : "立即同步"); });
@@ -399,13 +462,20 @@ const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:13209, 
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
+let refreshInFlight = null;
 async function refresh(){
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = refreshInner().finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
+}
+async function refreshInner(){
   previewMode = !hasBridge();
   let error = "";
   if (previewMode){
     state = Object.assign({}, PREVIEW_STATE);
   } else {
-    try { state = await ctl("status"); }
+    try { state = await Promise.race([ctl("status"),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("状态读取超时")), 15000))]); }
     catch(e){
       /* 管理器内 ctl 失败：显示真实错误，绝不填假守护数据 */
       error = String(e && e.message || e);
@@ -425,6 +495,12 @@ function renderStatus(error){
   $("#dot").className = "dot" + (error ? "" : running ? (ready ? " on" : " warn") : "");
   $("#liveText").textContent = previewMode ? "预览模式"
     : error ? "读取失败" : running ? (ready ? "运行正常" : "启动中") : "已暂停";
+  const toggle = $("#btnToggle");
+  if (toggle){
+    toggle.textContent = running ? "停止" : "启动";
+    toggle.classList.toggle("running", running);
+    toggle.setAttribute("aria-label", running ? "停止去广告引擎" : "启动去广告引擎");
+  }
   const big = $("#statusText");
   big.textContent = error ? "状态读取失败"
     : running ? (ready ? "正在守护" : "正在启动…") : "已暂停";
@@ -507,29 +583,76 @@ function renderTop(){
   $("#topList").innerHTML = top.length
     ? top.slice(0,10).map(t => {
         const d = typeof t === "string" ? t : (t.domain || t.name || "");
-        const c = typeof t === "string" ? "" : (t.count ?? t.hits ?? "");
+        const c = typeof t === "string" ? "" : (t.count != null ? t.count : (t.hits != null ? t.hits : ""));
         return '<div class="toprow"><span class="dom">' + esc(d) + '</span>' +
-          (c === "" ? "" : '<span class="cnt">' + fmt(c) + " 次</span>") + "</div>";
+          (c === "" ? "" : '<span class="cnt">' + fmt(c) + " 次</span>") +
+          '<button type="button" data-topwhite="' + esc(d) + '" aria-label="把 ' +
+          esc(d) + ' 加入白名单" style="background:var(--green-soft);color:var(--green);' +
+          'padding:5px 12px;border-radius:99px;font-size:12px;flex:none">加白</button></div>';
       }).join("")
     : '<p style="padding:12px 0">暂无拦截记录。</p>';
+  document.querySelectorAll("[data-topwhite]").forEach(b => b.onclick = async () => {
+    await loadCustom();
+    const line = "@@" + b.dataset.topwhite;
+    if (customLines.includes(line)){ toast("白名单里已有 " + line); return; }
+    customLines.push(line);
+    await saveCustomLines("已加白名单并生效");
+  });
 }
 
+let appsCacheLoaded = false;
 async function loadApps(){
+  /* 先渲染缓存（秒开），后台刷新；首次无缓存才等待 */
+  if (appsCacheLoaded){ renderApps(); refreshApps(); return; }
+  $("#appCount").textContent = "读取应用列表中…";
+  await refreshApps();
+}
+async function refreshApps(){
   if (!hasBridge()){
-    appsLoaded = true;
-    apps = [{pkg:"com.example.app",allow:false,block:false,system:false},
-            {pkg:"com.android.systemui",allow:false,block:false,system:true}];
+    appsLoaded = true; appsCacheLoaded = true;
+    apps = [{pkg:"com.example.app",label:"示例应用",icon:"",allow:false,block:false,system:false},
+            {pkg:"com.android.systemui",label:"系统界面",icon:"",allow:false,block:false,system:true}];
+  } else if (typeof ksu !== "undefined" && ksu.listPackages && ksu.getPackagesInfo){
+    /* SukiSU/KernelSU WebUI 原生 API：应用名 + ksu://icon 图标，
+       不走 shell、不现查 pm，快且准。名单仍从 ctl 读。 */
+    try {
+      const lists = await ctl("get-app-lists");
+      const allowSet = new Set(lists.allow || []), blockSet = new Set(lists.block || []);
+      let names = ksu.listPackages("all");
+      if (typeof names === "string") names = JSON.parse(names);
+      let infos = ksu.getPackagesInfo(names);
+      if (typeof infos === "string") infos = JSON.parse(infos);
+      const byPkg = {};
+      (infos || []).forEach(i => { if (i && i.packageName) byPkg[i.packageName] = i; });
+      apps = (names || []).map(pkg => {
+        const i = byPkg[pkg] || {};
+        return {pkg, label: i.appLabel || "", icon: "ksu://icon/" + pkg,
+          allow: allowSet.has(pkg), block: blockSet.has(pkg),
+          system: !!i.isSystem};
+      });
+      appsLoaded = true; appsCacheLoaded = true;
+    } catch(e){
+      log("原生应用列表读取失败，回退 shell：" + (e.message || e));
+      await loadAppsShell();
+    }
   } else {
-    try { apps = (await ctl("get-apps")).apps || []; appsLoaded = true; }
-    catch(e){ apps = []; appsLoaded = false; log("读取应用列表失败：" + (e.message||e)); toast("应用列表读取失败，已禁止保存防误清空"); }
+    await loadAppsShell();
   }
   appRenderLimit = 100;
   renderApps();
 }
+async function loadAppsShell(){
+  try { apps = (await ctl("get-apps")).apps || []; appsLoaded = true; appsCacheLoaded = true; }
+  catch(e){ apps = []; appsLoaded = false; log("读取应用列表失败：" + (e.message||e)); toast("应用列表读取失败，已禁止保存防误清空"); }
+}
+function appMatches(a, q){
+  return !q || String(a.pkg).toLowerCase().includes(q) ||
+    String(a.label || "").toLowerCase().includes(q);
+}
 function renderApps(){
-  const q = $("#appSearch").value.toLowerCase();
+  const q = $("#appSearch").value.trim().toLowerCase();
   const key = state.scope === "apps" ? "block" : "allow";
-  const matched = apps.filter(a => String(a.pkg).toLowerCase().includes(q));
+  const matched = apps.filter(a => appMatches(a, q));
   const shown = matched.slice(0, appRenderLimit);
   const selected = apps.filter(a => a[key]).length;
   $("#appCount").textContent = "共 " + fmt(apps.length) + " 个应用" +
@@ -537,12 +660,20 @@ function renderApps(){
     "，已渲染 " + fmt(shown.length) + " 个，已勾选 " + fmt(selected) + " 个" +
     (matched.length > shown.length ? "（点「加载更多」继续）" : "");
   $("#btnMoreApps").style.display = matched.length > shown.length ? "" : "none";
-  $("#appList").innerHTML = shown.map(a =>
-    '<div class="app"><span class="pkg">' + esc(a.pkg) +
-    (a.system ? '<span class="badge">系统应用</span>' : "") + "</span>" +
-    '<label class="switch"><input type="checkbox" data-pkg="' + esc(a.pkg) + '"' +
-    (a[key] ? " checked" : "") + ' aria-label="勾选 ' + esc(a.pkg) + '"><i></i></label></div>'
-  ).join("") || '<p style="color:var(--muted);padding:12px 0">无匹配应用</p>';
+  $("#appList").innerHTML = shown.map(a => {
+    const label = a.label || a.pkg;
+    const icon = a.icon
+      ? '<img class="icon" loading="lazy" alt="" src="' + esc(a.icon) +
+        '" onerror="this.outerHTML=\'<span class=&quot;icon-fallback&quot;>' +
+        esc(label.charAt(0).toUpperCase()) + '</span>\'">'
+      : '<span class="icon-fallback">' + esc(label.charAt(0).toUpperCase()) + '</span>';
+    return '<div class="app">' + icon +
+      '<span class="meta"><span class="label">' + esc(label) +
+      (a.system ? '<span class="badge">系统应用</span>' : "") + '</span>' +
+      '<span class="pkg">' + esc(a.pkg) + '</span></span>' +
+      '<label class="switch"><input type="checkbox" data-pkg="' + esc(a.pkg) + '"' +
+      (a[key] ? " checked" : "") + ' aria-label="勾选 ' + esc(label) + '"><i></i></label></div>';
+  }).join("") || '<p style="color:var(--muted);padding:12px 0">无匹配应用</p>';
   document.querySelectorAll("#appList input").forEach(cb => cb.onchange = () => {
     const a = apps.find(x => x.pkg === cb.dataset.pkg);
     if (a) a[key] = cb.checked;
@@ -551,8 +682,8 @@ function renderApps(){
 }
 function renderAppsCountOnly(){
   const key = state.scope === "apps" ? "block" : "allow";
-  const q = $("#appSearch").value.toLowerCase();
-  const matched = apps.filter(a => String(a.pkg).toLowerCase().includes(q));
+  const q = $("#appSearch").value.trim().toLowerCase();
+  const matched = apps.filter(a => appMatches(a, q));
   const shown = Math.min(appRenderLimit, matched.length);
   $("#appCount").textContent = "共 " + fmt(apps.length) + " 个应用" +
     (q ? "，匹配 " + fmt(matched.length) + " 个" : "") +
@@ -605,7 +736,12 @@ async function act(args, okMsg, busyLabel){
   if (!hasBridge()){ toast("预览模式，未连接引擎"); log("预览模式：未执行 " + args.split(" ")[0]); return; }
   setBusy(true, busyLabel);
   try {
-    const r = await ctl(args);
+    let r = await ctl(args);
+    if (!r.ok && /另一操作进行中/.test(r.error || "")){
+      log("有操作进行中，3秒后自动重试…");
+      await new Promise(res => setTimeout(res, 3000));
+      r = await ctl(args);
+    }
     const msg = r.ok ? okMsg : ("失败：" + (r.error || "未知错误"));
     toast(msg); log(msg);
     return r;
@@ -623,7 +759,12 @@ async function doSync(){
   setBusy(true, "同步中…");
   log("开始同步全量规则（网络差时可能需要一会儿，请勿重复点击）");
   try {
-    const r = await ctl("sync");
+    let r = await ctl("sync");
+    if (!r.ok && /另一操作进行中/.test(r.error || "")){
+      log("有操作进行中，3秒后自动重试…");
+      await new Promise(res => setTimeout(res, 3000));
+      r = await ctl("sync");
+    }
     const msg = !r.ok ? ("同步失败：" + (r.error || "未知错误"))
       : r.changed === false ? "规则无变化，未下载规则包" : "全量规则已同步";
     toast(msg); log(msg);
@@ -634,14 +775,6 @@ async function doSync(){
     setBusy(false);
     await refresh();
   }
-}
-function goPage(name){
-  document.querySelectorAll("nav button").forEach(x =>
-    x.classList.toggle("active", x.dataset.page === name));
-  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
-  $("#page-" + name).classList.add("active");
-  if (name === "apps") loadApps();
-  if (name === "settings") loadSettings();
 }
 
 /* 深浅色三态切换：自动 -> 浅色 -> 深色 */
@@ -664,24 +797,55 @@ $("#btnTheme").onclick = () => {
 };
 themeLabel();
 
-$("#btnStart").onclick = () => act("start", "已启动");
-$("#btnStop").onclick = () => act("stop", "已停止");
+$("#btnToggle").onclick = async () => {
+  if (state.running){
+    const r = await act("stop", "已停止");
+    if (r && r.ok) state.running = false;
+  } else {
+    const r = await act("start", "已启动");
+    if (r && r.ok) state.running = true;
+  }
+  renderStatus("");
+};
 $("#btnReload").onclick = () => act("reload", "已重载");
 $("#btnRetry").onclick = () => refresh();
 $("#btnSync").onclick = doSync;
 $("#btnSync2").onclick = doSync;
-$("#profileLight").onclick = () => act("set-profile light", "已切换轻量规则");
-$("#profileFull").onclick = () => act("set-profile full", "已切换全量规则");
-$("#scopeGlobal").onclick = () => act("set-scope global", "已切换全局拦截");
+$("#profileLight").onclick = async () => {
+  const r = await act("set-profile light", "已切换轻量规则");
+  if (r && r.ok) state.profile = "light";
+};
+$("#profileFull").onclick = async () => {
+  if (state.profile === "full"){ toast("已是全量规则"); return; }
+  const synced = Number(state.updated || 0) > 0 &&
+    Number(state.full_black || 0) > Number(state.light_black || 0);
+  if (!synced){
+    toast("全量规则还没同步，先同步再切换");
+    log("全量未同步，自动触发同步…");
+    await doSync();
+    await refresh();
+    if (!(Number(state.full_black || 0) > Number(state.light_black || 0))){
+      toast("同步后全量仍为空，已保持轻量，请检查网络后重试");
+      return;
+    }
+  }
+  const r = await act("set-profile full", "已切换全量规则");
+  if (r && r.ok) state.profile = "full";
+};
+$("#scopeGlobal").onclick = async () => {
+  const r = await act("set-scope global", "已切换全局拦截");
+  if (r && r.ok) state.scope = "global";
+};
 $("#scopeApps").onclick = () => {
   if (state.scope !== "apps" && !confirm(
     "切换到「按应用拦截」前请确认：\n\n" +
     "Android 多数应用的 DNS 由系统（netd）代查，引擎分不清是哪个应用查的，" +
     "按应用拦截对这类应用很可能拦不到，广告照样出；只有应用自己直连 DNS 时才准。\n\n" +
     "全局拦截最可靠。仍要切换到按应用拦截吗？")) return;
-  act("set-scope apps", "已切换按应用拦截");
+  act("set-scope apps", "已切换按应用拦截").then(r => {
+    if (r && r.ok) state.scope = "apps";
+  });
 };
-$("#goCustom").onclick = () => goPage("settings");
 $("#swWifi").onchange = e => act("set-wifi-only " + (e.target.checked?1:0), "仅WiFi更新已保存");
 $("#swQuic").onchange = e => act("set-quic " + (e.target.checked?1:0), "QUIC 设置已保存");
 $("#swDot").onchange = e => {
@@ -696,7 +860,9 @@ $("#swLog").onchange = e => {
   act("set-log " + (e.target.checked?1:0), "日志设置已保存");
 };
 $("#swNx").onchange = e => act("set-response " + (e.target.checked?"nxdomain":"zero"), "响应方式已保存");
-$("#appSearch").oninput = () => { appRenderLimit = 100; renderApps(); };
+let searchTimer = null;
+$("#appSearch").oninput = () => { clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { appRenderLimit = 100; renderApps(); }, 150); };
 $("#btnMoreApps").onclick = () => { appRenderLimit += 200; renderApps(); };
 $("#btnSaveApps").onclick = async () => {
   if (!appsLoaded){ toast("应用列表未成功读取，已禁止保存"); return; }
@@ -777,6 +943,82 @@ $("#btnAddWhite").onclick = () => {
   ta.scrollIntoView({behavior:"smooth", block:"center"});
 };
 
+/* 手动添加规则页 */
+let customLines = [];
+function parseCustom(text){
+  return text.split("\n").map(x => x.trim()).filter(x => x && !x.startsWith("#"));
+}
+function renderCustomList(){
+  const el = $("#customList");
+  $("#customCount").textContent = "自定义规则共 " + customLines.length + " 条" +
+    "（黑名单 " + customLines.filter(x => !x.startsWith("@@")).length +
+    " / 白名单 " + customLines.filter(x => x.startsWith("@@")).length + "）";
+  el.innerHTML = customLines.length ? customLines.map((line, i) =>
+    '<div class="app"><span class="meta"><span class="label">' + esc(line) + '</span>' +
+    '<span class="pkg">' + (line.startsWith("@@") ? "白名单（放行）" : "黑名单（拦截）") +
+    '</span></span><button type="button" data-del="' + i +
+    '" aria-label="删除规则 ' + esc(line) + '" style="background:var(--red-soft);' +
+    'color:var(--red);padding:8px 14px;border-radius:10px">删除</button></div>'
+  ).join("") : '<p style="color:var(--muted);padding:8px 0">暂无自定义规则</p>';
+  el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    customLines.splice(Number(b.dataset.del), 1);
+    await saveCustomLines("已删除，规则已生效");
+  });
+}
+async function loadCustom(){
+  if (!hasBridge()){
+    customLines = ["ads.example.com", "@@good.example.com"];
+    $("#customText2").value = customLines.join("\n") + "\n";
+    settingsLoaded.custom = true; renderCustomList(); return;
+  }
+  try {
+    const text = unb64((await ctl("get-custom")).custom || "");
+    customLines = parseCustom(text);
+    $("#customText2").value = text;
+    $("#customText").value = text;
+    settingsLoaded.custom = true;
+    $("#customErr2").style.display = "none";
+  } catch(e){
+    settingsLoaded.custom = false;
+    $("#customErr2").style.display = "";
+    $("#customErr2").textContent = "自定义规则读取失败，已禁止保存防误清空：" + (e.message || e);
+  }
+  renderCustomList();
+}
+async function saveCustomLines(okMsg){
+  if (!settingsLoaded.custom){ toast("自定义规则未读取成功，已禁止保存"); return null; }
+  const text = customLines.join("\n") + (customLines.length ? "\n" : "");
+  const r = await act("set-custom " + b64(text), okMsg || "自定义规则已保存并生效");
+  if (r && r.ok){
+    $("#customText2").value = text; $("#customText").value = text;
+    renderCustomList();
+    toast((okMsg || "已生效") + "，共 " + customLines.length + " 条");
+  }
+  return r;
+}
+async function quickAdd(white){
+  let d = $("#quickDomain").value.trim().toLowerCase()
+    .replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
+  if (!/^(?=.{1,253}$)[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(d)){
+    toast("域名格式不对，例：ads.example.com"); return;
+  }
+  const line = (white ? "@@" : "") + d;
+  if (customLines.includes(line)){ toast("已有这条规则：" + line); return; }
+  customLines.push(line);
+  const r = await saveCustomLines(white ? "已加白名单并生效" : "已加黑名单并生效");
+  if (r && r.ok) $("#quickDomain").value = "";
+  else customLines = customLines.filter(x => x !== line);
+  renderCustomList();
+}
+$("#btnCustomEntry").onclick = () => goPage("custom");
+$("#btnQuickBlack").onclick = () => quickAdd(false);
+$("#btnQuickWhite").onclick = () => quickAdd(true);
+$("#btnSaveCustom2").onclick = async () => {
+  customLines = parseCustom($("#customText2").value);
+  await saveCustomLines("批量规则已保存并生效");
+};
+$("#goCustom").onclick = () => goPage("custom");
+
 $("#btnClearLog").onclick = () => {
   if (!confirm("确定清除全部流量日志（含轮转旧文件）吗？")) return;
   act("clear-log", "日志已清除").then(() => { $("#logView").textContent = ""; });
@@ -792,7 +1034,7 @@ $("#btnViewLog").onclick = async () => {
   try {
     const r = await ctl("get-log");
     if (!r.ok){ view.textContent = "读取失败：" + (r.error || "未知错误"); return; }
-    const raw = r.log ?? r.data ?? r.base64 ?? r.content ?? "";
+    const raw = r.log != null ? r.log : (r.data != null ? r.data : (r.base64 != null ? r.base64 : (r.content != null ? r.content : "")));
     let text = "";
     try { text = raw ? unb64(String(raw).replace(/\s/g, "")) : ""; }
     catch(e){ text = String(raw); }
@@ -805,7 +1047,6 @@ $("#btnViewLog").onclick = async () => {
   } finally { setBusy(false); }
 };
 
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => goPage(b.dataset.page));
 refresh().then(() => {
   if (previewMode) log("预览模式（未连接引擎，显示的是演示数据）");
   else log("已读取引擎状态");

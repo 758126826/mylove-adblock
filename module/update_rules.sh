@@ -13,55 +13,163 @@ DATA="${ML_DATA:-/data/adb/young_hosts}"
 ENGINE="$MODDIR/young_hosts"
 mkdir -p "$DATA" 2>/dev/null
 
-# ---------- 并发锁（P1-8）：与 ctl.sh 共用同一把锁 ----------
-LOCK_JSON=0
-lock_busy() { echo "update: another operation in progress" >&2; exit 1; }
-lock_release() {
-    if [ "${LOCK_MODE:-}" = "mkdir" ] && [ -n "${LOCKDIR:-}" ]; then
-        owner=$(cat "$LOCKDIR/owner" 2>/dev/null)
-        [ "$owner" = "$$" ] && rm -rf "$LOCKDIR"
+# ---------- 并发锁（v1.3 修复真机根因） ----------
+# 真机根因：Android toybox / BusyBox 的 flock 只支持 `flock [-sxun] fd`，
+# 没有 GNU util-linux 的 `-w 超时` 参数。v1.2 用 `flock -w 30 9` 在真机上
+# 每次都报用法错误，又被误判成"另一操作进行中"，且不退到 mkdir 兜底，
+# 于是启动/同步/开机自启全部失败（模拟环境是 GNU flock，没测出来）。
+# v1.3 改用三家都支持的 `flock -n fd` 非阻塞重试循环实现有界等待；
+# flock 不可用时先探活再退到 mkdir 锁（带 owner pid+进程启动时刻，
+# 持有者已死或 pid 被复用时自动回收陈旧锁）。
+# 锁分两把：主锁（启动/停止/设置/规则替换，短临界区）与同步锁
+# （下载合并全程，只防两个同步并发）。同步下载期间不占主锁，
+# 手动启动不受后台自动同步阻塞；自动同步遇到手动同步请求主动让行。
+# 只读命令（status/get-*/check-domain/get-log）不加锁、不阻塞写操作。
+proc_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
+lock_holder_label() { # ownerfile -> 持有者标签（进程已死/复用则空）
+    [ -f "$1" ] || return 0
+    read -r h_pid h_label h_ts h_ps < "$1" 2>/dev/null
+    case "$h_pid" in ''|*[!0-9]*) return 0 ;; esac
+    kill -0 "$h_pid" 2>/dev/null || return 0
+    if [ -n "$h_ps" ]; then
+        cur_ps=$(proc_start "$h_pid")
+        [ -n "$cur_ps" ] && [ "$cur_ps" != "$h_ps" ] && return 0
     fi
+    printf '%s(进程%s)' "${h_label:-操作}" "$h_pid"
 }
-lock_acquire() {
-    [ "${ML_LOCK_HELD:-}" = "1" ] && return 0
-    timeout_s="${ML_LOCK_TIMEOUT:-30}"
+LOCK_BUSY_LABEL=""
+lock_busy() { # waited_seconds
+    holder=$(lock_holder_label "$LOCK_BUSY_OWNER")
+    if [ -n "$holder" ]; then
+        msg="另一操作进行中：$holder，已等待${1:-0}秒，请稍后再试"
+    else
+        msg="另一操作进行中，已等待${1:-0}秒，请稍后再试"
+    fi
+    if [ "${LOCK_JSON:-1}" = "1" ]; then
+        printf '{"ok":false,"error":"%s"}\n' "$msg"
+    else
+        echo "busy: $msg" >&2
+    fi
+    exit 1
+}
+flock_usable() {
+    command -v flock >/dev/null 2>&1 || return 1
+    # 探活：在无人持有的探活文件上试 -n，失败说明 flock 实现不可用
+    ( exec 7>>"$DATA/.flock.probe" 2>/dev/null && flock -n 7 2>/dev/null ) 
+}
+# _lock_acquire KIND FD LOCKFILE TIMEOUT LABEL -> 0 成功 1 超时
+_lock_acquire() {
+    kind="$1"; fd="$2"; lockfile="$3"; timeout_s="$4"; label="$5"
     case "$timeout_s" in ''|*[!0-9]*) timeout_s=30 ;; esac
-    if command -v flock >/dev/null 2>&1; then
-        if ( exec 9>>"$DATA/.lock" ) 2>/dev/null; then
-            exec 9>>"$DATA/.lock"
-            if flock -w "$timeout_s" 9 2>/dev/null; then
-                LOCK_MODE=flock
-                ML_LOCK_HELD=1; export ML_LOCK_HELD
+    eval "held_mode=\${${kind}_LOCK_MODE:-}"
+    [ -n "$held_mode" ] && return 0
+    ownerfile="$lockfile.owner"
+    start_ts=$(date +%s)
+    deadline=$((start_ts + timeout_s))
+    if flock_usable; then
+        eval "exec $fd>>\"$lockfile\"" 2>/dev/null || return 1
+        while :; do
+            if flock -n "$fd" 2>/dev/null; then
+                printf '%s %s %s %s\n' "$$" "$label" "$(date +%s)" "$(proc_start $$)" > "$ownerfile" 2>/dev/null
+                eval "${kind}_LOCK_MODE=flock"
                 return 0
             fi
-            lock_busy
-        fi
+            [ "$(date +%s)" -ge "$deadline" ] && { LOCK_BUSY_OWNER="$ownerfile"; return 1; }
+            sleep 0.2 2>/dev/null || sleep 1
+        done
     fi
-    LOCKDIR="$DATA/.lock.d"
-    deadline=$(( $(date +%s) + timeout_s ))
+    lockdir="$lockfile.d"
     while :; do
-        if mkdir "$LOCKDIR" 2>/dev/null; then
-            echo $$ > "$LOCKDIR/owner" 2>/dev/null
-            LOCK_MODE=mkdir
-            ML_LOCK_HELD=1; export ML_LOCK_HELD
-            trap 'lock_release' EXIT INT TERM
+        if mkdir "$lockdir" 2>/dev/null; then
+            printf '%s %s %s %s\n' "$$" "$label" "$(date +%s)" "$(proc_start $$)" > "$lockdir/owner" 2>/dev/null
+            printf '%s %s %s %s\n' "$$" "$label" "$(date +%s)" "$(proc_start $$)" > "$ownerfile" 2>/dev/null
+            eval "${kind}_LOCK_MODE=mkdir"
+            eval "${kind}_LOCKDIR=\"$lockdir\""
             return 0
         fi
-        owner=$(cat "$LOCKDIR/owner" 2>/dev/null)
-        case "$owner" in
-            ''|*[!0-9]*) ;;
-            *) kill -0 "$owner" 2>/dev/null || { rm -rf "$LOCKDIR"; continue; } ;;
-        esac
-        [ "$(date +%s)" -ge "$deadline" ] && lock_busy
+        # 陈旧锁回收：持有者已死或 pid 已被复用（启动时刻不符）
+        if [ -f "$lockdir/owner" ]; then
+            read -r o_pid o_label o_ts o_ps < "$lockdir/owner" 2>/dev/null
+            case "$o_pid" in
+                ''|*[!0-9]*) rm -rf "$lockdir"; continue ;;
+                *)
+                    if ! kill -0 "$o_pid" 2>/dev/null; then rm -rf "$lockdir"; continue; fi
+                    cur_ps=$(proc_start "$o_pid")
+                    if [ -n "$o_ps" ] && [ -n "$cur_ps" ] && [ "$cur_ps" != "$o_ps" ]; then
+                        rm -rf "$lockdir"; continue
+                    fi
+                    ;;
+            esac
+        fi
+        [ "$(date +%s)" -ge "$deadline" ] && { LOCK_BUSY_OWNER="$ownerfile"; return 1; }
         sleep 0.2 2>/dev/null || sleep 1
     done
 }
-lock_acquire
+_lock_release() { # KIND FD LOCKFILE
+    kind="$1"; fd="$2"; lockfile="$3"
+    eval "mode=\${${kind}_LOCK_MODE:-}"
+    [ -n "$mode" ] || return 0
+    ownerfile="$lockfile.owner"
+    read -r o_pid o_rest < "$ownerfile" 2>/dev/null
+    [ "$o_pid" = "$$" ] && rm -f "$ownerfile" 2>/dev/null
+    if [ "$mode" = "mkdir" ]; then
+        eval "ld=\${${kind}_LOCKDIR:-}"
+        if [ -n "$ld" ] && [ -f "$ld/owner" ]; then
+            read -r d_pid d_rest < "$ld/owner" 2>/dev/null
+            [ "$d_pid" = "$$" ] && rm -rf "$ld"
+        fi
+    else
+        flock -u "$fd" 2>/dev/null
+        eval "exec $fd>&-" 2>/dev/null
+    fi
+    eval "${kind}_LOCK_MODE="
+}
+lock_acquire_main() { # label [timeout]
+    [ "${ML_LOCK_HELD:-}" = "1" ] && return 0
+    _lock_acquire MAIN 9 "$DATA/.lock" "${2:-${ML_LOCK_TIMEOUT:-30}}" "${1:-操作}"
+}
+lock_release_main() { _lock_release MAIN 9 "$DATA/.lock"; }
+lock_acquire_sync() { # label timeout
+    _lock_acquire SYNC 8 "$DATA/.sync.lock" "${2:-30}" "${1:-同步规则}"
+}
+lock_release_sync() { _lock_release SYNC 8 "$DATA/.sync.lock"; }
+# 手动同步请求标记：自动同步见此主动让行（手动优先）
+manual_sync_requested() {
+    [ -f "$DATA/.manual_sync" ] || return 1
+    read -r m_pid m_rest < "$DATA/.manual_sync" 2>/dev/null
+    case "$m_pid" in ''|*[!0-9]*) rm -f "$DATA/.manual_sync"; return 1 ;; esac
+    kill -0 "$m_pid" 2>/dev/null || { rm -f "$DATA/.manual_sync"; return 1; }
+    return 0
+}
 
+
+# 同步锁：只防两个同步并发。手动同步有界等待（默认120秒）；
+# 自动同步不等锁、且见手动请求立即让行（退出码3=让行跳过）。
+# 下载合并全程不占主锁，手动启动/停止/设置不受同步阻塞；
+# 只在最后替换规则文件时短暂持主锁。
+LOCK_JSON=0
+if [ "${ML_SYNC_MANUAL:-0}" = "1" ]; then
+    if ! lock_acquire_sync "同步规则" "${ML_SYNC_LOCK_TIMEOUT:-120}"; then
+        lock_busy "${ML_SYNC_LOCK_TIMEOUT:-120}"
+    fi
+else
+    if manual_sync_requested; then
+        echo "update: 手动同步优先，自动同步让行" >&2; exit 3
+    fi
+    if ! lock_acquire_sync "自动同步" 0; then
+        echo "update: 已有同步进行中，自动同步跳过" >&2; exit 3
+    fi
+fi
+yield_if_manual() {
+    [ "${ML_SYNC_MANUAL:-0}" = "1" ] && return 0
+    if manual_sync_requested; then
+        echo "update: 手动同步优先，自动同步让行" >&2
+        exit 3
+    fi
+}
 TMPDIR_U="$DATA/update.tmp.$$"
 mkdir -p "$TMPDIR_U" || exit 1
-# 注意：mkdir 锁的 trap 已设置时合并清理；flock 随进程退出自动释放
-trap 'rm -rf "$TMPDIR_U"; lock_release' EXIT INT TERM
+trap 'rm -rf "$TMPDIR_U"; lock_release_main; lock_release_sync' EXIT INT TERM
 
 # 总时限（P1-18）：单工具单次下载，不重复试同一 URL 两遍
 START_TS=$(date +%s)
@@ -96,11 +204,11 @@ download() {
             # 只选一个工具试一次（P1-18），不再 curl 失败再 wget 同一 URL
             if command -v curl >/dev/null 2>&1; then
                 curl -fsSL --max-filesize "$max" --connect-timeout 10 -m "$tmo" \
-                    -o "$out" "$url" 2>/dev/null || { rm -f "$out"; return 1; }
+                    -o "$out" "$url" 8>&- 9>&- 2>/dev/null || { rm -f "$out"; return 1; }
             elif command -v wget >/dev/null 2>&1; then
-                ( ulimit -f $((max/512+1)) 2>/dev/null; wget -q -T "$tmo" -O "$out" "$url" ) 2>/dev/null || { rm -f "$out"; return 1; }
+                ( ulimit -f $((max/512+1)) 2>/dev/null; wget -q -T "$tmo" -O "$out" "$url" 8>&- 9>&- ) 2>/dev/null || { rm -f "$out"; return 1; }
             else
-                ( ulimit -f $((max/512+1)) 2>/dev/null; busybox wget -q -T "$tmo" -O "$out" "$url" ) 2>/dev/null || { rm -f "$out"; return 1; }
+                ( ulimit -f $((max/512+1)) 2>/dev/null; busybox wget -q -T "$tmo" -O "$out" "$url" 8>&- 9>&- ) 2>/dev/null || { rm -f "$out"; return 1; }
             fi
             ;;
         *) return 1 ;;
@@ -111,7 +219,8 @@ download() {
         rm -f "$out"
         return 1
     fi
-    [ "$sz" -gt 0 ]
+    [ "$sz" -gt 0 ] || return 1
+    yield_if_manual
 }
 manifest_field() {
     grep -o "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$2" 2>/dev/null | head -n 1 | sed 's/.*:[[:space:]]*"//; s/"$//'
@@ -234,6 +343,7 @@ if [ -z "$inputs" ]; then
     echo "update: 所有规则源失败，保留旧规则" >&2
     exit 1
 fi
+yield_if_manual
 # 3) 与本地种子合并去重、后缀最小化；合理性校验通过才原子替换
 # shellcheck disable=SC2086
 if ! "$ENGINE" --merge-rules --out "$TMPDIR_U/merged.txt" \
@@ -265,6 +375,10 @@ if [ "$used_manifest" = "1" ] && [ "$MANIFEST_BLACK" -gt 0 ]; then
         echo "update: 合并黑名单 $merged_black 与清单计数 $MANIFEST_BLACK 偏差过大，拒绝替换" >&2
         exit 1
     fi
+fi
+yield_if_manual
+if ! lock_acquire_main "同步规则" 30; then
+    echo "update: 规则替换等待主锁超时，保留旧规则" >&2; exit 1
 fi
 cp -f "$DATA/rules_full.txt" "$DATA/rules_full.txt.bak" 2>/dev/null
 mv -f "$TMPDIR_U/merged.txt" "$DATA/rules_full.txt" || exit 1

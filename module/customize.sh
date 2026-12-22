@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v1.2"
+ui_print "       My Love 去广告 v1.3"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -34,7 +34,7 @@ command -v iptables >/dev/null 2>&1 || ui_print "! 未找到 iptables，拦截�
 DATA="${ML_DATA:-/data/adb/young_hosts}"
 mkdir -p "$DATA" || { ui_print "✗ 无法创建数据目录 $DATA，安装中止"; exit 1; }
 if [ ! -f "$DATA/config.conf" ]; then
-    printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\n' > "$DATA/config.conf"
+    printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
 fi
 # 配置补新键默认值（已有值一律保留）
 ensure_key() { grep -qE "^$1=" "$DATA/config.conf" 2>/dev/null || echo "$1=$2" >> "$DATA/config.conf"; }
@@ -46,6 +46,7 @@ ensure_key queue 42137
 ensure_key wifi_only 1
 ensure_key block_dot 0
 ensure_key tcp_strict 0
+ensure_key autostart 1
 # 双档规则：轻量=内置新种子（升级以新包为准），全量=保留旧数据不丢
 cp -f "$MODPATH/seed_rules.txt" "$DATA/rules_light.txt"
 if [ ! -f "$DATA/rules_full.txt" ]; then
@@ -74,7 +75,7 @@ else
     cur_sha=$(sha256sum "$DATA/sources.conf" 2>/dev/null | awk '{print $1}')
     if [ "$cur_sha" = "$OLD_SOURCES_SHA" ]; then
         cp -f "$MODPATH/sources.conf" "$DATA/sources.conf"
-        ui_print "- 规则源已更新为 v1.2 默认（清单签名校验）"
+        ui_print "- 规则源已更新为 v1.3 默认（清单签名校验）"
     elif ! grep -qE '\|manifest[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
         grep -E '\|manifest$' "$MODPATH/sources.conf" >> "$DATA/sources.conf" 2>/dev/null
         ui_print "- 已为自定义规则源补上签名清单源"
@@ -82,7 +83,11 @@ else
 fi
 # 清掉旧就绪标志，避免升级后误判引擎已就绪
 rm -f "$DATA/daemon.ready"
+# 清掉 v1.2 遗留的锁残留（陈旧锁目录/占用记录/手动标记），
+# 避免升级后误报"另一操作进行中"；flock 文件本身无害保留。
+rm -rf "$DATA/.lock.d" "$DATA/.sync.lock.d"
+rm -f "$DATA/.lock.owner" "$DATA/.sync.lock.owner" "$DATA/.manual_sync"
 
-ui_print "✅ 安装完成，重启后自动启动（默认轻量规则，WebUI 可切全量）"
+ui_print "✅ 安装完成，重启后默认自动启动引擎（默认轻量规则，WebUI 可切全量）"
 ui_print "👉 请先停用其它去广告模块，避免冲突"
 ui_print "👉 异常救砖：开机第一屏后连按音量下键 3 次进安全模式禁用模块"

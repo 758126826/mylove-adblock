@@ -1,0 +1,152 @@
+#!/bin/sh
+# WebUI 交互模拟测试：假 ksu 桥 + 无头 Chromium，覆盖三页导航、
+# 启动/停止/同步按钮、开关切换、慢状态请求与同步进行中导航不阻塞。
+# 无无头浏览器时跳过（打印 SKIP），有则必须全过。
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CHROME=""
+for c in "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell \
+         chromium chromium-browser google-chrome; do
+  if [ -x "$c" ]; then CHROME="$c"; break; fi
+  command -v "$c" >/dev/null 2>&1 && { CHROME=$(command -v "$c"); break; }
+done
+if [ -z "$CHROME" ]; then echo "SKIP webui test: no headless chromium"; exit 0; fi
+T=$(mktemp -d)
+python3 - "$ROOT/module/webroot/index.html" "$T/webui_test.html" <<'PYEOF'
+import sys
+s = open(sys.argv[1]).read()
+fake = '''<script>
+window.__calls = []; window.__profile='light'; window.__scope='global'; window.__updated=0; window.__custom='# c\\n'; window.confirm=()=>true;
+window.ksu = {exec: async cmd => {
+  window.__calls.push(cmd);
+  const slow = window.__slowStatus && cmd.includes(' status');
+  await new Promise(r => setTimeout(r, slow ? 4000 : 60));
+  if (cmd.includes(' status')) return {errno:0, stdout: JSON.stringify({
+    running:false, ready:false, version:"v1.3", black:13209, white:0, queries:0,
+    blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
+    allow_count:0, block_count:0, wifi_only:1, block_quic:1, block_dot:0,
+    tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
+  if (cmd.includes(' get-app-lists')) return {errno:0, stdout: JSON.stringify(
+    {allow:["com.example.chat"], block:[]})};
+  if (cmd.includes(' get-apps')) return {errno:0, stdout: JSON.stringify({apps:[
+    {pkg:"com.example.a", label:"", icon:"", allow:false, block:false, system:false}]})};
+  if (cmd.includes(' get-custom')) return {errno:0, stdout: JSON.stringify({custom:btoa(window.__custom)})};
+  if (cmd.includes(' set-custom')) { window.__custom = atob(cmd.trim().split(' ').pop()); return {errno:0, stdout: JSON.stringify({ok:true})}; }
+  if (cmd.includes(' set-profile full')) window.__profile='full';
+  if (cmd.includes(' set-profile light')) window.__profile='light';
+  if (cmd.includes(' set-scope apps')) window.__scope='apps';
+  if (cmd.includes(' set-scope global')) window.__scope='global';
+  if (cmd.includes(' get-sources')) return {errno:0, stdout: JSON.stringify(
+    {sources:btoa("x|https://example.com/manifest.json|manifest\\n")})};
+  if (cmd.includes(' sync')) { await new Promise(r=>setTimeout(r,800));
+    window.__updated = 2000000000;
+    return {errno:0, stdout: JSON.stringify({ok:true, changed:true})}; }
+  return {errno:0, stdout: JSON.stringify({ok:true})};
+}};
+window.ksu.listPackages = t => ["com.example.chat", "com.android.systemui", "com.example.noicon"];
+window.ksu.getPackagesInfo = names => names.map(n => ({
+  packageName:n, isSystem:n.includes("systemui"), uid:10001,
+  appLabel:{"com.example.chat":"聊天应用","com.android.systemui":"系统界面"}[n] || ""}));
+window.addEventListener('error', e => { document.title = 'JSERR:' + e.message; });
+</script>'''
+s = s.replace('<script>\n"use strict";', fake + '<script>\n"use strict";', 1)
+test = '''<script>
+setTimeout(async () => {
+  const out = [], sleep = ms => new Promise(r => setTimeout(r, ms));
+  const waitFor = async fn => { for (let i = 0; i < 60; i++) {
+      if (fn()) return true; await sleep(200); } return fn(); };
+  const active = id => document.querySelector(id).classList.contains('active');
+  await sleep(400);
+  // 三页切换
+  document.querySelector('[data-page="apps"]').click(); await sleep(50);
+  out.push('appsInstant=' + active('#page-apps'));
+  await sleep(400);
+  out.push('apps=' + active('#page-apps'));
+  const listHtml = document.querySelector('#appList').innerHTML;
+  out.push('labelShown=' + listHtml.includes('聊天应用'));
+  out.push('pkgShown=' + listHtml.includes('com.example.chat'));
+  out.push('iconSrc=' + (listHtml.includes('ksu://icon/com.example.chat') || listHtml.includes('icon-fallback')));
+  out.push('iconFallback=' + listHtml.includes('icon-fallback'));
+  const search = document.querySelector('#appSearch');
+  search.value = '聊天'; search.dispatchEvent(new Event('input')); await sleep(300);
+  out.push('searchByLabel=' + document.querySelector('#appList').innerHTML.includes('com.example.chat'));
+  search.value = 'systemui'; search.dispatchEvent(new Event('input')); await sleep(300);
+  out.push('searchByPkg=' + document.querySelector('#appList').innerHTML.includes('系统界面'));
+  search.value = ''; search.dispatchEvent(new Event('input')); await sleep(300);
+  document.querySelector('[data-page="settings"]').click(); await sleep(300);
+  out.push('settings=' + active('#page-settings'));
+  document.querySelector('[data-page="home"]').click(); await sleep(200);
+  out.push('home=' + active('#page-home'));
+  // 启动/停止按钮
+  const btns = Array.from(document.querySelectorAll('.actions button')).map(b => b.id);
+  out.push('btnOrder=' + btns.join(','));
+  document.querySelector('#btnToggle').click(); await sleep(700);
+  out.push('startToast=' + document.querySelector('#toast').textContent);
+  out.push('toggleShowsStop=' + (document.querySelector('#btnToggle').textContent === '停止'));
+  document.querySelector('#btnToggle').click(); await sleep(700);
+  out.push('stopToast=' + document.querySelector('#toast').textContent);
+  out.push('toggleShowsStart=' + (document.querySelector('#btnToggle').textContent === '启动'));
+  // 同步进行中导航可点（不被忙碌禁用）
+  document.querySelector('#btnSync').click(); await sleep(300);
+  out.push('navEnabledDuringSync=' +
+    !document.querySelector('[data-page="apps"]').disabled);
+  document.querySelector('[data-page="apps"]').click(); await sleep(200);
+  out.push('appsDuringSync=' + active('#page-apps'));
+  await sleep(2200);
+  document.querySelector('[data-page="home"]').click(); await sleep(200);
+  // 开关切换
+  const sw = document.querySelector('#swQuic');
+  sw.checked = false; sw.dispatchEvent(new Event('change')); await sleep(500);
+  out.push('quicCall=' + window.__calls.some(c => c.includes('set-quic 0')));
+  // 全量未同步点全量：自动同步后切换
+  document.querySelector('#profileFull').click(); await waitFor(() => window.__profile === 'full');
+  out.push('profileFull=' + (window.__profile === 'full'));
+  document.querySelector('#profileLight').click(); await sleep(600);
+  out.push('profileLight=' + (window.__profile === 'light'));
+  // 按应用拦截确认后切换且不重复弹
+  document.querySelector('#scopeApps').click(); await waitFor(() => window.__scope === 'apps');
+  out.push('scopeApps=' + (window.__scope === 'apps'));
+  document.querySelector('#scopeGlobal').click(); await sleep(600);
+  out.push('scopeGlobal=' + (window.__scope === 'global'));
+  // 自定义规则页：入口、加黑、加白、删除、保存回显
+  document.querySelector('#btnCustomEntry').click(); await sleep(400);
+  out.push('customPage=' + active('#page-custom'));
+  document.querySelector('#quickDomain').value = 'ads.test.com';
+  document.querySelector('#btnQuickBlack').click(); await waitFor(() => window.__custom.includes('ads.test.com'));
+  out.push('quickBlack=' + window.__custom.includes('ads.test.com'));
+  document.querySelector('#quickDomain').value = 'good.test.com';
+  document.querySelector('#btnQuickWhite').click(); await waitFor(() => window.__custom.includes('@@good.test.com'));
+  out.push('quickWhite=' + window.__custom.includes('@@good.test.com'));
+  out.push('customCountShown=' + document.querySelector('#customCount').textContent.includes('条'));
+  const del = document.querySelector('[data-del="0"]');
+  if (del) del.click(); await sleep(700);
+  out.push('customDeleted=' + !window.__custom.includes('ads.test.com'));
+  document.querySelector('[data-page="home"]').click(); await sleep(300);
+  // 控制台真实记录 + Top 域名渲染
+  const consoleText = document.querySelector('#console').textContent;
+  out.push('consoleLogs=' + (consoleText.includes('已启动') && consoleText.includes('已停止')));
+  out.push('consoleTime=' + /\[\d{2}:\d{2}:\d{2}\]/.test(consoleText));
+  const topHtml = document.querySelector('#topList').innerHTML;
+  out.push('topShown=' + (topHtml.includes('ads.example.com') && topHtml.includes('30')));
+  out.push('topOrder=' + (topHtml.indexOf('ads.example.com') < topHtml.indexOf('tracker.example.net')));
+  // 慢状态请求期间导航立即切换
+  window.__slowStatus = true;
+  document.querySelector('#btnRetry').click(); await sleep(200);
+  document.querySelector('[data-page="settings"]').click(); await sleep(200);
+  out.push('settingsDuringSlowStatus=' + active('#page-settings'));
+  document.title = 'RESULT ' + out.join(' ');
+}, 100);
+</script></body>'''
+s = s.replace('</body>', test)
+open(sys.argv[2], 'w').write(s)
+PYEOF
+out=$("$CHROME" --no-sandbox --disable-gpu --virtual-time-budget=60000 \
+  --dump-dom "file://$T/webui_test.html" 2>/dev/null | grep -o '<title>[^<]*</title>')
+echo "$out"
+rm -rf "$T"
+for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
+            'stopToast=已停止' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true'; do
+  case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
+done
+echo "WEBUI INTERACTION TESTS PASSED"

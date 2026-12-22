@@ -11,58 +11,133 @@ IP6T="${ML_IP6TABLES:-ip6tables}"
 PACKAGES_LIST="${ML_PACKAGES_LIST:-/data/system/packages.list}"
 mkdir -p "$DATA" 2>/dev/null
 
-# ---------- 并发锁（P1-8）：ctl 写操作与 update_rules 共用同一把锁 ----------
-# status/get-*/check-domain/get-log 只读，不加锁。优先 flock，
-# 无 flock 时用 mkdir 锁兜底（带 owner pid，死锁可回收）。
-LOCK_JSON=1
-lock_busy() {
-    if [ "$LOCK_JSON" = "1" ]; then
-        echo '{"ok":false,"error":"另一操作进行中，请稍后再试"}'
+# ---------- 并发锁（v1.3 修复真机根因） ----------
+# 真机根因：Android toybox / BusyBox 的 flock 只支持 `flock [-sxun] fd`，
+# 没有 GNU util-linux 的 `-w 超时` 参数。v1.2 用 `flock -w 30 9` 在真机上
+# 每次都报用法错误，又被误判成"另一操作进行中"，且不退到 mkdir 兜底，
+# 于是启动/同步/开机自启全部失败（模拟环境是 GNU flock，没测出来）。
+# v1.3 改用三家都支持的 `flock -n fd` 非阻塞重试循环实现有界等待；
+# flock 不可用时先探活再退到 mkdir 锁（带 owner pid+进程启动时刻，
+# 持有者已死或 pid 被复用时自动回收陈旧锁）。
+# 锁分两把：主锁（启动/停止/设置/规则替换，短临界区）与同步锁
+# （下载合并全程，只防两个同步并发）。同步下载期间不占主锁，
+# 手动启动不受后台自动同步阻塞；自动同步遇到手动同步请求主动让行。
+# 只读命令（status/get-*/check-domain/get-log）不加锁、不阻塞写操作。
+proc_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
+lock_holder_label() { # ownerfile -> 持有者标签（进程已死/复用则空）
+    [ -f "$1" ] || return 0
+    read -r h_pid h_label h_ts h_ps < "$1" 2>/dev/null
+    case "$h_pid" in ''|*[!0-9]*) return 0 ;; esac
+    kill -0 "$h_pid" 2>/dev/null || return 0
+    if [ -n "$h_ps" ]; then
+        cur_ps=$(proc_start "$h_pid")
+        [ -n "$cur_ps" ] && [ "$cur_ps" != "$h_ps" ] && return 0
+    fi
+    printf '%s(进程%s)' "${h_label:-操作}" "$h_pid"
+}
+LOCK_BUSY_LABEL=""
+lock_busy() { # waited_seconds
+    holder=$(lock_holder_label "$LOCK_BUSY_OWNER")
+    if [ -n "$holder" ]; then
+        msg="另一操作进行中：$holder，已等待${1:-0}秒，请稍后再试"
     else
-        echo "busy: another operation in progress" >&2
+        msg="另一操作进行中，已等待${1:-0}秒，请稍后再试"
+    fi
+    if [ "${LOCK_JSON:-1}" = "1" ]; then
+        printf '{"ok":false,"error":"%s"}\n' "$msg"
+    else
+        echo "busy: $msg" >&2
     fi
     exit 1
 }
-lock_release() {
-    if [ "${LOCK_MODE:-}" = "mkdir" ] && [ -n "${LOCKDIR:-}" ]; then
-        owner=$(cat "$LOCKDIR/owner" 2>/dev/null)
-        [ "$owner" = "$$" ] && rm -rf "$LOCKDIR"
-    fi
+flock_usable() {
+    command -v flock >/dev/null 2>&1 || return 1
+    # 探活：在无人持有的探活文件上试 -n，失败说明 flock 实现不可用
+    ( exec 7>>"$DATA/.flock.probe" 2>/dev/null && flock -n 7 2>/dev/null ) 
 }
-lock_acquire() {
-    [ "${ML_LOCK_HELD:-}" = "1" ] && return 0
-    timeout_s="${ML_LOCK_TIMEOUT:-30}"
+# _lock_acquire KIND FD LOCKFILE TIMEOUT LABEL -> 0 成功 1 超时
+_lock_acquire() {
+    kind="$1"; fd="$2"; lockfile="$3"; timeout_s="$4"; label="$5"
     case "$timeout_s" in ''|*[!0-9]*) timeout_s=30 ;; esac
-    if command -v flock >/dev/null 2>&1; then
-        if ( exec 9>>"$DATA/.lock" ) 2>/dev/null; then
-            exec 9>>"$DATA/.lock"
-            if flock -w "$timeout_s" 9 2>/dev/null; then
-                LOCK_MODE=flock
-                ML_LOCK_HELD=1; export ML_LOCK_HELD
+    eval "held_mode=\${${kind}_LOCK_MODE:-}"
+    [ -n "$held_mode" ] && return 0
+    ownerfile="$lockfile.owner"
+    start_ts=$(date +%s)
+    deadline=$((start_ts + timeout_s))
+    if flock_usable; then
+        eval "exec $fd>>\"$lockfile\"" 2>/dev/null || return 1
+        while :; do
+            if flock -n "$fd" 2>/dev/null; then
+                printf '%s %s %s %s\n' "$$" "$label" "$(date +%s)" "$(proc_start $$)" > "$ownerfile" 2>/dev/null
+                eval "${kind}_LOCK_MODE=flock"
                 return 0
             fi
-            # flock 存在但加锁失败/超时：直接报忙，不退到 mkdir 以免双锁竞态
-            lock_busy
-        fi
+            [ "$(date +%s)" -ge "$deadline" ] && { LOCK_BUSY_OWNER="$ownerfile"; return 1; }
+            sleep 0.2 2>/dev/null || sleep 1
+        done
     fi
-    LOCKDIR="$DATA/.lock.d"
-    deadline=$(( $(date +%s) + timeout_s ))
+    lockdir="$lockfile.d"
     while :; do
-        if mkdir "$LOCKDIR" 2>/dev/null; then
-            echo $$ > "$LOCKDIR/owner" 2>/dev/null
-            LOCK_MODE=mkdir
-            ML_LOCK_HELD=1; export ML_LOCK_HELD
-            trap 'lock_release' EXIT INT TERM
+        if mkdir "$lockdir" 2>/dev/null; then
+            printf '%s %s %s %s\n' "$$" "$label" "$(date +%s)" "$(proc_start $$)" > "$lockdir/owner" 2>/dev/null
+            printf '%s %s %s %s\n' "$$" "$label" "$(date +%s)" "$(proc_start $$)" > "$ownerfile" 2>/dev/null
+            eval "${kind}_LOCK_MODE=mkdir"
+            eval "${kind}_LOCKDIR=\"$lockdir\""
             return 0
         fi
-        owner=$(cat "$LOCKDIR/owner" 2>/dev/null)
-        case "$owner" in
-            ''|*[!0-9]*) ;;
-            *) kill -0 "$owner" 2>/dev/null || { rm -rf "$LOCKDIR"; continue; } ;;
-        esac
-        [ "$(date +%s)" -ge "$deadline" ] && lock_busy
+        # 陈旧锁回收：持有者已死或 pid 已被复用（启动时刻不符）
+        if [ -f "$lockdir/owner" ]; then
+            read -r o_pid o_label o_ts o_ps < "$lockdir/owner" 2>/dev/null
+            case "$o_pid" in
+                ''|*[!0-9]*) rm -rf "$lockdir"; continue ;;
+                *)
+                    if ! kill -0 "$o_pid" 2>/dev/null; then rm -rf "$lockdir"; continue; fi
+                    cur_ps=$(proc_start "$o_pid")
+                    if [ -n "$o_ps" ] && [ -n "$cur_ps" ] && [ "$cur_ps" != "$o_ps" ]; then
+                        rm -rf "$lockdir"; continue
+                    fi
+                    ;;
+            esac
+        fi
+        [ "$(date +%s)" -ge "$deadline" ] && { LOCK_BUSY_OWNER="$ownerfile"; return 1; }
         sleep 0.2 2>/dev/null || sleep 1
     done
+}
+_lock_release() { # KIND FD LOCKFILE
+    kind="$1"; fd="$2"; lockfile="$3"
+    eval "mode=\${${kind}_LOCK_MODE:-}"
+    [ -n "$mode" ] || return 0
+    ownerfile="$lockfile.owner"
+    read -r o_pid o_rest < "$ownerfile" 2>/dev/null
+    [ "$o_pid" = "$$" ] && rm -f "$ownerfile" 2>/dev/null
+    if [ "$mode" = "mkdir" ]; then
+        eval "ld=\${${kind}_LOCKDIR:-}"
+        if [ -n "$ld" ] && [ -f "$ld/owner" ]; then
+            read -r d_pid d_rest < "$ld/owner" 2>/dev/null
+            [ "$d_pid" = "$$" ] && rm -rf "$ld"
+        fi
+    else
+        flock -u "$fd" 2>/dev/null
+        eval "exec $fd>&-" 2>/dev/null
+    fi
+    eval "${kind}_LOCK_MODE="
+}
+lock_acquire_main() { # label [timeout]
+    [ "${ML_LOCK_HELD:-}" = "1" ] && return 0
+    _lock_acquire MAIN 9 "$DATA/.lock" "${2:-${ML_LOCK_TIMEOUT:-30}}" "${1:-操作}"
+}
+lock_release_main() { _lock_release MAIN 9 "$DATA/.lock"; }
+lock_acquire_sync() { # label timeout
+    _lock_acquire SYNC 8 "$DATA/.sync.lock" "${2:-30}" "${1:-同步规则}"
+}
+lock_release_sync() { _lock_release SYNC 8 "$DATA/.sync.lock"; }
+# 手动同步请求标记：自动同步见此主动让行（手动优先）
+manual_sync_requested() {
+    [ -f "$DATA/.manual_sync" ] || return 1
+    read -r m_pid m_rest < "$DATA/.manual_sync" 2>/dev/null
+    case "$m_pid" in ''|*[!0-9]*) rm -f "$DATA/.manual_sync"; return 1 ;; esac
+    kill -0 "$m_pid" 2>/dev/null || { rm -f "$DATA/.manual_sync"; return 1; }
+    return 0
 }
 
 # ---------- 配置读写与校验（P2-6：拼 JSON 前一律校验） ----------
@@ -251,7 +326,7 @@ ensure_defaults_inner() {
     fresh=0
     if [ ! -f "$DATA/config.conf" ]; then
         fresh=1
-        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\n' > "$DATA/config.conf"
+        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nwifi_only=1\nblock_dot=0\ntcp_strict=0\nautostart=1\n' > "$DATA/config.conf"
     fi
     if [ -f "$MODDIR/seed_rules.txt" ]; then
         cmp -s "$MODDIR/seed_rules.txt" "$DATA/rules_light.txt" 2>/dev/null || \
@@ -274,6 +349,7 @@ ensure_defaults_inner() {
     ensure_key wifi_only 1
     ensure_key block_dot 0
     ensure_key tcp_strict 0
+    ensure_key autostart 1
     [ -f "$DATA/rules.txt" ] || activate_profile
     [ -f "$DATA/custom_rules.txt" ] || printf '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n' > "$DATA/custom_rules.txt"
     [ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
@@ -281,11 +357,11 @@ ensure_defaults_inner() {
     [ -f "$DATA/sources.conf" ] || cp -f "$MODDIR/sources.conf" "$DATA/sources.conf" 2>/dev/null
 }
 ensure_defaults() {
-    if [ "${ML_LOCK_HELD:-}" = "1" ]; then ensure_defaults_inner; return; fi
-    if [ -f "$DATA/config.conf" ] && [ -f "$DATA/rules_light.txt" ] && [ -f "$DATA/rules.txt" ]; then
-        ensure_defaults_inner; return
-    fi
-    lock_acquire; ensure_defaults_inner
+    # v1.3：初始化一律不加锁。只读命令不能被锁阻塞（真机上 status
+    # 曾因初始化加锁与写操作同报"另一操作进行中"）；写命令在分发处
+    # 已持主锁，同步路径的替换在 update_rules 内持主锁。初始化本身
+    # 幂等（只补缺失文件/键），并发执行结果一致。
+    ensure_defaults_inner
 }
 state_raw() {
     grep -E "^$1=" "$DATA/runtime.state" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r\000-\010\013\014\016-\037\177' | head -c 512
@@ -308,20 +384,33 @@ is_wifi() {
 sleep_tick() { sleep 0.1 2>/dev/null || sleep 1; }
 bool_json() { if [ "$1" = "1" ]; then echo true; else echo false; fi; }
 
-cmd_sync() {
+cmd_sync() { # $1=manual|auto
     ensure_defaults
-    out=$(ML_LOCK_HELD=1 sh "$MODDIR/update_rules.sh" 2>&1)
+    mode="${1:-manual}"
+    if [ "$mode" = "manual" ]; then
+        # 标记手动请求：后台自动同步见此让行，手动优先
+        printf '%s %s\n' "$$" "$(date +%s)" > "$DATA/.manual_sync" 2>/dev/null
+    fi
+    out=$(ML_SYNC_MANUAL=$([ "$mode" = "manual" ] && echo 1 || echo 0) sh "$MODDIR/update_rules.sh" 8>&- 9>&- 2>&1)
     rc=$?
+    [ "$mode" = "manual" ] && rm -f "$DATA/.manual_sync"
+    if [ $rc -eq 3 ]; then
+        echo '{"ok":true,"skipped":"manual-priority"}'; return 0
+    fi
     if [ $rc -ne 0 ]; then
         echo '{"ok":false,"error":"规则更新失败，已保留旧规则"}'; return 1
     fi
     changed=true
     case "$out" in *NOCHANGE*) changed=false ;; esac
     if [ "$changed" = "true" ] && [ "$(profile_get)" = "full" ]; then
+        # 下载合并全程未占主锁，只在激活+重载时短暂加锁
+        if ! lock_acquire_main "同步规则" 30; then lock_busy 30; fi
         activate_profile
         if ! cmd_reload >/dev/null; then
+            lock_release_main
             echo '{"ok":false,"error":"规则已更新但重载失败"}'; return 1
         fi
+        lock_release_main
     fi
     printf '{"ok":true,"changed":%s}\n' "$changed"
 }
@@ -396,8 +485,8 @@ cmd_start() {
     started_here=0
     if [ -z "$pid" ]; then
         rm -f "$DATA/daemon.ready"
-        # 9>&-：守护进程不能继承 flock 的 fd，否则锁永不释放
-        "$ENGINE" --daemon --data-dir "$DATA" --daemonize 9>&- 2>/dev/null
+        # 8>&- 9>&-：守护进程不能继承锁 fd，否则锁永不释放
+        "$ENGINE" --daemon --data-dir "$DATA" --daemonize 8>&- 9>&- 2>/dev/null
         started_here=1
     fi
     # P1-9：等 daemon.ready 才算启动成功，超时明确失败并清理 iptables
@@ -553,18 +642,23 @@ cmd_get_log() {
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
 }
 
-# 只读命令不加锁，写命令串行化
+# 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
+# 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-custom|get-sources|check-domain|get-log) ;;
-    *) lock_acquire ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|get-log|sync|sync-auto) ;;
+    start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
+    stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
+    reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
+    *) lock_acquire_main "设置" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
 esac
+trap 'lock_release_main' EXIT
 
 case "$1" in
     status) cmd_status ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
     reload) cmd_reload ;;
-    sync) cmd_sync ;;
+    sync) cmd_sync manual ;;
     sync-auto)
         ensure_defaults
         if [ "$(cfg_bool wifi_only 1)" = "1" ] && ! is_wifi; then
@@ -576,7 +670,7 @@ case "$1" in
         if [ "$updated" -gt 0 ] && [ $((now - updated)) -lt 86400 ]; then
             echo '{"ok":true,"skipped":"recent"}'; exit 0
         fi
-        cmd_sync
+        cmd_sync auto
         ;;
     set-wifi-only)
         case "$2" in 0|1) ensure_defaults; cfg_set wifi_only "$2"; echo '{"ok":true}' ;; *) echo '{"ok":false}'; exit 1 ;; esac
@@ -609,39 +703,64 @@ case "$1" in
     check-domain) cmd_check_domain "$2" ;;
     get-log) cmd_get_log ;;
     clear-log) rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"; echo '{"ok":true}' ;;
+    get-app-lists)
+        # 只返回放行/拦截名单（快）：应用名/图标由 WebUI 原生 API 取
+        ensure_defaults
+        awk '
+          FNR==NR { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) allow[++na]=$0; next }
+          { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) block[++nb]=$0 }
+          END {
+            printf "{\"allow\":["
+            for (i=1;i<=na;i++) printf "%s\"%s\"", (i>1?",":""), allow[i]
+            printf "],\"block\":["
+            for (i=1;i<=nb;i++) printf "%s\"%s\"", (i>1?",":""), block[i]
+            printf "]}\n"
+          }' "$DATA/allow_apps.txt" "$DATA/block_apps.txt"
+        ;;
     get-apps)
         ensure_defaults
-        # 全量应用（含系统应用）+ system 标记；pm 失败退回 packages.list
-        pkgs=""; user_pkgs=""; have_user=0
+        # 全量应用（含系统应用）+ system 标记；pm 失败退回 packages.list。
+        # v1.3 延迟修复：旧实现每应用 fork grep/json_escape（531 应用
+        # 上千次子进程，真机数秒）。改单趟 awk 生成 JSON + 文件缓存，
+        # 缓存键=packages.list 与名单文件的 mtime+size，装卸应用或改
+        # 名单才刷新。label/icon 由 WebUI 原生 API 填充，此处留空回退。
+        cache="$DATA/apps_cache.json"
+        cache_key="$DATA/apps_cache.key"
+        key=$(stat -c '%Y-%s' "$PACKAGES_LIST" "$DATA/allow_apps.txt" "$DATA/block_apps.txt" 2>/dev/null | tr '\n' ' ')
+        if [ -n "$key" ] && [ -f "$cache" ] && [ "$(cat "$cache_key" 2>/dev/null)" = "$key" ]; then
+            cat "$cache"
+            exit 0
+        fi
+        pkgs_file="$DATA/.pkgs.tmp.$$"; user_file="$DATA/.userpkgs.tmp.$$"
+        : > "$pkgs_file"; : > "$user_file"
         if command -v pm >/dev/null 2>&1; then
-            pkgs=$(pm list packages 2>/dev/null | sed -n 's/^package://p' | tr -d '\r')
-            user_pkgs=$(pm list packages -3 2>/dev/null | sed -n 's/^package://p' | tr -d '\r')
-            [ -n "$user_pkgs" ] && have_user=1
+            pm list packages 2>/dev/null | sed -n 's/^package://p' | tr -d '\r' > "$pkgs_file"
+            pm list packages -3 2>/dev/null | sed -n 's/^package://p' | tr -d '\r' > "$user_file"
         fi
-        if [ -z "$pkgs" ]; then
-            pkgs=$(awk '{print $1}' "$PACKAGES_LIST" 2>/dev/null)
-            have_user=0
+        if [ ! -s "$pkgs_file" ]; then
+            awk '{print $1}' "$PACKAGES_LIST" 2>/dev/null > "$pkgs_file"
+            : > "$user_file"
         fi
-        user_list=$(printf '%s' "$user_pkgs" | tr '\n' ' ')
-        allow=$(tr '\n' ' ' < "$DATA/allow_apps.txt" 2>/dev/null)
-        block=$(tr '\n' ' ' < "$DATA/block_apps.txt" 2>/dev/null)
-        printf '{"apps":['
-        first=1; seen=" "
-        for p in $pkgs; do
-            echo "$p" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$' || continue
-            case "$seen" in *" $p "*) continue ;; esac
-            seen="$seen$p "
-            a=false; b=false; sys=false
-            case " $allow " in *" $p "*) a=true ;; esac
-            case " $block " in *" $p "*) b=true ;; esac
-            if [ "$have_user" = "1" ]; then
-                case " $user_list " in *" $p "*) sys=false ;; *) sys=true ;; esac
-            fi
-            [ $first = 1 ] || printf ','
-            first=0
-            printf '{"pkg":"%s","allow":%s,"block":%s,"system":%s}' "$(json_escape "$p")" "$a" "$b" "$sys"
-        done
-        printf ']}\n'
+        out=$(awk '
+          FILENAME==ARGV[1] { user[$0]=1; have_user=1; next }
+          FILENAME==ARGV[2] { allow[$0]=1; next }
+          FILENAME==ARGV[3] { block[$0]=1; next }
+          {
+            p=$0
+            if (p !~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) next
+            if (seen[p]++) next
+            sys = (have_user && !(p in user)) ? "true" : "false"
+            printf "%s{\"pkg\":\"%s\",\"label\":\"\",\"icon\":\"\",\"allow\":%s,\"block\":%s,\"system\":%s}",
+              (n++ ? "," : "{\"apps\":["), p,
+              (p in allow) ? "true" : "false",
+              (p in block) ? "true" : "false", sys
+          }
+          END { print (n ? "]}" : "{\"apps\":[]}") }
+        ' "$user_file" "$DATA/allow_apps.txt" "$DATA/block_apps.txt" "$pkgs_file")
+        rm -f "$pkgs_file" "$user_file"
+        printf '%s\n' "$out" > "$cache.tmp.$$" && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
+        printf '%s' "$key" > "$cache_key" 2>/dev/null
+        printf '%s\n' "$out"
         ;;
     set-apps)
         ensure_defaults

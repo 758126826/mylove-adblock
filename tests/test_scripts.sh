@@ -122,11 +122,11 @@ export ML_IPTABLES="$T/iptables4" ML_IP6TABLES="$T/iptables6"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v1.2' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v1.3' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 pycheck "$out" "d['light_black']==13209 and d['black']==13209 and d['white']==0 and d['top']==''"
-ok "status JSON v1.2 新字段 + 默认轻量 13209"
+ok "status JSON v1.3 新字段 + 默认轻量 13209"
 
 # ---- manifest 验签通过更新 ----
 mkdir -p "$T/srv"
@@ -457,7 +457,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v1.2' || fail "customize banner: $out"
+echo "$out" | grep -q 'v1.3' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -537,15 +537,162 @@ echo "$out" | grep -q NOCHANGE && fail "corrupt local rules skipped by NOCHANGE"
 grep -qx 'server-ads.example.com' "$DATA/rules_full.txt" || fail "corrupt local rules not healed"
 ok "本地全量损坏时 NOCHANGE 不跳过、自愈重下"
 
+
+# ---- v1.3 真机回归：toybox flock 无 -w + WebUI 并发点击路径 ----
+# toybox/BusyBox flock 只支持 flock [-sxun] fd；用 shim 复现真机环境
+mkdir -p "$T/toybin"
+cat > "$T/toybin/flock" <<'TOYEOF'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in -w|--wait|--timeout) echo "flock: bad option $a" >&2; exit 1 ;; esac
+done
+exec /usr/bin/flock "$@"
+TOYEOF
+chmod +x "$T/toybin/flock"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
+PATH="$T/toybin:$PATH" timeout 15 sh "$MOD/ctl.sh" start | grep -q '"ok":true' \
+  || fail "toybox flock start (v1.2 busy bug)"
+out=$(PATH="$T/toybin:$PATH" timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==True and d['ready']==True"
+PATH="$T/toybin:$PATH" timeout 15 sh "$MOD/ctl.sh" stop | grep -q '"ok":true' \
+  || fail "toybox flock stop"
+ok "toybox flock（无-w）启动/状态/停止正常，不再误报另一操作进行中"
+
+# 连点启动 + 状态并发：两个 start 同时跑都应成功，status 不被阻塞
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
+PATH="$T/toybin:$PATH" timeout 20 sh "$MOD/ctl.sh" start > "$T/start1.out" 2>&1 &
+sp1=$!
+PATH="$T/toybin:$PATH" timeout 20 sh "$MOD/ctl.sh" start > "$T/start2.out" 2>&1 &
+sp2=$!
+out=$(PATH="$T/toybin:$PATH" timeout 10 sh "$MOD/ctl.sh" status) || fail "status during start"
+wait $sp1; rc1=$?; wait $sp2; rc2=$?
+[ $rc1 -eq 0 ] && [ $rc2 -eq 0 ] || fail "double start rc=$rc1/$rc2 $(cat $T/start1.out $T/start2.out)"
+grep -q '"ok":true' "$T/start1.out" && grep -q '"ok":true' "$T/start2.out" || fail "double start not ok"
+out=$(timeout 10 sh "$MOD/ctl.sh" status); pycheck "$out" "d['running']==True"
+ok "连点启动并发双成功，状态读取不阻塞"
+
+# 慢同步期间手动启动/状态/再点同步：启动不被下载阻塞，第二个同步等待后成功
+mkdir -p "$T/slowbin"
+cat > "$T/slowbin/curl" <<SLOWEOF
+#!/bin/sh
+out=""; url=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in -o) out="\$2"; shift 2 ;; http*) url="\$1"; shift ;; *) shift ;; esac
+done
+sleep 3
+base=\$(basename "\$url")
+cp "$T/srv/\$base" "\$out" 2>/dev/null || exit 22
+SLOWEOF
+chmod +x "$T/slowbin/curl"
+printf 'VALIDSIG\n' > "$T/srv/manifest.json.sig"
+printf '{"version":"slow","updated":2000000001,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+printf 'ecs|https://slow.example/manifest.json|manifest\n' > "$DATA/sources.conf"
+rm -f "$DATA/manifest.state"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
+PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync > "$T/sync1.out" 2>&1 &
+syncpid=$!
+sleep 1
+start_ts=$(date +%s)
+PATH="$T/toybin:$PATH" timeout 15 sh "$MOD/ctl.sh" start | grep -q '"ok":true' \
+  || fail "start during sync blocked"
+elapsed=$(( $(date +%s) - start_ts ))
+[ $elapsed -lt 3 ] || fail "start during sync took ${elapsed}s"
+out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail "status during sync"
+PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync > "$T/sync2.out" 2>&1 &
+sync2pid=$!
+wait $syncpid; rc1=$?; wait $sync2pid; rc2=$?
+[ $rc1 -eq 0 ] && [ $rc2 -eq 0 ] || fail "sync during sync rc=$rc1/$rc2 $(cat $T/sync1.out $T/sync2.out)"
+grep -q '"ok":true' "$T/sync1.out" && grep -q '"ok":true' "$T/sync2.out" || fail "sync outputs not ok"
+ok "同步中点启动立即成功，同步中再点同步等待后成功，状态不阻塞"
+
+# 自动同步让行手动同步
+printf '{"version":"slow2","updated":2000000002,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+rm -f "$DATA/manifest.state"
+printf 'updated=1\n' > "$DATA/rules_stats.txt"
+ML_WIFI=1 PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync-auto > "$T/autosync.out" 2>&1 &
+autopid=$!
+sleep 1
+PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync > "$T/manualsync.out" 2>&1 &
+manualpid=$!
+wait $autopid; rca=$?; wait $manualpid; rcm=$?
+[ $rca -eq 0 ] && [ $rcm -eq 0 ] || fail "auto yield rc=$rca/$rcm $(cat $T/autosync.out $T/manualsync.out)"
+grep -q 'manual-priority' "$T/autosync.out" || fail "auto did not yield: $(cat $T/autosync.out)"
+grep -q '"ok":true' "$T/manualsync.out" || fail "manual sync after yield"
+ok "后台自动同步见手动请求主动让行，手动同步成功"
+
+# 陈旧 mkdir 锁回收（flock 不可用 + 持有者已死）与忙碌提示含占用者
+mkdir -p "$T/noflockbin"
+printf '#!/bin/sh\nexit 1\n' > "$T/noflockbin/flock"; chmod +x "$T/noflockbin/flock"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
+mkdir -p "$DATA/.lock.d"
+printf '999999 启动 1 1\n' > "$DATA/.lock.d/owner"
+PATH="$T/noflockbin:$PATH" timeout 15 sh "$MOD/ctl.sh" start | grep -q '"ok":true' \
+  || fail "stale mkdir lock not reclaimed"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
+sleep 30 & holder=$!
+printf '%s 启动 %s %s\n' "$holder" "$(date +%s)" "$(awk '{print $22}' /proc/$holder/stat)" > "$DATA/.lock.owner"
+flock "$DATA/.lock" sleep 5 & lockholder=$!
+sleep 0.5
+out=$(ML_LOCK_TIMEOUT=2 timeout 10 sh "$MOD/ctl.sh" set-quic 1 2>/dev/null); rc=$?
+[ $rc -ne 0 ] || fail "busy write should fail"
+echo "$out" | grep -q '启动' || fail "busy message missing holder: $out"
+echo "$out" | grep -q '等待2秒' || fail "busy message missing waited: $out"
+kill $holder $lockholder 2>/dev/null; wait $holder 2>/dev/null; wait $lockholder 2>/dev/null
+rm -f "$DATA/.lock.owner"
+timeout 15 sh "$MOD/ctl.sh" start | grep -q '"ok":true' || fail "start after holder killed"
+ok "陈旧锁自动回收，忙碌提示说清占用者与等待秒数，持有者死后可启动"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null 2>&1
+
+
+
+# 配置切换在后台同步+状态轮询时必须成功落盘（真机全量/按应用点不动回归）
+printf '{"version":"slow3","updated":2000000003,"rules_file":"rules.txt.gz","sha256":"%s","black":13212}\n' "$SHA" > "$T/srv/manifest.json"
+rm -f "$DATA/manifest.state"
+PATH="$T/slowbin:$T/toybin:$PATH" timeout 60 sh "$MOD/ctl.sh" sync-auto >/dev/null 2>&1 &
+cfgpid=$!
+sleep 1
+for cmd in "set-profile full" "set-profile light" "set-scope apps" "set-scope global" \
+           "set-quic 0" "set-quic 1" "set-dot 1" "set-dot 0" "set-wifi-only 0" "set-wifi-only 1"; do
+  PATH="$T/toybin:$PATH" timeout 15 sh "$MOD/ctl.sh" $cmd | grep -q '"ok":true' \
+    || fail "config during sync: $cmd"
+  timeout 10 sh "$MOD/ctl.sh" status >/dev/null || fail "status during config"
+done
+grep -qx 'profile=light' "$DATA/config.conf" || fail "profile not persisted"
+grep -qx 'scope=global' "$DATA/config.conf" || fail "scope not persisted"
+wait $cfgpid 2>/dev/null
+ok "全量/轻量、全局/按应用、各开关在同步与状态轮询时成功落盘"
+
+# get-apps 单趟 awk + 缓存 + label/icon 字段（WebUI 原生 API 填充）
+printf 'com.cache.app 10123 0 /data/app/x default\ncom.other.app 10124 0 /data/app/y default\n' > "$T/packages2.list"
+rm -f "$DATA/apps_cache.json" "$DATA/apps_cache.key"
+out=$(PATH="/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages2.list" timeout 10 sh "$MOD/ctl.sh" get-apps)
+echo "$out" | grep -q '"label":""' || fail "get-apps label field: $out"
+echo "$out" | grep -q '"icon":""' || fail "get-apps icon field"
+[ -f "$DATA/apps_cache.json" ] || fail "apps cache not written"
+out2=$(PATH="/usr/bin:/bin" ML_PACKAGES_LIST="$T/packages2.list" timeout 10 sh "$MOD/ctl.sh" get-apps)
+[ "$out" = "$out2" ] || fail "apps cache mismatch"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-app-lists)
+echo "$out" | grep -q '"allow":\[' || fail "get-app-lists: $out"
+ok "get-apps 缓存/label/icon 字段/get-app-lists 快路径"
+
+
+# 默认配置：开机自启 + 轻量规则
+grep -qx 'autostart=1' "$DATA/config.conf" || fail "default autostart"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['profile']=='light'"
+grep -q 'autostart' "$ROOT/module/service.sh" || fail "service autostart check"
+grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_completed guard"
+ok "默认开机自启+轻量，service 守 boot_completed"
+
 # ---- 版本与标识 ----
-grep -qx 'version=v1.2' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=3' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v1.3' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=4' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v1.2/versionCode 3、签名注释、无原作者标识"
+ok "v1.3/versionCode 4、签名注释、无原作者标识"
 
 echo "ALL $pass SCRIPT CHECKS PASSED"
 rm -rf "$T"

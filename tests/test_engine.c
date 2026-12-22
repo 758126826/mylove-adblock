@@ -455,6 +455,57 @@ int main(void) {
                             "top=tracker.example.net:35,ads.example.com:30"));
         rules_free(&sd.rules);
     }
+
+    /* ---- v1.3: simulated blocked queries -> counters/top consistency ---- */
+    {
+        mkdir("/tmp/yh_top_test", 0755);
+        write_text("/tmp/yh_top_test/rules.txt",
+                   "ads.example.com\ntracker.example.net\n");
+        write_text("/tmp/yh_top_test/custom_rules.txt", "# none\n");
+        write_text("/tmp/yh_top_test/config.conf", "scope=global\nprofile=light\n");
+        Daemon td; memset(&td, 0, sizeof(td));
+        snprintf(td.data_dir, sizeof(td.data_dir), "/tmp/yh_top_test");
+        td.raw4 = td.raw6 = td.nl_sock = -1;
+        config_defaults(&td.cfg);
+        rules_init(&td.rules);
+        MergeStats mst; memset(&mst, 0, sizeof(mst));
+        rules_load_file(&td.rules, "/tmp/yh_top_test/rules.txt", &mst);
+        /* craft IPv4/TCP DNS packets (complete segment -> DROP counts) */
+        const char *names[] = {"ads.example.com", "x.ads.example.com",
+                               "ads.example.com", "tracker.example.net",
+                               "good.example.org"};
+        for (int i = 0; i < 5; i++) {
+            uint8_t q[512]; size_t ql = build_query(q, names[i], 1);
+            uint8_t pkt[2048]; memset(pkt, 0, sizeof(pkt));
+            size_t total = 20 + 20 + 2 + ql;
+            pkt[0] = 0x45; pkt[2] = total >> 8; pkt[3] = total & 0xff;
+            pkt[8] = 64; pkt[9] = IPPROTO_TCP;
+            pkt[12] = 10; pkt[15] = 2; pkt[16] = 8; pkt[17] = 8; pkt[18] = 8; pkt[19] = 8;
+            uint8_t *tcp = pkt + 20;
+            tcp[0] = 12345 >> 8; tcp[1] = 12345 & 0xff;
+            tcp[2] = 0; tcp[3] = 53; tcp[12] = 5 << 4;
+            tcp[20] = ql >> 8; tcp[21] = ql & 0xff;
+            memcpy(tcp + 22, q, ql);
+            handle_packet(&td, i + 1, pkt, total, 0, 0);
+        }
+        CHECK(td.stat_queries == 5);
+        CHECK(td.stat_blocked == 4 && td.stat_allowed == 1);
+        CHECK(td.stat_queries == td.stat_blocked + td.stat_allowed);
+        CHECK(top_count_of(&td.top, "ads.example.com") == 3);
+        CHECK(top_count_of(&td.top, "tracker.example.net") == 1);
+        char topbuf2[1024]; top_format(&td.top, topbuf2, sizeof(topbuf2));
+        CHECK(strcmp(topbuf2, "ads.example.com:3,tracker.example.net:1") == 0);
+        /* persist + restore (restart keeps counters/top) */
+        daemon_write_state(&td);
+        Daemon td2; memset(&td2, 0, sizeof(td2));
+        snprintf(td2.data_dir, sizeof(td2.data_dir), "/tmp/yh_top_test");
+        td2.raw4 = td2.raw6 = td2.nl_sock = -1;
+        config_defaults(&td2.cfg); rules_init(&td2.rules);
+        daemon_restore_stats(&td2);
+        CHECK(td2.stat_queries == 5 && td2.stat_blocked == 4);
+        CHECK(top_count_of(&td2.top, "ads.example.com") == 3);
+        rules_free(&td.rules); rules_free(&td2.rules);
+    }
     /* ---- v1.2: reload with empty/broken rules keeps old set ---- */
     {
         mkdir("/tmp/yh_reload_test", 0755);
