@@ -119,12 +119,18 @@ setTimeout(async () => {
   out.push('stopToast=' + document.querySelector('#toast').textContent);
   out.push('toggleShowsStart=' + (document.querySelector('#btnToggle').textContent === '启动'));
   // 同步进行中导航可点（不被忙碌禁用）
+  out.push('syncBtnDefaultNoHighlight=' +
+    !document.querySelector('#btnSync').classList.contains('syncing'));
   document.querySelector('#btnSync').click(); await sleep(300);
+  out.push('syncBtnHighlightDuringSync=' +
+    document.querySelector('#btnSync').classList.contains('syncing'));
   out.push('navEnabledDuringSync=' +
     !document.querySelector('[data-page="apps"]').disabled);
   document.querySelector('[data-page="apps"]').click(); await sleep(200);
   out.push('appsDuringSync=' + active('#page-apps'));
   await sleep(2200);
+  out.push('syncBtnRestoredAfterSync=' +
+    !document.querySelector('#btnSync').classList.contains('syncing'));
   document.querySelector('[data-page="home"]').click(); await sleep(200);
   // 开关切换
   const sw = document.querySelector('#swQuic');
@@ -274,7 +280,7 @@ out=$("$CHROME" --no-sandbox --disable-gpu --virtual-time-budget=60000 \
 echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
-            'stopToast=已停止' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
+            'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
             'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'styleCtlCall=true' 'tencentSwitchOn=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
