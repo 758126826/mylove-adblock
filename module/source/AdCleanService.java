@@ -86,12 +86,25 @@ public class AdCleanService extends AccessibilityService {
         Log.i(TAG, "广告清理已启用（只处理用户勾选名单，原始为空）");
         ui.removeCallbacks(heartbeat);
         ui.post(heartbeat);
+        // v3.18 浏览器已在前台时服务才启用/名单才保存：旧版没有
+        // 窗口事件就不启动轮询，弹窗要滑动才关；连接时主动认前台
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                CharSequence rp = root.getPackageName();
+                if (rp != null) {
+                    foregroundPkg = rp.toString();
+                    armForegroundPoll(foregroundPkg);
+                }
+                root.recycle();
+            }
+        } catch (Throwable ignored) { }
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
         ui.removeCallbacks(heartbeat);
-        ui.removeCallbacks(browserPoll);
+        ui.removeCallbacks(foregroundPoll);
         return super.onUnbind(intent);
     }
 
@@ -137,7 +150,7 @@ public class AdCleanService extends AccessibilityService {
         } catch (Throwable t) { speedCache = 2; }
         return speedCache;
     }
-    private long throttleMs() { int v = speed(); return v == 0 ? 300 : v == 1 ? 100 : 30; }
+    private long throttleMs() { int v = speed(); return v == 0 ? 300 : v == 1 ? 60 : 0; }
     // v3.17 重复点间隔缩短：旧极速档 1 秒内第二个广告被跳过没点
     // （酷安评论区连着两张广告卡只关一张）；间隔只防同一按钮连点，
     // 不同位置的广告互不影响，缩短后闪窗更短不会更明显。
@@ -171,18 +184,25 @@ public class AdCleanService extends AccessibilityService {
     private String foregroundPkg = "";
     private long lastWindowMs = 0;
     private long now0() { return System.currentTimeMillis(); }
-    private final Runnable browserPoll = new Runnable() {
+    // v3.18 前台常驻补扫：名单应用在前台就定时补扫，不操作也关
+    // （旧版只靠事件，广告不动就一直挂着，要滑动才关）。浏览器
+    // 极速 250ms、其它名单应用极速 600ms，切走即停省电；条件
+    // 暂时不满足（名单刚保存/开关刚开）也保持存活立刻生效。
+    private final Runnable foregroundPoll = new Runnable() {
         @Override public void run() {
-            if (!BROWSERS.contains(foregroundPkg)
-                    || !targets().contains(foregroundPkg) || !cleanEnabled())
-                return;
-            rescan(foregroundPkg);
-            ui.postDelayed(this, 600);
+            if (foregroundPkg.isEmpty()) return;
+            boolean active = targets().contains(foregroundPkg) && cleanEnabled();
+            if (active) rescan(foregroundPkg);
+            long delay = !active ? 2000
+                    : BROWSERS.contains(foregroundPkg)
+                        ? (speed() == 2 ? 250 : speed() == 1 ? 400 : 800)
+                        : (speed() == 2 ? 600 : speed() == 1 ? 900 : 1500);
+            ui.postDelayed(this, delay);
         }
     };
-    private void armBrowserPoll(String pkg) {
-        ui.removeCallbacks(browserPoll);
-        if (BROWSERS.contains(pkg)) ui.postDelayed(browserPoll, 400);
+    private void armForegroundPoll(String pkg) {
+        ui.removeCallbacks(foregroundPoll);
+        if (!pkg.isEmpty()) ui.post(foregroundPoll);
     }
     // 点掉一张后立刻补扫：连着的下一张广告不用等新事件
     private Runnable pendingRescan;
@@ -202,10 +222,13 @@ public class AdCleanService extends AccessibilityService {
         try {
             if (event == null || event.getPackageName() == null) return;
             String pkg = event.getPackageName().toString();
-            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && !pkg.equals("com.android.systemui")) {
+                // v3.18 状态栏/通知等系统窗口事件旧版会覆盖前台包名并
+                // 掐断浏览器轮询，弹窗又要滑动才关；系统界面不算切应用
                 foregroundPkg = pkg;
                 lastWindowMs = now0();
-                armBrowserPoll(pkg);
+                armForegroundPoll(pkg);
             }
             if (!cleanEnabled()) return;
             if (!targets().contains(pkg)) return;
@@ -214,20 +237,34 @@ public class AdCleanService extends AccessibilityService {
                 // 启动页跳过按钮常延迟出现且不再发事件：按速度档补扫，
                 // 极速档 200ms 起扫，闪窗压到最短接近人眼看不到
                 final String p = pkg;
-                long[] delays = speed() == 0 ? new long[]{900, 2200}
-                        : speed() == 1 ? new long[]{350, 900, 1800}
-                        : new long[]{200, 500, 1000, 1800};
+                long[] delays = speed() == 0 ? new long[]{600, 1500, 2500}
+                        : speed() == 1 ? new long[]{120, 350, 800, 1600}
+                        : new long[]{50, 120, 250, 500, 1000, 1800};
                 for (final long d : delays) {
                     ui.postDelayed(new Runnable() {
                         @Override public void run() { rescan(p); }
                     }, d);
                 }
             }
+            boolean fresh = now - lastWindowMs < 15000;
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-                // 广告常在页面稳定后才插入且不再发事件：防抖补扫两轮
-                scheduleRescans(pkg, 350, 900);
+                if (BROWSERS.contains(pkg) && speed() == 2) {
+                    postFreshScan(pkg);
+                    scheduleRescans(pkg, 150, 400);
+                } else if (fresh && speed() == 2) {
+                    // v3.18 启动页 0 延迟：跳过按钮一出现就扫，
+                    // 不等旧版 350ms 防抖；合并成一轮防事件洪水耗电
+                    postFreshScan(pkg);
+                    scheduleRescans(pkg, 150, 400);
+                } else if (fresh && speed() == 1) {
+                    scheduleRescans(pkg, 60, 300, 800);
+                } else {
+                    // 广告常在页面稳定后才插入且不再发事件：防抖补扫两轮
+                    scheduleRescans(pkg, 350, 900);
+                }
             }
-            if (now - lastScanMs < throttleMs()) return; // 节流，省电
+            // 新鲜窗口（启动页时段）绕过节流即时扫；平时节流省电
+            if (!fresh && now - lastScanMs < throttleMs()) return;
             lastScanMs = now;
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root == null) return;
@@ -239,6 +276,19 @@ public class AdCleanService extends AccessibilityService {
         } catch (Throwable t) {
             Log.w(TAG, "处理失败（忽略）: " + t);
         }
+    }
+
+    // v3.18 即时补扫合并：同一时刻只排一轮，事件再密不重复扫
+    private boolean freshScanPending = false;
+    private void postFreshScan(final String pkg) {
+        if (freshScanPending) return;
+        freshScanPending = true;
+        ui.post(new Runnable() {
+            @Override public void run() {
+                freshScanPending = false;
+                rescan(pkg);
+            }
+        });
     }
 
     private void rescan(String pkg) {
@@ -269,8 +319,13 @@ public class AdCleanService extends AccessibilityService {
         // 旧版只认带「关闭/×」字样的按钮，这类卡永远关不掉。
         java.util.List<AccessibilityNodeInfo> iconNodes = new java.util.ArrayList<>();
         java.util.List<Rect> iconRects = new java.util.ArrayList<>();
+        // v3.18 网页弹窗 × 常是不可点的图片节点，旧版只收可点节点漏关
+        java.util.List<AccessibilityNodeInfo> webIconNodes = new java.util.ArrayList<>();
+        java.util.List<Rect> webIconRects = new java.util.ArrayList<>();
         Rect rootRect = new Rect();
         root.getBoundsInScreen(rootRect);
+        boolean freshEarly = now - lastWindowMs < 15000;
+        boolean triedEarlySkip = false;
         int seen = 0;
         while (!q.isEmpty() && seen < 1600) {
             AccessibilityNodeInfo n = q.poll();
@@ -279,7 +334,15 @@ public class AdCleanService extends AccessibilityService {
             String desc = str(n.getContentDescription());
             String label = !text.isEmpty() ? text : desc;
 
-            if (skipNode == null && isSkip(label)) skipNode = n;
+            if (skipNode == null && isSkip(label)) {
+                skipNode = n;
+                // v3.18 0 延迟：启动页时段一找到跳过就点，
+                // 不等整页节点扫完（长页面旧版要多等一轮 BFS）
+                if (freshEarly && !triedEarlySkip) {
+                    triedEarlySkip = true;
+                    if (clickNode(skipNode, pkg, "跳过", now)) return;
+                }
+            }
             if (dislikeNode == null && isDislike(label)) dislikeNode = n;
             if (isAdLabel(label)) {
                 Rect r = new Rect();
@@ -289,7 +352,13 @@ public class AdCleanService extends AccessibilityService {
             String vid = n.getViewIdResourceName();
             boolean idClose = vid != null && (vid.contains("tt_splash_skip")
                 || vid.contains("splash_skip") || vid.contains("skip_btn"));
-            if (idClose && skipNode == null) skipNode = n;
+            if (idClose && skipNode == null) {
+                skipNode = n;
+                if (freshEarly && !triedEarlySkip) {
+                    triedEarlySkip = true;
+                    if (clickNode(skipNode, pkg, "跳过", now)) return;
+                }
+            }
             boolean sdkId = vid != null && (vid.contains("ad_close")
                 || vid.contains("close_ad") || vid.contains("tt_close")
                 || vid.contains("ksad_close") || vid.contains("gromore_close"));
@@ -313,6 +382,18 @@ public class AdCleanService extends AccessibilityService {
                     }
                 }
             }
+            if (label.isEmpty() && BROWSERS.contains(pkg) && n.isVisibleToUser()) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (r.width() >= 24 && r.width() <= 140
+                        && r.height() >= 24 && r.height() <= 140
+                        && rootRect.width() > 0
+                        && r.centerX() > rootRect.left + rootRect.width() * 7 / 8
+                        && r.centerY() > rootRect.top + rootRect.height() * 2 / 5
+                        && r.centerY() < rootRect.top + rootRect.height() * 23 / 25) {
+                    webIconNodes.add(n); webIconRects.add(r);
+                }
+            }
             if (label.isEmpty() && n.isClickable() && n.isVisibleToUser()) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
@@ -333,7 +414,19 @@ public class AdCleanService extends AccessibilityService {
         // 切窗口 15 秒内（启动页广告时段）或同屏有广告标记（广告
         // 嫌疑）时才点，平时页面里的「跳过」不碰，防误点正常功能。
         boolean freshWindow = now - lastWindowMs < 15000;
-        if (skipNode != null && (freshWindow || !adLabels.isEmpty())
+        // v3.18 不点击原因补：从后台切回/热启动的启动页广告常超
+        // 15 秒新鲜窗口且无广告标记，旧版不点跳过广告一直在。
+        // 右上角小「跳过」（启动页典型位置）也算广告嫌疑可点；
+        // 页面中间/大块的跳过仍不碰，防误点正常功能。
+        boolean cornerSkip = false;
+        if (skipNode != null && rootRect.width() > 0 && rootRect.height() > 0) {
+            Rect sr = new Rect(); skipNode.getBoundsInScreen(sr);
+            cornerSkip = sr.width() > 0 && sr.width() <= 320
+                    && sr.height() > 0 && sr.height() <= 200
+                    && sr.centerX() > rootRect.left + rootRect.width() * 2 / 3
+                    && sr.centerY() < rootRect.top + rootRect.height() / 4;
+        }
+        if (skipNode != null && (freshWindow || !adLabels.isEmpty() || cornerSkip)
                 && clickNode(skipNode, pkg, "跳过", now)) return;
         // 2) 关广告菜单已弹出：点不感兴趣
         if (dislikeNode != null && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
@@ -381,6 +474,14 @@ public class AdCleanService extends AccessibilityService {
                     return;
                 }
             }
+            // 不可点图片叉：位置最靠右下且最小的优先，手势点中心
+            AccessibilityNodeInfo webBest = null; int webArea = Integer.MAX_VALUE;
+            for (int i = 0; i < webIconNodes.size(); i++) {
+                Rect r = webIconRects.get(i);
+                int area = r.width() * r.height();
+                if (area < webArea) { webArea = area; webBest = webIconNodes.get(i); }
+            }
+            if (webBest != null) clickNode(webBest, pkg, "关闭弹窗广告", now);
         }
     }
 
@@ -395,7 +496,7 @@ public class AdCleanService extends AccessibilityService {
             failSig = sig; failCount = 0;
         }
         failMs = now;
-        if (++failCount <= 3) scheduleRescans(pkg, 400);
+        if (++failCount <= 3) scheduleRescans(pkg, speed() == 2 ? 80 : speed() == 1 ? 180 : 400);
     }
 
     private boolean clickNode(AccessibilityNodeInfo n, String pkg,
@@ -441,7 +542,7 @@ public class AdCleanService extends AccessibilityService {
                     lastClickMs = now;
                     clicksThisMinute++;
                     Log.i(TAG, "已点" + what + "（" + pkg + "）"); recordClick(what, pkg);
-                    scheduleRescans(pkg, 250, 700);
+                    scheduleRescans(pkg, speed() == 2 ? 80 : 250, speed() == 2 ? 300 : 700);
                     return true;
                 }
                 return false;
@@ -453,7 +554,7 @@ public class AdCleanService extends AccessibilityService {
         if (true) {
             lastSig = sig; lastClickMs = now; clicksThisMinute++;
             Log.i(TAG, "已手势点" + what + "（" + pkg + "）"); recordClick(what, pkg);
-            scheduleRescans(pkg, 250, 700);
+            scheduleRescans(pkg, speed() == 2 ? 80 : 250, speed() == 2 ? 300 : 700);
             return true;
         }
         return false;
@@ -472,7 +573,7 @@ public class AdCleanService extends AccessibilityService {
         try {
             Path path = new Path(); path.moveTo(x, y);
             GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 30))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 10))
                 .build();
             return dispatchGesture(g, null, null);
         } catch (Throwable t) { return false; }

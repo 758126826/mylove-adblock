@@ -318,6 +318,7 @@ cmd_watchdog() {
 # 防崩溃循环耗电，超限留痕停拉（手动启动不受限）。
 cmd_watchdog_check() {
     ensure_defaults
+    a11y_autoblock_process
     a11y_selfheal
     if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
         echo '{"ok":true,"watchdog":"skipped-disabled"}'; return 0
@@ -1727,12 +1728,12 @@ a11y_running() {
 a11y_install() {
     [ -f "$MODDIR/adclean.apk" ] || return 1
     command -v pm >/dev/null 2>&1 || return 1
-    # 已装且版本不旧才跳过（# v3.17 小应用漏关修复/浏览器主动补扫，
+    # 已装且版本不旧才跳过（# v3.18 小应用启动页 0 延迟，
     # 旧版装着不升级按钮残留还在）
     vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
         | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
     case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
-    [ "$vc" -ge 317 ] && return 0
+    [ "$vc" -ge 318 ] && return 0
     pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1
     pm path "$A11Y_PKG" >/dev/null 2>&1
 }
@@ -1792,6 +1793,86 @@ boot_ready_sec() { # 最近一次开机自启成功时刻（uptime 秒），无�
     v=$(grep '自启成功' "$DATA/service.log" 2>/dev/null | tail -n 1 | sed -n 's/.*up=\([0-9]*\)s.*/\1/p')
     case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
 }
+# v3.18 点过关闭默认判定广告加入拦截、拦错可恢复：
+# 广告清理点掉跳过/关闭后，按点击时间+应用 uid 在流量日志里找
+# 点击前 3 分钟该应用放行的域名，广告特征优先、可疑次之、正常
+# 不碰，每次点击最多自动拦 1 个并记账；拦错在点击记录里一键
+# 恢复（删自定义黑名单行+删记账）。看护每 5 分钟与打开点击
+# 记录时处理新点击，水位防重复处理。
+a11y_pkg_uid() { # pkg -> uid
+    [ -f "$PACKAGES_LIST" ] || return 0
+    awk -v p="$1" '$1==p {print $2; exit}' "$PACKAGES_LIST" 2>/dev/null
+}
+a11y_autoblock_candidate() { # click_sec uid -> domain
+    tail -c 262144 "$DATA/dns.log" 2>/dev/null | awk \
+      -v click="$1" -v uid="$2" '
+      $2=="ALLOW" && $1 ~ /^[0-9]+$/ {
+        ts=$1+0; if (ts < click-180 || ts > click+10) next
+        u=$4; sub(/^uid=/,"",u); if (u != uid) next
+        d=tolower($3); sub(/\.$/,"",d)
+        if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) next
+        if (d ~ /(snssdk|zijieapi|pangolin|anythink|topon|sigmob|mintegral|gromore|oceanengine|ksad|mobads|umeng|tanx|alimama|mmstat|cnzz|talkingdata|growingio|sensorsdata|doubleclick|googlesyndication|googleadservices|admob|inmobi|applovin|vungle|chartboost|ironsource|adcolony|unityads|tapjoy|fyber|startapp|mobvista|smaato|pubmatic|openx|criteo|taboola|outbrain|mgid|adroll|scorecardresearch|doubleverify|moatads|adsafeprotected|tradplus|leadbolt|airpush|doh\.pub|dot\.pub)/) sc=2
+        else if (d ~ /(^|[.-])(ad|ads|adx|adservice|adlog|adstat|adcdn|adimg|adpush|adclick|admaster|adview|adsdk|adnetwork|track|tracking|analytics|gdt|pgdt|union|promo|banner|splash|dsp|ssp|rtb|cpro|eclick)([.-]|$)/) sc=2
+        else if (d ~ /(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|alipay|tenpay|unionpay|google\.com|googleapis|googleusercontent|gstatic|youtube|ytimg|ggpht|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|jd\.com|pinduoduo|meituan|amap|baidu\.com|bilibili|hdslb|zhihu|weibo|coolapk|miui|xiaomi|huawei|oppo|vivo|honor|netease|cloudflare|akamai|fastly|xtracloud|ntp|cdn|img|pic|video|live|pull-|push-)/) sc=0
+        else sc=1
+        if (sc>0 && (sc>bsc || (sc==bsc && ts>bts))) { bsc=sc; bts=ts; bd=d }
+      }
+      END { if (bd != "") print bd }'
+}
+a11y_autoblock_process() {
+    [ -f "$FLOAT_DIR/a11y_clicks.txt" ] || return 0
+    [ -f "$DATA/dns.log" ] || return 0
+    wm=$(cat "$DATA/.a11y_autoblock_wm" 2>/dev/null | tr -d ' \r\n')
+    case "$wm" in ''|*[!0-9]*) wm=0 ;; esac
+    added=0; maxwm=$wm
+    while read -r ts what pkg; do
+        case "$ts" in ''|*[!0-9]*) continue ;; esac
+        [ "$ts" -gt "$maxwm" ] && maxwm=$ts
+        [ "$ts" -le "$wm" ] && continue
+        case "$what" in 跳过|关闭广告卡|关闭弹窗广告|不感兴趣) ;; *) continue ;; esac
+        case "$pkg" in *[!A-Za-z0-9_.]*|'') continue ;; esac
+        uid=$(a11y_pkg_uid "$pkg")
+        case "$uid" in ''|*[!0-9]*) continue ;; esac
+        dom=$(a11y_autoblock_candidate $((ts / 1000)) "$uid")
+        [ -n "$dom" ] || continue
+        valid_domain "$dom" || continue
+        # 已在自定义黑/白名单（含父域）不重复加、不盖白名单
+        skip=0; h="$dom"
+        while [ -n "$h" ]; do
+            eh=$(printf '%s' "$h" | sed 's/\./\\./g')
+            if grep -qiE "^@@?(\|\|)?$eh\^?(\$important)?$" "$DATA/custom_rules.txt" 2>/dev/null; then skip=1; break; fi
+            case "$h" in *.*) h=${h#*.} ;; *) break ;; esac
+        done
+        [ "$skip" = "1" ] && continue
+        printf '# 来源：自动点跳过/关闭判定广告拦截（点%s，%s）拦错在点击记录恢复\n%s\n' "$what" "$pkg" "$dom" >> "$DATA/custom_rules.txt" || continue
+        printf '%s|%s|%s|%s\n' "$dom" "$pkg" "$ts" "$what" >> "$DATA/a11y_autoblock.txt"
+        added=$((added + 1))
+        elog "点${what}自动判定广告加入拦截：$dom（$pkg，拦错可在点击记录恢复）"
+    done <<EOF
+$(tail -n 100 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
+EOF
+    printf '%s\n' "$maxwm" > "$DATA/.a11y_autoblock_wm" 2>/dev/null
+    if [ "$added" -gt 0 ]; then
+        "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
+        reload_engine_only >/dev/null 2>&1
+    fi
+    return 0
+}
+cmd_a11y_auto_unblock() { # domain -> 恢复自动判定拦截
+    ensure_defaults
+    dom=$(printf '%s' "$1" | tr 'A-Z' 'a-z'); dom="${dom%.}"
+    valid_domain "$dom" || { echo '{"ok":false,"error":"域名格式不对"}'; return 1; }
+    tmp="$DATA/custom_rules.tmp.$$"
+    awk -v d="$dom" 'tolower($0)!=d' "$DATA/custom_rules.txt" > "$tmp" && mv -f "$tmp" "$DATA/custom_rules.txt"
+    if [ -f "$DATA/a11y_autoblock.txt" ]; then
+        tmp="$DATA/a11y_autoblock.tmp.$$"
+        awk -F'|' -v d="$dom" '$1!=d' "$DATA/a11y_autoblock.txt" > "$tmp" && mv -f "$tmp" "$DATA/a11y_autoblock.txt"
+    fi
+    "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
+    reload_engine_only >/dev/null 2>&1
+    printf '{"ok":true,"domain":"%s"}\n' "$dom"
+}
+
 cmd_mark_capture() { # [window_seconds] 最近连过域名候选（广告在前，含已拦截）
     ensure_defaults
     # v3.11: 日志没开自动打开（24h 自动关不变），不再抓空
@@ -1886,7 +1967,7 @@ cmd_mark_block() { # domain -> 写自定义黑名单记忆并立即重载
         fi
         case "$h" in *.*) h=${h#*.} ;; *) break ;; esac
     done
-    printf '%s\n' "$dom" >> "$DATA/custom_rules.txt" || {
+    printf '# 来源：日志抓取标记拦截\n%s\n' "$dom" >> "$DATA/custom_rules.txt" || {
         echo '{"ok":false,"error":"写入自定义规则失败"}'; return 1; }
     "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
     reload_engine_only >/dev/null 2>&1
@@ -2244,7 +2325,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-a11y-clicks|get-wallpaper) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -2403,10 +2484,13 @@ case "$1" in
         ;;
     get-a11y-clicks)
         ensure_defaults
-        if [ -f "$FLOAT_DIR/a11y_clicks.txt" ]; then
-            printf '{"ok":true,"clicks":"%s"}\n' "$(tail -c 4096 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')"
-        else echo '{"ok":true,"clicks":""}'; fi
+        a11y_autoblock_process
+        clicks_b64=""; auto_b64=""
+        [ -f "$FLOAT_DIR/a11y_clicks.txt" ] && clicks_b64=$(tail -c 4096 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')
+        [ -f "$DATA/a11y_autoblock.txt" ] && auto_b64=$(tail -c 4096 "$DATA/a11y_autoblock.txt" 2>/dev/null | base64 | tr -d '\n')
+        printf '{"ok":true,"clicks":"%s","autoblock":"%s"}\n' "$clicks_b64" "$auto_b64"
         ;;
+    a11y-auto-unblock) cmd_a11y_auto_unblock "$2" ;;
     set-a11y-speed)
         case "$2" in 0|1|2)
             ensure_defaults; cfg_set a11y_speed "$2"
@@ -2440,6 +2524,7 @@ case "$1" in
     set-a11y)
         case "$2" in
             1) ensure_defaults; cfg_set a11y_clean 1
+               if [ "$(cfg_bool log 0)" != "1" ]; then cfg_set log 1; cfg_set log_since "$(date +%s)"; reload_engine_only >/dev/null 2>&1; fi
                command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_clean 1 >/dev/null 2>&1
                command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$(cfg_enum a11y_speed 2 0 1 2)" >/dev/null 2>&1
                mkdir -p "$FLOAT_DIR" 2>/dev/null; chmod 777 "$FLOAT_DIR" 2>/dev/null
@@ -2663,6 +2748,14 @@ case "$1" in
             printf '{"ok":false,"conflict":true,"rev":"%s","error":"自定义规则已被其它操作更新（如标记拦截），已重新读取，请确认后再保存"}\n' "$(file_rev "$DATA/custom_rules.txt")"
             exit 1
         fi
+        # v3.18 每条非云规则注明来源：手动保存的规则若上一行不是
+        # 来源注释，自动补「个人添加」（日志抓取/自动点已有注释保留）
+        awk '
+          /^# 来源：/ { print; src=1; next }
+          /^[[:space:]]*#/ { print; next }
+          /^[[:space:]]*$/ { print; next }
+          { if (!src) print "# 来源：个人添加"; print; src=0 }
+        ' "$tmp" > "$tmp.src" && mv -f "$tmp.src" "$tmp"
         # 白名单升 $important 后原子落盘（注释行保留，黑名单不加）
         if custom_important_transform "$tmp" "$tmp.imp"; then
             mv -f "$tmp.imp" "$tmp"

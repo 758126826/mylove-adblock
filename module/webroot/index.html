@@ -428,10 +428,8 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   box-shadow:0 4px 12px rgba(0,0,0,.25)}
 #appsListToggle .choice.active:after{content:none!important}
 .choice{padding-right:30px}
-/* v3.13 选深度应用按键：深底白字，白底浅字看不清 */
-#btnPickDeepApps,#btnPickDeepApps2{background:linear-gradient(135deg,var(--press1),var(--press2))!important;
-  color:#fff!important;font-weight:800;border:2px solid var(--press2)!important;
-  box-shadow:0 6px 16px rgba(0,0,0,.22)}
+/* v3.18 选深度应用按键异常修复：删 v3.13 常驻深底覆盖——未按时
+   就深色像已按下；恢复普通按键态（跟随按键颜色），按下才变深 */
 /* ===== v3.2 五骨架风格（换布局骨架不只换色，旧五套不变） ===== */
 /* v3.4 骨架补语义色/color-scheme/按钮配色：不随主题漂移、不被按键色刷花 */
 :root[data-style="terminal"],:root[data-style="hud"],:root[data-style="amp"]{color-scheme:dark;--green:#5fd69b;--green-soft:rgba(76,195,138,.16);--red:#ff8792;--red-soft:rgba(255,135,146,.14);--amber:#eec27a;--amber-soft:rgba(238,194,122,.16)}
@@ -978,22 +976,8 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <div class="row"><div><div class="t">公众号去广告加强</div>
         <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名 mp.weixin.qq.com 不拦、阅读不受影响；广告位可能空白。订阅列表广告卡若由微信长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
         <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
-      <div class="row"><div><div class="t">深度净化（模式二）</div>
-        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 深度净化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。同域名下发的广告卡（如微信长连接同域广告）仍删不掉，只能断其素材请求。某个应用异常时先关这个排查。</div>
-        <div class="d" id="deepStats" style="display:none"></div>
-        <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页深度名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用 uBlock Origin 元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
-        <div class="btns" style="margin-top:8px">
-          <button id="btnPickDeepApps" aria-label="去应用页选择深度净化应用">选深度应用</button>
-          <button id="btnDeepRecommend" aria-label="一键勾选推荐深度净化应用">一键勾选推荐应用</button>
-        </div></div>
-        <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
-      <div class="row"><div><div class="t">刚看到广告？点这里抓</div>
-        <div class="d">看到没拦住的广告，马上回来点下面按钮：会自动打开流量日志（只存本机，24 小时自动关），把最近 10 分钟连过的地址列出来，标「广告」的点「标记拦截」以后就被拦住并记住；标「正常」的别点；已拦住的也会列出来并注明「已拦截」。缓存的广告、同域名广告抓不到属正常。</div>
-        <div class="btns" style="margin-top:8px">
-          <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
-        </div></div></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
-        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
+        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
         <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button></div>
@@ -1005,12 +989,26 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         </div>
         <div id="a11yClicks" style="display:none"></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
+      <div class="row"><div><div class="t">深度净化（模式二）</div>
+        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 深度净化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。同域名下发的广告卡（如微信长连接同域广告）仍删不掉，只能断其素材请求。某个应用异常时先关这个排查。</div>
+        <div class="d" id="deepStats" style="display:none"></div>
+        <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页深度名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用 uBlock Origin 元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
+        <div class="btns" style="margin-top:8px">
+          <button id="btnPickDeepApps" aria-label="去应用页选择深度净化应用">选深度应用</button>
+          <button id="btnDeepRecommend" aria-label="一键勾选推荐深度净化应用">一键勾选推荐应用</button>
+        </div></div>
+        <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
       <div class="row"><div><div class="t">拦截响应</div>
         <div class="d" id="respDesc">返回 0.0.0.0 / ::</div></div>
         <label class="switch"><input type="checkbox" id="swNx" data-act aria-label="拦截响应方式 NXDOMAIN"><i></i></label></div>
+      <div class="row"><div><div class="t">点击抓取刚看到的广告</div>
+        <div class="d">看到没拦住的广告，马上回来点下面按钮：会自动打开流量日志（只存本机，24 小时自动关），把最近 10 分钟连过的地址列出来，标「广告」的点「标记拦截」以后就被拦住并记住；标「正常」的别点；已拦住的也会列出来并注明「已拦截」。缓存的广告、同域名广告抓不到属正常。</div>
+        <div class="btns" style="margin-top:8px">
+          <button id="btnFloatCaptureHome" aria-label="点击抓取刚看到的广告">点击抓取刚看到的广告</button>
+        </div></div></div>
     </div>
 
     <div class="sec-head"><h2>拦截 Top 域名</h2><span class="note">累计（重启保留）</span></div>
@@ -1243,11 +1241,11 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <p style="margin-top:8px"><b>实话：</b>这个开关不会往应用里塞东西，也不开 VPN、不装证书，被发现的可能性增加得很少；但只要手机刷了 root，任何办法都不能保证百分百不被发现，介意就不要开。</p>
     </div>
     <div class="card pad" id="floatMarkCard">
-      <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/></svg></span>刚看到广告，点这里抓</h2>
+      <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/></svg></span>点击抓取刚看到的广告</h2>
       <p><b>怎么用（照着点）：</b>① 在任何应用里看到没拦住的广告，马上回来点下面按钮（会自动打开流量日志，只存本机、24 小时自动关）；② 它会列出最近 10 分钟连过的地址，广告排前面，标「广告」的点「标记拦截」，以后这个地址和它的子地址都会被拦住并记住；标「正常」的别点（比如微信、支付、视频的地址）；标「可疑」的不认识再点；标「已拦截」的是已经被规则拦住的，不用再点。标错了去「自定义规则」删掉那一行就行。</p>
       <p style="margin-top:8px">实话：标注是按域名特征猜的，可能误判，所以只标「可疑」不标确定。广告卡片本身如果是应用自己画的，标记后素材会被断掉，空位可能还在。缓存的广告、同域名广告抓不到属正常。</p>
       <div class="btns">
-        <button id="btnMarkCapture" data-act aria-label="刚看到广告抓取最近10分钟域名">刚看到广告，点这里抓最近10分钟</button>
+        <button id="btnMarkCapture" data-act aria-label="点击抓取刚看到的广告最近10分钟域名">点击抓取刚看到的广告（最近10分钟）</button>
       </div>
       <div id="floatMarkList" style="margin-top:10px">
         <p style="color:var(--muted);padding:8px 0">还没抓。看到广告后点上面按钮，刚才连过的地址会列在这里。</p>
@@ -2927,7 +2925,7 @@ $("#btnSaveApps").onclick = async () => {
     {key:"save-apps", btn:$("#btnSaveApps")});
 };
 
-/* v3.15 悬浮标记已取消，只保留「刚看到广告，点这里抓」 */
+/* v3.15 悬浮标记已取消，只保留「点击抓取刚看到的广告」 */
 /* v3.9 广告清理：开启前先弹确认（误触/检测面），取消保持关闭 */
 function a11yToggle(e){
   if (!e.target.checked){
@@ -3179,14 +3177,39 @@ if (bck) bck.onclick = async () => {
   try {
     const r = await ctl("get-a11y-clicks");
     const txt = r && r.clicks ? unb64(r.clicks).trim() : "";
-    if (!txt){ box.textContent = "还没有自动点击记录（名单为空或还没遇到广告时是空的）。"; return; }
-    box.textContent = txt.split("\n").slice(-20).map(l => {
+    const auto = r && r.autoblock ? unb64(r.autoblock).trim() : "";
+    if (!txt && !auto){ box.textContent = "还没有自动点击记录（名单为空或还没遇到广告时是空的）。"; return; }
+    box.textContent = (txt ? txt.split("\n").slice(-20).map(l => {
       const m = l.match(/^(\d+)\s+(\S+)\s+(\S+)$/);
       if (!m) return l;
       const d = new Date(Number(m[1]));
       const hh = String(d.getHours()).padStart(2,"0"), mm = String(d.getMinutes()).padStart(2,"0"), ss = String(d.getSeconds()).padStart(2,"0");
       return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」 " + m[3];
-    }).join("\n");
+    }).join("\n") : "");
+    if (auto){
+      const head = document.createElement("div");
+      head.style.marginTop = "10px"; head.style.fontWeight = "800";
+      head.textContent = "已加入自定义规则（来源：自动点跳过/关闭判定广告拦截，拦错点恢复）：";
+      box.appendChild(head);
+      auto.split("\n").slice(-20).forEach(l => {
+        const parts = l.split("|"); if (!parts[0]) return;
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:6px";
+        const lab = document.createElement("span"); lab.style.flex = "1";
+        lab.textContent = parts[0] + (parts[3] ? " · 点" + parts[3] : "") + (parts[1] ? " · " + parts[1] : "");
+        const btn = document.createElement("button"); btn.textContent = "恢复";
+        btn.setAttribute("aria-label", "恢复自动拦截 " + parts[0]);
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const rr = await ctl("a11y-auto-unblock " + parts[0]);
+            if (rr && rr.ok){ row.remove(); toast("已恢复 " + parts[0]); }
+            else { btn.disabled = false; toast("恢复失败"); }
+          } catch(e){ btn.disabled = false; toast("恢复失败：" + (e.message || e)); }
+        };
+        row.appendChild(lab); row.appendChild(btn); box.appendChild(row);
+      });
+    }
   } catch(e){ box.textContent = "读取失败：" + (e.message || e); }
 };
 const ba=$("#btnA11ySettings"); if(ba) ba.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
