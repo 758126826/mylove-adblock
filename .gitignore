@@ -13,3 +13,4 @@ __pycache__/
 *.swp
 # 注意：data/seed_source.txt 与 module/seed_rules.txt 是种子规则源/产物，必须入仓，
 # 不要把 data/ 或 *.txt 整体忽略。
+*.idsig
