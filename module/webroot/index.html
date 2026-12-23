@@ -3876,6 +3876,10 @@ async function loadDiag(){
     lines.push(dec(d.service_log));
     lines.push("--- engine.log（引擎）---");
     lines.push(dec(d.engine_log));
+    if (d.splash_tree) {
+      lines.push("--- splash_tree（启动页节点树摘要，脱敏）---");
+      lines.push(dec(d.splash_tree));
+    }
     lines.push("--- a11y_clicks（自动点跳过/关闭记录）---");
     lines.push((dec(d.float_log) || "（无）").split("\n").map(l =>
       l.replace(/^(\d+\s+\S+)\s+\S+$/, "$1")).join("\n"));

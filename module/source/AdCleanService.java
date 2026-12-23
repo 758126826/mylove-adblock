@@ -93,6 +93,13 @@ public class AdCleanService extends AccessibilityService {
     private String splashFallbackSig = "";
     private int splashFallbackCount = 0;
     private long splashFallbackMs = 0;
+    // v3.26 启动页节点树摘要落盘节流（同窗口最多每 1.5 秒一帧）
+    private String splashDumpSig = "";
+    private long splashDumpMs = 0;
+    // v3.26 网页弹窗叉误点黑名单：点过没关掉/跳进广告的坐标
+    // 60 秒内不再重试同一坐标，防滑动触发补扫反复点进广告
+    private String webCloseBadSig = "";
+    private long webCloseBadMs = 0;
 
     // v3.17 服务存活心跳：每 2 分钟写一次时间戳，模块看护
     // 发现心跳停了（服务假死/被系统杀）会自动关开一次恢复，
@@ -265,8 +272,26 @@ public class AdCleanService extends AccessibilityService {
             // lastWindowMs 是旧值，启动页超 15 秒新鲜窗口不点跳过）
             if (!bestPkg.equals(foregroundPkg)) lastWindowMs = now0();
             foregroundPkg = bestPkg;
-            try { scan(bestRoot, bestPkg, System.currentTimeMillis()); }
-            catch (Throwable ignored) { }
+            // v3.26 启动页常是盖在首页上的独立窗口，只扫挑中的
+            // 一个窗口可能扫到首页、漏掉启动页；名单应用的窗口
+            // 都扫（最多 3 个，重复点有间隔守卫）
+            java.util.Set<Integer> scannedWins = new java.util.HashSet<>();
+            int scanned = 0;
+            for (AccessibilityNodeInfo r : roots) {
+                if (scanned >= 3) break;
+                try {
+                    CharSequence rp = r.getPackageName();
+                    String pp = rp == null ? "" : rp.toString();
+                    if (!tg.contains(pp)) continue;
+                    if (!scannedWins.add(r.getWindowId())) continue;
+                    scanned++;
+                    scan(r, pp, System.currentTimeMillis());
+                } catch (Throwable ignored) { }
+            }
+            if (scanned == 0) {
+                try { scan(bestRoot, bestPkg, System.currentTimeMillis()); }
+                catch (Throwable ignored) { }
+            }
         }
         for (AccessibilityNodeInfo r : roots) {
             try { r.recycle(); } catch (Throwable ignored) { }
@@ -402,6 +427,7 @@ public class AdCleanService extends AccessibilityService {
         // v3.22 右上角无文字小节点（启动页跳过胶囊常无文字/不可点）
         java.util.List<AccessibilityNodeInfo> cornerNodes = new java.util.ArrayList<>();
         java.util.List<Rect> cornerRects = new java.util.ArrayList<>();
+        java.util.List<Boolean> cornerDigit = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> webIconNodes = new java.util.ArrayList<>();
         java.util.List<Rect> webIconRects = new java.util.ArrayList<>();
         Rect rootRect = new Rect();
@@ -427,7 +453,12 @@ public class AdCleanService extends AccessibilityService {
         int scrollableCount = 0;
         int editableCount = 0;
         int clickableCount = 0;
+        int textCount = 0;
         boolean fullscreenNode = false;
+        // v3.26 节点树摘要（脱敏：长文字只记长度，短标签/倒计时
+        // 数字/控件 id/位置保留；只存本机，诊断可带出定因）
+        StringBuilder treeDump = new StringBuilder();
+        boolean wantDump = freshEarly && !isBrowser(pkg);
         while (!q.isEmpty() && seen < bfsCap) {
             AccessibilityNodeInfo n = q.poll();
             seen++;
@@ -437,6 +468,20 @@ public class AdCleanService extends AccessibilityService {
             if (n.isScrollable()) scrollableCount++;
             if (n.isEditable()) editableCount++;
             if (n.isClickable() && n.isVisibleToUser()) clickableCount++;
+            if (n.isVisibleToUser() && !label.isEmpty()) textCount++;
+            if (wantDump && seen <= 350) {
+                Rect db = new Rect(); n.getBoundsInScreen(db);
+                treeDump.append(seen).append(" t=").append(maskLabel(text))
+                    .append(" d=").append(maskLabel(desc))
+                    .append(" id=").append(n.getViewIdResourceName())
+                    .append(" b=[").append(db.left).append(',').append(db.top)
+                    .append(',').append(db.right).append(',').append(db.bottom)
+                    .append("] clk=").append(n.isClickable() ? 1 : 0)
+                    .append(" vis=").append(n.isVisibleToUser() ? 1 : 0)
+                    .append(" scr=").append(n.isScrollable() ? 1 : 0)
+                    .append(" edt=").append(n.isEditable() ? 1 : 0)
+                    .append('\n');
+            }
             if (!fullscreenNode && rootRect.width() > 0
                     && rootRect.height() > 0 && n != root) {
                 Rect nr = new Rect(); n.getBoundsInScreen(nr);
@@ -511,7 +556,8 @@ public class AdCleanService extends AccessibilityService {
                         // v3.19 网页节点多，弹窗叉常排在 BFS 后面被
                         // 1600 上限截掉；带关闭字样的右侧小叉一找到
                         // 就点，不等整页扫完（位置/大小校验已做）
-                        if (clickNode(browserClose, pkg, "关闭弹窗广告", now))
+                        if (clickWebClose(browserClose, pkg, now,
+                                rootRect, density))
                             return;
                     }
                 }
@@ -521,26 +567,34 @@ public class AdCleanService extends AccessibilityService {
                 n.getBoundsInScreen(r);
                 if (r.width() >= webIconMinPx && r.width() <= webIconMaxPx
                         && r.height() >= webIconMinPx && r.height() <= webIconMaxPx
+                        && r.width() <= r.height() * 2
+                        && r.height() <= r.width() * 2
                         && rootRect.width() > 0
                         && r.centerX() > rootRect.left + rootRect.width() * 7 / 8
                         && r.centerY() > rootRect.top + rootRect.height() * 2 / 5
                         && r.centerY() < rootRect.top + rootRect.height() * 23 / 25) {
-                    // v3.24 无文字小叉命中即刻点并返回，不等整页
-                    // BFS 走完（网页节点多，等扫完闪窗更久）；
-                    // 位置/尺寸校验已做，点失败才留作兜底候选
-                    if (clickNode(n, pkg, "关闭弹窗广告", now)) return;
+                    // v3.26 不再命中即点：无文字小节点也可能是广告
+                    // 图标/素材角，扫到第一个就点会误点进广告；
+                    // 先收集，整页扫完挑最像叉的（最小、近方形、
+                    // bounds 完整在屏内）再精准点
                     webIconNodes.add(n); webIconRects.add(r);
                 }
             }
-            if (label.isEmpty() && n.isVisibleToUser() && rootRect.width() > 0) {
+            // v3.26 右上角候选放宽：旧版只收无文字小节点，带
+            // 倒计时数字（「3」「3s」）或短文字的跳过胶囊被漏掉；
+            // 现短标签也收，纯数字倒计时标记优先
+            if ((label.isEmpty() || (label.length() <= 8 && !never(label)))
+                    && n.isVisibleToUser() && rootRect.width() > 0) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
-                if (r.width() >= 36 && r.width() <= 420
-                        && r.height() >= 36 && r.height() <= 220
-                        && r.centerX() > rootRect.left + rootRect.width() * 4 / 5
-                        && r.centerY() < rootRect.top + rootRect.height() / 5
+                if (r.width() >= 24 && r.width() <= 560
+                        && r.height() >= 24 && r.height() <= 300
+                        && r.centerX() > rootRect.left + rootRect.width() * 3 / 4
+                        && r.centerY() < rootRect.top + rootRect.height() / 4
                         && r.centerY() > rootRect.top) {
                     cornerNodes.add(n); cornerRects.add(r);
+                    cornerDigit.add(isCountdownDigit(label)
+                            || isCountdownDigit(desc));
                 }
             }
             if (label.isEmpty() && n.isClickable() && n.isVisibleToUser()) {
@@ -602,14 +656,33 @@ public class AdCleanService extends AccessibilityService {
         // 节点多时坐标不点，防文章页误点右上角菜单）。
         // 坐标兜底同一窗口最多 3 次、间隔 700ms。
         boolean adEvidence = !adLabels.isEmpty() || !skipNodes.isEmpty();
-        boolean splashLike = editableCount == 0 && clickableCount <= 12
-                && (fullscreenNode || seen < 150);
-        boolean strongSplash = splashLike && fullscreenNode
-                && clickableCount <= 10 && seen < 400;
-        if (((freshWindow && now - lastWindowMs < 10000) || strongSplash)
+        // v3.26 画像修正（v3.25 真机仍没触发的挡点）：启动页常
+        // 盖在已加载的首页之上，整棵树里可点节点一大片、还有
+        // 搜索输入框，旧画像（无输入框+可点<=12）被首页拖垮；
+        // 且倒计时数字节点不算角落候选、节点>=250 又禁坐标
+        // 盲点，三重叠加兜底永不触发。现画像改看：有接近整屏
+        // 大块 + 可见文字很少（启动页只有广告文案，首页/文章页
+        // 文字一大片）+ 可点节点不过分多；输入框不再一票否决。
+        boolean splashLike = (fullscreenNode && textCount <= 30
+                    && clickableCount <= 40)
+                || (seen < 150 && clickableCount <= 12 && editableCount == 0);
+        boolean strongSplash = fullscreenNode && textCount <= 30
+                && clickableCount <= 40;
+        boolean freshSplash = freshWindow && now - lastWindowMs < 10000;
+        // 热启动晚出现的启动页：窗口变化后 30 秒内画像强也兜底
+        boolean lateSplash = strongSplash && now - lastWindowMs < 30000;
+        boolean fallbackGate = (freshSplash || lateSplash)
                 && (adEvidence || splashLike)
-                && (adEvidence ? seen < 900 : seen < 1600)
-                && rootRect.width() > 0 && rootRect.height() > 0) {
+                && (adEvidence ? seen < 1600 : seen < 1600)
+                && rootRect.width() > 0 && rootRect.height() > 0;
+        if (wantDump) {
+            maybeDumpTree(pkg, root.getWindowId(), now, seen, textCount,
+                    clickableCount, editableCount, scrollableCount,
+                    fullscreenNode, adLabels.size(), skipNodes.size(),
+                    cornerNodes.size(), adEvidence, splashLike,
+                    strongSplash, fallbackGate, treeDump);
+        }
+        if (fallbackGate) {
             String fbSig = pkg + "|" + root.getWindowId()
                     + "|" + lastWindowMs;
             if (!fbSig.equals(splashFallbackSig)) {
@@ -617,8 +690,8 @@ public class AdCleanService extends AccessibilityService {
                 splashFallbackCount = 0;
                 splashFallbackMs = 0;
             }
-            boolean fbAllowed = splashFallbackCount < 3
-                    && now - splashFallbackMs >= 700;
+            boolean fbAllowed = splashFallbackCount < 4
+                    && now - splashFallbackMs >= 600;
             if (fbAllowed) {
                 // 已认到跳过节点但前面没点掉（不可见/不可点）：
                 // 位置在角落典型区就手势点它中心
@@ -649,11 +722,16 @@ public class AdCleanService extends AccessibilityService {
                 int cornerScore = Integer.MAX_VALUE;
                 for (int i = 0; i < cornerNodes.size(); i++) {
                     Rect r = cornerRects.get(i);
-                    if (r.centerX() > rootRect.left + rootRect.width() * 4 / 5
-                            && r.centerY() < rootRect.top + rootRect.height() / 5
-                            && r.width() <= 420 && r.height() <= 220) {
+                    if (r.centerX() > rootRect.left + rootRect.width() * 3 / 4
+                            && r.centerY() < rootRect.top + rootRect.height() / 4
+                            && r.width() <= 560 && r.height() <= 300) {
                         int score = Math.abs(r.centerX()
-                                - (rootRect.left + rootRect.width() * 93 / 100));
+                                - (rootRect.left + rootRect.width() * 92 / 100))
+                            + Math.abs(r.centerY()
+                                - (rootRect.top + rootRect.height() * 9 / 100));
+                        // 倒计时数字节点是跳过胶囊的强特征，优先点它
+                        if (Boolean.TRUE.equals(cornerDigit.get(i)))
+                            score -= 100000;
                         if (score < cornerScore) {
                             cornerScore = score; cornerBest = cornerNodes.get(i);
                         }
@@ -676,12 +754,19 @@ public class AdCleanService extends AccessibilityService {
                         return;
                     }
                 }
-                if (!adEvidence && seen >= 250) {
-                    // 无证据又节点多：右上角小节点已试过，
-                    // 坐标盲点误点风险高，不点
+                if (!splashLike && seen >= 250) {
+                    // 画像不像启动页又节点多：右上角小节点已试过，
+                    // 坐标盲点误点风险高，不点。画像强（整屏大块+
+                    // 文字很少）时节点多也不禁盲点——v3.25 正是
+                    // 被这条挡住（首页在启动页下面节点数超 250）
                 } else {
-                int tx = rootRect.left + rootRect.width() * 93 / 100;
-                int ty = rootRect.top + rootRect.height() / 10;
+                // v3.26 多点位带：跳过胶囊中心常见位置带内逐次
+                // 换点（右上 92%/9% 起），单点落空不整段放弃；
+                // 点位都贴右上角，避开广告主体防误点进广告
+                int[][] pts = {{92, 9}, {90, 6}, {94, 12}, {91, 15}};
+                int[] pt = pts[Math.min(splashFallbackCount, pts.length - 1)];
+                int tx = rootRect.left + rootRect.width() * pt[0] / 100;
+                int ty = rootRect.top + rootRect.height() * pt[1] / 100;
                 if (tapAt(tx, ty)) {
                     splashFallbackCount++;
                     splashFallbackMs = now;
@@ -734,7 +819,8 @@ public class AdCleanService extends AccessibilityService {
         // 4) SDK 广告关闭控件（id 实锤是广告）无标记也可点
         if (sdkClose != null && clickNode(sdkClose, pkg, "关闭广告卡", now)) return;
         // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
-        if (browserClose != null && clickNode(browserClose, pkg, "关闭弹窗广告", now)) return;
+        if (browserClose != null && clickWebClose(browserClose, pkg, now,
+                rootRect, density)) return;
         // 网页弹窗 × 常无文字：右侧中下部小叉兜底（避开顶部导航与底部工具栏）
         if (isBrowser(pkg) && rootRect.height() > 0) {
             for (int i = 0; i < iconNodes.size(); i++) {
@@ -743,18 +829,36 @@ public class AdCleanService extends AccessibilityService {
                         && r.centerX() > rootRect.left + rootRect.width() * 7 / 8
                         && r.centerY() > rootRect.top + rootRect.height() * 2 / 5
                         && r.centerY() < rootRect.top + rootRect.height() * 23 / 25) {
-                    clickNode(iconNodes.get(i), pkg, "关闭弹窗广告", now);
+                    clickWebClose(iconNodes.get(i), pkg, now,
+                            rootRect, density);
                     return;
                 }
             }
-            // 不可点图片叉：位置最靠右下且最小的优先，手势点中心
+            // 不可点图片叉：挑 bounds 完整在屏内、最小且近方形的
+            // 一个精准点中心；被屏幕边缘裁掉的候选不手势点
+            // （中心可能已落在广告本体上，点错就跳进广告）。
+            // 黑屏缩框/素材加载框变大时旧 bounds 已过期：每个
+            // 候选点前实时刷新重读最新位置再挑，不拿旧位置点
             AccessibilityNodeInfo webBest = null; int webArea = Integer.MAX_VALUE;
             for (int i = 0; i < webIconNodes.size(); i++) {
-                Rect r = webIconRects.get(i);
+                Rect r = freshBounds(webIconNodes.get(i));
+                if (r == null || !webIconNodes.get(i).isVisibleToUser()
+                        || r.width() < webIconMinPx
+                        || r.width() > webIconMaxPx
+                        || r.height() < webIconMinPx
+                        || r.height() > webIconMaxPx
+                        || r.centerX() <= rootRect.left
+                            + rootRect.width() * 7 / 8
+                        || r.centerY() <= rootRect.top
+                            + rootRect.height() * 2 / 5
+                        || r.centerY() >= rootRect.top
+                            + rootRect.height() * 23 / 25) continue;
+                if (!boundsFullyInScreen(r, rootRect)) continue;
                 int area = r.width() * r.height();
                 if (area < webArea) { webArea = area; webBest = webIconNodes.get(i); }
             }
-            if (webBest != null) clickNode(webBest, pkg, "关闭弹窗广告", now);
+            if (webBest != null) clickWebClose(webBest, pkg, now,
+                    rootRect, density);
         }
     }
 
@@ -839,6 +943,126 @@ public class AdCleanService extends AccessibilityService {
             return true;
         }
         return false;
+    }
+    // v3.26 网页弹窗叉精准点：素材被断的黑屏弹窗卡位还在，
+    // 叉在右下边缘，点偏一点就点中广告本体跳进广告页。
+    // 规则：bounds 必须完整在屏内才手势点；只点节点本身
+    // （绝不点祖先，祖先常是整块广告链接）；手势坐标钳制在
+    // 节点 bounds 内且距屏幕边缘留安全边距，钳制后落到节点
+    // 外就放弃不点；点后验证，跳页/没关掉的坐标拉黑不重试。
+    static boolean boundsFullyInScreen(Rect r, Rect root) {
+        return r.left >= root.left && r.top >= root.top
+                && r.right <= root.right && r.bottom <= root.bottom
+                && r.width() > 0 && r.height() > 0;
+    }
+    // 实时重读节点最新 bounds：黑屏缩框/框变大后位置尺寸都变，
+    // refresh 拉最新状态再读，读不到返回 null 不拿旧位置点
+    private Rect freshBounds(AccessibilityNodeInfo n) {
+        try {
+            if (n == null || !n.refresh()) return null;
+            Rect r = new Rect(); n.getBoundsInScreen(r);
+            return (r.width() > 0 && r.height() > 0) ? r : null;
+        } catch (Throwable t) { return null; }
+    }
+    private boolean clickWebClose(AccessibilityNodeInfo n, String pkg,
+            long now, Rect rootRect, float density) {
+        // 点前实时复核：连读两次最新 bounds，框还在变（缩框/
+        // 涨框动画中）就等下一轮补扫重新定位，稳定了才点
+        Rect r = freshBounds(n);
+        if (r == null || !n.isVisibleToUser()) return false;
+        Rect r2 = freshBounds(n);
+        if (r2 == null || !n.isVisibleToUser()) return false;
+        if (!r.equals(r2)) {
+            scheduleRescans(pkg, 120, 350);
+            return false;
+        }
+        r = r2;
+        String sig = pkg + "|webclose|" + r.centerX() + "," + r.centerY();
+        if (sig.equals(webCloseBadSig) && now - webCloseBadMs < 60000)
+            return false;
+        if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs())
+            return false;
+        int margin = Math.max(8, Math.round(8 * density));
+        boolean fullyIn = boundsFullyInScreen(r, rootRect);
+        boolean ok = false;
+        if (n.isClickable() && n.isEnabled()) {
+            // 只点叉节点本身，不爬祖先（祖先可能是广告链接）
+            ok = n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        if (!ok) {
+            if (!fullyIn) return false; // 边缘被裁：手势点易偏进广告
+            int cx = Math.max(rootRect.left + margin,
+                    Math.min(rootRect.right - margin, r.centerX()));
+            int cy = Math.max(rootRect.top + margin,
+                    Math.min(rootRect.bottom - margin, r.centerY()));
+            // 钳制后必须仍落在叉节点内，否则宁可不点
+            if (!r.contains(cx, cy)) return false;
+            ok = tapAt(cx, cy);
+            if (!ok) return false;
+            lastSig = sig; lastClickMs = now; clicksThisMinute++;
+            verifyWebClose(pkg, cx, cy, lastWindowMs, sig);
+            scheduleRescans(pkg, 650, 1100);
+            return true;
+        }
+        lastSig = sig; lastClickMs = now; clicksThisMinute++;
+        verifyWebClose(pkg, r.centerX(), r.centerY(), lastWindowMs, sig);
+        scheduleRescans(pkg, 650, 1100);
+        return true;
+    }
+    // 点后验证：窗口换了=可能跳进广告页，不记记录且拉黑坐标；
+    // 同位置小节点还在=没关掉，拉黑坐标不再重试；节点消失且
+    // 窗口没换=真关掉，记点击记录
+    private void verifyWebClose(final String pkg, final int cx,
+            final int cy, final long tapWindowMs, final String sig) {
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (lastWindowMs != tapWindowMs
+                            || !pkg.equals(foregroundPkg)) {
+                        webCloseBadSig = sig;
+                        webCloseBadMs = System.currentTimeMillis();
+                        Log.i(TAG, "网页叉点后跳页，不记记录且拉黑坐标");
+                        return;
+                    }
+                    if (presentSmallNodeAt(pkg, cx, cy)) {
+                        webCloseBadSig = sig;
+                        webCloseBadMs = System.currentTimeMillis();
+                        Log.i(TAG, "网页叉没关掉，拉黑坐标不重试");
+                        return;
+                    }
+                    recordClick("关闭弹窗广告", pkg);
+                } catch (Throwable ignored) { }
+            }
+        }, 450);
+    }
+    private boolean presentSmallNodeAt(String pkg, int cx, int cy) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            CharSequence rp = root.getPackageName();
+            if (rp == null || !pkg.equals(rp.toString())) return false;
+            ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+            q.add(root);
+            int seen = 0;
+            while (!q.isEmpty() && seen < 4000) {
+                AccessibilityNodeInfo n = q.poll(); seen++;
+                if (n.isVisibleToUser()) {
+                    Rect r = new Rect(); n.getBoundsInScreen(r);
+                    if (r.width() > 0 && r.width() <= 220
+                            && r.height() > 0 && r.height() <= 220
+                            && r.contains(cx, cy)) return true;
+                }
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    AccessibilityNodeInfo c = n.getChild(i);
+                    if (c != null) q.add(c);
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try { root.recycle(); } catch (Throwable ignored) { }
+        }
     }
     // v3.24 点后验证：300ms 后看目标还在不在（同位置同类
     // 可见节点还在=没生效，窗口已换/节点消失=生效）。
@@ -928,6 +1152,62 @@ public class AdCleanService extends AccessibilityService {
         } finally {
             try { root.recycle(); } catch (Throwable ignored) { }
         }
+    }
+    // v3.26 倒计时数字（「3」「3s」「3秒」）是跳过胶囊强特征
+    static boolean isCountdownDigit(String s) {
+        if (s == null) return false;
+        String t = norm(s);
+        return t.matches("[0-9]{1,2}") || t.matches("[0-9]{1,2}[sS秒]");
+    }
+    // 节点树摘要脱敏：短标签保留（跳过/广告/数字定因要用），
+    // 长文字只记长度，不把正文/聊天内容落盘带出
+    static String maskLabel(String s) {
+        if (s == null || s.isEmpty()) return "''";
+        String t = s.replace('\n', ' ').replace('\r', ' ');
+        if (t.length() <= 12) return "'" + t + "'";
+        return "'<len:" + t.length() + ">'";
+    }
+    // v3.26 启动页时段节点树摘要落盘（本机外部目录
+    // splash_tree.txt，覆盖写、限量；诊断带出后一次定因：
+    // 跳过节点到底有没有、画像指标卡在哪一条）
+    private void maybeDumpTree(String pkg, int windowId, long now,
+            int seen, int textCount, int clickableCount,
+            int editableCount, int scrollableCount,
+            boolean fullscreenNode, int adLabelCount, int skipCount,
+            int cornerCount, boolean adEvidence, boolean splashLike,
+            boolean strongSplash, boolean fallbackGate,
+            StringBuilder treeDump) {
+        try {
+            String sig = pkg + "|" + windowId + "|" + lastWindowMs;
+            if (sig.equals(splashDumpSig) && now - splashDumpMs < 1500)
+                return;
+            splashDumpSig = sig;
+            splashDumpMs = now;
+            StringBuilder out = new StringBuilder();
+            out.append("time=").append(now).append(" pkg=").append(pkg)
+                .append(" window=").append(windowId)
+                .append(" ageMs=").append(now - lastWindowMs)
+                .append(" seen=").append(seen)
+                .append(" text=").append(textCount)
+                .append(" clickable=").append(clickableCount)
+                .append(" editable=").append(editableCount)
+                .append(" scrollable=").append(scrollableCount)
+                .append(" fullscreen=").append(fullscreenNode ? 1 : 0)
+                .append(" adLabels=").append(adLabelCount)
+                .append(" skipNodes=").append(skipCount)
+                .append(" cornerNodes=").append(cornerCount)
+                .append(" adEvidence=").append(adEvidence ? 1 : 0)
+                .append(" splashLike=").append(splashLike ? 1 : 0)
+                .append(" strongSplash=").append(strongSplash ? 1 : 0)
+                .append(" fallbackGate=").append(fallbackGate ? 1 : 0)
+                .append(" fbCount=").append(splashFallbackCount)
+                .append('\n').append(treeDump);
+            if (out.length() > 65536) out.setLength(65536);
+            FileOutputStream o = new FileOutputStream(
+                    new File(floatDir(), "splash_tree.txt"));
+            o.write(out.toString().getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable ignored) { }
     }
     private void recordClick(String what, String pkg) {
         // 点击记录落盘，诊断可查自动跳过/关闭到底点没点
