@@ -65,6 +65,8 @@ public class AdCleanService extends AccessibilityService {
     private long lastClickMs = 0;
     private int clicksThisMinute = 0;
     private long minuteStartMs = 0;
+    // v3.22 启动页坐标兜底防重复：同一应用同一窗口只兜底点一次
+    private String splashFallbackSig = "";
 
     // v3.17 服务存活心跳：每 2 分钟写一次时间戳，模块看护
     // 发现心跳停了（服务假死/被系统杀）会自动关开一次恢复，
@@ -371,6 +373,9 @@ public class AdCleanService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> iconNodes = new java.util.ArrayList<>();
         java.util.List<Rect> iconRects = new java.util.ArrayList<>();
         // v3.18 网页弹窗 × 常是不可点的图片节点，旧版只收可点节点漏关
+        // v3.22 右上角无文字小节点（启动页跳过胶囊常无文字/不可点）
+        java.util.List<AccessibilityNodeInfo> cornerNodes = new java.util.ArrayList<>();
+        java.util.List<Rect> cornerRects = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> webIconNodes = new java.util.ArrayList<>();
         java.util.List<Rect> webIconRects = new java.util.ArrayList<>();
         Rect rootRect = new Rect();
@@ -412,8 +417,11 @@ public class AdCleanService extends AccessibilityService {
                 if (r.width() > 0 && r.width() < 400 && r.height() > 0) adLabels.add(r);
             }
             String vid = n.getViewIdResourceName();
-            boolean idClose = vid != null && (vid.contains("tt_splash_skip")
-                || vid.contains("splash_skip") || vid.contains("skip_btn"));
+            // v3.22 跳过控件 id 放宽：各广告 SDK 命名不一
+            // （skip_ad/btn_skip/ad_skip/tt_splash_skip 等），
+            // id 里带 skip 就算跳过候选（仍受新鲜窗口/角落校验）
+            boolean idClose = vid != null
+                && vid.toLowerCase().contains("skip");
             if (idClose && skipNodes.size() < 6
                     && !skipNodes.contains(n)) {
                 skipNodes.add(n);
@@ -463,6 +471,17 @@ public class AdCleanService extends AccessibilityService {
                     webIconNodes.add(n); webIconRects.add(r);
                 }
             }
+            if (label.isEmpty() && n.isVisibleToUser() && rootRect.width() > 0) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (r.width() >= 36 && r.width() <= 420
+                        && r.height() >= 36 && r.height() <= 220
+                        && r.centerX() > rootRect.left + rootRect.width() * 4 / 5
+                        && r.centerY() < rootRect.top + rootRect.height() / 5
+                        && r.centerY() > rootRect.top) {
+                    cornerNodes.add(n); cornerRects.add(r);
+                }
+            }
             if (label.isEmpty() && n.isClickable() && n.isVisibleToUser()) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
@@ -506,6 +525,47 @@ public class AdCleanService extends AccessibilityService {
             for (AccessibilityNodeInfo sn : skipNodes)
                 if (sn.isVisibleToUser()
                         && clickNode(sn, pkg, "跳过", now)) return;
+        }
+        // v3.22 启动页根治兜底：真机启动广告跳过按钮常不暴露文字
+        // 节点（自绘/WebView 只给一个广告标记节点），旧版认不到
+        // 就一直等到广告播完。条件收紧防误点：刚开启 10 秒内 +
+        // 同屏有广告标记 + 整页节点很少（启动页不是信息流）+
+        // 没认到跳过节点。先点右上角小节点（无文字跳过胶囊），
+        // 连小节点都没有才坐标点右上角典型跳过位置，
+        // 同一窗口只兜底一次，点错不反复点。
+        if (freshWindow && now - lastWindowMs < 10000
+                && !adLabels.isEmpty() && skipNodes.isEmpty()
+                && q.isEmpty() && seen < 250
+                && rootRect.width() > 0 && rootRect.height() > 0) {
+            AccessibilityNodeInfo cornerBest = null;
+            int cornerScore = Integer.MAX_VALUE;
+            for (int i = 0; i < cornerNodes.size(); i++) {
+                Rect r = cornerRects.get(i);
+                if (r.centerX() > rootRect.left + rootRect.width() * 4 / 5
+                        && r.centerY() < rootRect.top + rootRect.height() / 5
+                        && r.width() <= 420 && r.height() <= 220) {
+                    int score = Math.abs(r.centerX()
+                            - (rootRect.left + rootRect.width() * 93 / 100));
+                    if (score < cornerScore) {
+                        cornerScore = score; cornerBest = cornerNodes.get(i);
+                    }
+                }
+            }
+            if (cornerBest != null
+                    && clickNode(cornerBest, pkg, "跳过", now)) return;
+            String fbSig = pkg + "|" + lastWindowMs;
+            if (!fbSig.equals(splashFallbackSig)) {
+                splashFallbackSig = fbSig;
+                int tx = rootRect.left + rootRect.width() * 93 / 100;
+                int ty = rootRect.top + rootRect.height() / 10;
+                if (tapAt(tx, ty)) {
+                    lastClickMs = now;
+                    Log.i(TAG, "已坐标兜底点跳过");
+                    recordClick("跳过", pkg);
+                    scheduleRescans(pkg, 300, 800);
+                    return;
+                }
+            }
         }
         // 2) 关广告菜单已弹出：点不感兴趣
         if (dislikeNode != null && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
@@ -689,17 +749,28 @@ public class AdCleanService extends AccessibilityService {
         return b.toString().replaceAll("[\\s\\[\\]【】()（）·|/\\-—_]", "");
     }
     static boolean isSkip(String s) {
-        if (s.isEmpty() || s.length() > 14 || never(s)) return false;
+        if (s.isEmpty() || s.length() > 24 || never(s)) return false;
         String t = norm(s).replaceAll("[0-9秒sS]", "");
         String low = norm(s).toLowerCase();
         // v3.21 补倒计时文案：「3秒后跳过」「倒计时3秒跳过」旧版认不出
-        return t.equals("跳过") || t.equals("跳过广告") || t.equals("点击跳过")
+        if (t.equals("跳过") || t.equals("跳过广告") || t.equals("点击跳过")
                 || t.equals("点击跳过广告") || t.equals("跳过此广告")
                 || t.equals("后跳过") || t.equals("秒后跳过")
                 || t.equals("倒计时跳过") || t.equals("倒计时后跳过")
                 || t.equals("跳过倒计时")
                 || low.equals("skip") || low.equals("skipad")
-                || low.equals("skipads") || low.matches("skip[0-9]*");
+                || low.equals("skipads") || low.matches("skip[0-9]*"))
+            return true;
+        // v3.22 放宽：短文案里带「跳过」就算（如「广告5s·跳过」
+        // 「跳过广告5秒后关闭」），整句正文（带句号逗号）不算；
+        // 点不点仍受新鲜窗口/广告标记/角落位置三重校验
+        if (s.length() <= 16 && norm(s).contains("跳过")
+                && !s.contains("。") && !s.contains("，")
+                && !s.contains("、") && !s.contains("？")
+                && !s.contains("！"))
+            return true;
+        return low.length() <= 16 && low.contains("skip")
+                && !low.contains(".") && !low.contains(",");
     }
 
     // v3.21 关广告后提示的关闭文案（只在刚点过广告时点，见 scan）
