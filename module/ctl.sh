@@ -1711,17 +1711,15 @@ float_start() {
             mlmeta.FloatMark "$MODDIR/ctl.sh" "$DATA" \
             >> "$DATA/floatmark.log" 2>&1 8>&- 9>&- &
     fi
-    echo $! > "$DATA/floatmark.pid" 2>/dev/null
-    # v3.6: verify the helper actually stayed up (window add can
-    # fail and exit instantly; previously reported ok anyway and
-    # the switch looked dead). Wait up to ~2s for pid+cmdline.
+    # v3.11: pid 只由 FloatMark.java 加窗成功后写，ctl 不抢写
+    # （setsid fork 后 ctl 的 $! 已退出，抢写+超时删会误删正确
+    # pid）。验证放宽到 8 秒，真机冷启动加窗常超 2 秒。
     i=0
-    while [ "$i" -lt 10 ]; do
+    while [ "$i" -lt 40 ]; do
         sleep 0.2 2>/dev/null || sleep 1
         [ -n "$(float_pid)" ] && return 0
         i=$((i+1))
     done
-    rm -f "$DATA/floatmark.pid" 2>/dev/null
     return 1
 }
 float_stop() {
@@ -1780,9 +1778,14 @@ a11y_disable() {
     fi
     return 0
 }
-cmd_mark_capture() { # [window_seconds] 最近放行域名候选（新->旧去重）
+cmd_mark_capture() { # [window_seconds] 最近放行域名候选（可疑在前）
     ensure_defaults
-    win=$(num_or "$1" 180)
+    # v3.11: 日志没开自动打开（24h 自动关不变），不再抓空
+    if [ "$(cfg_bool log 0)" != "1" ]; then
+        cfg_set log 1; cfg_set log_since "$(date +%s)"
+        reload_engine_only >/dev/null 2>&1
+    fi
+    win=$(num_or "$1" 600)
     [ "$win" -lt 30 ] && win=30
     [ "$win" -gt 600 ] && win=600
     now="${ML_NOW:-$(date +%s)}"
@@ -1810,14 +1813,30 @@ cmd_mark_capture() { # [window_seconds] 最近放行域名候选（新->旧去�
       }
       END {
         printf "{\"ok\":true,\"log_on\":%s,\"window\":%s,\"candidates\":[", log_on, win
-        shown=0
-        for (i=n;i>=1 && shown<30;i--) {
+        # v3.11 可疑度：ad/ads/track/log/sdk/pangolin/anythink 等排前
+        m=0
+        for (i=n;i>=1;i--) {
           d=edom[i]; if (d in seen) continue; seen[d]=1
+          sc=0
+          if (d ~ /(^|[.-])(ad|ads|adx|track|tracking|log|sdk|stat|analytics|pangolin|anythink|topon|sigmob|mintegral|gdt|union|promo|banner|splash)([.-]|$)/) sc=2
+          else if (d ~ /(cdn|img|pic|video|api|push|msg)/) sc=0
+          else sc=1
+          m++; cdom[m]=d; cts[m]=ets[i]; cuid[m]=euid[i]; csc[m]=sc
+        }
+        for (a=1;a<=m;a++) for (b=a+1;b<=m;b++)
+          if (csc[b]>csc[a] || (csc[b]==csc[a] && cts[b]>cts[a])) {
+            t=cdom[a];cdom[a]=cdom[b];cdom[b]=t
+            t=cts[a];cts[a]=cts[b];cts[b]=t
+            t=cuid[a];cuid[a]=cuid[b];cuid[b]=t
+            t=csc[a];csc[a]=csc[b];csc[b]=t }
+        shown=0
+        for (i=1;i<=m && shown<30;i++) {
+          d=cdom[i]
           already=0; whitelisted=0; h=d
           while (1) { if (h in black) already=1; if (h in white) whitelisted=1
                       k=index(h,"."); if (!k) break; h=substr(h,k+1) }
           printf "%s{\"domain\":\"%s\",\"ago_sec\":%d,\"uid\":%d,\"already\":%s,\"whitelisted\":%s}",
-            (shown?",":""), d, now-ets[i], euid[i],
+            (shown?",":""), d, now-cts[i], cuid[i],
             already?"true":"false", whitelisted?"true":"false"
           shown++
         }
@@ -2025,7 +2044,7 @@ cmd_diag() {
     wpid_now=$(watchdog_pid)
     restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
     case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2037,6 +2056,7 @@ cmd_diag() {
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
         "$(tail_b64 "$DATA/meta.log")" \
+        "$(tail_b64 "$DATA/floatmark.log")" \
         "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)"
@@ -2203,7 +2223,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -2346,6 +2366,12 @@ case "$1" in
         ;;
     check-domain) cmd_check_domain "$2" ;;
     mark-capture) cmd_mark_capture "$2" ;;
+    open-a11y-settings)
+        ensure_defaults; a11y_install >/dev/null 2>&1
+        if am start -a android.settings.ACCESSIBILITY_SETTINGS >/dev/null 2>&1; then
+            echo '{"ok":true}'
+        else echo '{"ok":false,"error":"打不开系统无障碍设置"}'; exit 1; fi
+        ;;
     mark-block) cmd_mark_block "$2" ;;
     clean-fetch) cmd_clean_fetch "$2" ;;
     get-clean-hide) cmd_get_clean_hide ;;

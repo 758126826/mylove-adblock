@@ -905,7 +905,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <label class="switch"><input type="checkbox" id="swFloat" data-act aria-label="悬浮标记"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
         <div class="d" id="a11yDesc">默认关。打开后，酷安、微信等名单应用里出现启动页广告会自动点「跳过」，信息流广告卡会自动点「关闭/不感兴趣」。这是手机的无障碍功能在帮你点按钮：不读聊天内容、不联网、不上传。第一次打开会先弹说明，确认后才开；关掉立刻停。提醒：已经缓存到手机里的启动页广告图，第一次还要清一次酷安缓存才会彻底没；没有关闭按钮的广告卡删不掉，只能断它的素材。</div>
-        <div class="d" id="a11yState" style="margin-top:6px"></div></div>
+        <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
@@ -1140,7 +1140,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <div class="row" style="margin-top:8px"><div class="grow"><div class="t">悬浮标记开关</div><div class="d" id="floatState">当前状态读取中</div></div>
         <label class="switch"><input type="checkbox" id="swFloat2" data-act aria-label="悬浮标记就地开关"><i></i></label></div>
       <div class="btns">
-        <button id="btnMarkCapture" data-act aria-label="刚看到广告抓取最近三分钟域名">刚看到广告，点这里抓最近3分钟</button>
+        <button id="btnMarkCapture" data-act aria-label="刚看到广告抓取最近三分钟域名">刚看到广告，点这里抓最近10分钟</button>
       </div>
       <div id="floatMarkList" style="margin-top:10px">
         <p style="color:var(--muted);padding:8px 0">还没抓。看到广告后点上面按钮，刚才连过的地址会列在这里。</p>
@@ -1166,15 +1166,15 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <p style="margin-top:10px"><b>第 1 步：装小工具。</b>先确认手机里有 Firefox（橙色狐狸图标）或 Kiwi Browser，没有就先在应用商店装一个。然后点下面第一个按钮，会打开安装页，点页面上的「添加到 Firefox / 安装」。</p>
       <p style="margin-top:8px"><b>第 2 步：复制名单。</b>点下面第二个按钮，两个名单地址就复制好了，不用自己打字。</p>
       <p style="margin-top:8px"><b>第 3 步：把名单粘进去。</b>打开 Firefox，点右下角「⋮」三个点 →「扩展程序」→ 点红色盾牌 uBlock Origin →「设置」→ 上面一排找「过滤列表」→ 滑到最下面「自定义」→ 点「导入」，长按空白处粘贴，再点右上角「应用更改」。以后打开网页弹窗就少了。</p>
-      <svg viewBox="0 0 340 86" style="width:100%;max-width:420px;display:block;margin:12px auto" role="img" aria-label="三步图示：装小工具、复制名单、粘贴导入">
-        <circle cx="45" cy="34" r="24" fill="#c2185b"/><text x="45" y="42" text-anchor="middle" fill="#fff" font-size="20" font-weight="bold">1</text>
-        <text x="45" y="78" text-anchor="middle" fill="currentColor" font-size="12">装小工具</text>
-        <path d="M78 34h34" stroke="currentColor" stroke-width="3"/><path d="M104 26l10 8-10 8" fill="none" stroke="currentColor" stroke-width="3"/>
-        <circle cx="170" cy="34" r="24" fill="#1565c0"/><text x="170" y="42" text-anchor="middle" fill="#fff" font-size="20" font-weight="bold">2</text>
-        <text x="170" y="78" text-anchor="middle" fill="currentColor" font-size="12">复制名单</text>
-        <path d="M203 34h34" stroke="currentColor" stroke-width="3"/><path d="M229 26l10 8-10 8" fill="none" stroke="currentColor" stroke-width="3"/>
-        <circle cx="295" cy="34" r="24" fill="#0d9488"/><text x="295" y="42" text-anchor="middle" fill="#fff" font-size="20" font-weight="bold">3</text>
-        <text x="295" y="78" text-anchor="middle" fill="currentColor" font-size="12">粘贴导入</text>
+      <svg viewBox="0 0 340 56" style="width:100%;max-width:360px;display:block;margin:10px auto" role="img" aria-label="三步图示：装小工具、复制名单、粘贴导入">
+        <circle cx="55" cy="18" r="11" fill="#c2185b"/><text x="55" y="22" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">1</text>
+        <text x="55" y="46" text-anchor="middle" fill="currentColor" font-size="11">装小工具</text>
+        <path d="M74 18h88" stroke="currentColor" stroke-width="1.5" opacity=".45"/><path d="M156 13l7 5-7 5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".45"/>
+        <circle cx="170" cy="18" r="11" fill="#1565c0"/><text x="170" y="22" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">2</text>
+        <text x="170" y="46" text-anchor="middle" fill="currentColor" font-size="11">复制名单</text>
+        <path d="M189 18h88" stroke="currentColor" stroke-width="1.5" opacity=".45"/><path d="M271 13l7 5-7 5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".45"/>
+        <circle cx="285" cy="18" r="11" fill="#0d9488"/><text x="285" y="22" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">3</text>
+        <text x="285" y="46" text-anchor="middle" fill="currentColor" font-size="11">粘贴导入</text>
       </svg>
       <div class="btns">
         <button id="btnBrowserStep1" aria-label="第一步打开 uBlock Origin 安装页">① 打开安装页（装小工具）</button>
@@ -2796,16 +2796,16 @@ async function markCapture(btn){
   list.innerHTML = '<p style="color:var(--muted);padding:8px 0">正在抓刚才连过的地址…</p>';
   try {
     if (!hasBridge()){ list.innerHTML = '<p style="padding:8px 0">预览模式：管理器内可抓真实地址。</p>'; return; }
-    const r = await ctl("mark-capture 180");
+    const r = await ctl("mark-capture 600");
     const cands = (r && r.candidates) || [];
     if (!cands.length){
       list.innerHTML = '<p style="color:var(--muted);padding:8px 0">' +
         (r && !r.log_on
           ? '流量日志还没开，抓不到。先打开上面「悬浮标记」开关（会自动开日志），再去让广告出来一次，回来点这个按钮。'
-          : '最近3分钟没有新连过的地址。先去打开出广告的应用让广告出来，再马上回来点这个按钮。') + '</p>';
+          : '最近10分钟没有新连过的地址。先去打开出广告的应用让广告出来，再马上回来点这个按钮。') + '</p>';
       return;
     }
-    list.innerHTML = '<p style="padding:4px 0">刚才连过的地址（新的在前）。不认识的、像广告的点「标记拦截」；认识的正常地址别点。</p>' +
+    list.innerHTML = '<p style="padding:4px 0">刚才连过的地址（像广告的排前面）。不认识的点「标记拦截」；认识的正常地址别点。缓存的广告、同域名广告抓不到属正常。</p>' +
       cands.map(c => '<div class="app"><span class="meta"><span class="label">' + esc(c.domain) +
         '</span><span class="pkg">' + (c.already ? "已记住，以后会被拦"
           : c.whitelisted ? "在白名单里，要先去自定义规则删掉白名单行"
@@ -2828,6 +2828,7 @@ async function markCapture(btn){
     list.innerHTML = '<p style="padding:8px 0">抓取失败：' + esc(err.message || err) + '</p>';
   } finally { if (btn) setBtnBusy(btn, false); }
 }
+const ba=$("#btnA11ySettings"); if(ba) ba.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
 $("#btnMarkCapture").onclick = e => markCapture(e.currentTarget);
 $("#btnFloatCaptureHome").onclick = () => { goPage("settings"); markCapture($("#btnMarkCapture")); };
 
@@ -3409,8 +3410,8 @@ async function loadDiag(){
     lines.push(dec(d.service_log));
     lines.push("--- engine.log（引擎）---");
     lines.push(dec(d.engine_log));
-    lines.push("--- meta.log（图标缓存生成）---");
-    lines.push(dec(d.meta_log));
+    lines.push("--- floatmark.log（悬浮标记）---");
+    lines.push(dec(d.float_log) || "（无）");
   } catch(e){
     lines.push("ctl diag 失败：" + (e.message || e));
   }

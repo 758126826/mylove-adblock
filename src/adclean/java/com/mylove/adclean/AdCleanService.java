@@ -13,6 +13,8 @@ import android.graphics.Rect;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
 
 import java.util.ArrayDeque;
 import java.util.HashSet;
@@ -90,9 +92,9 @@ public class AdCleanService extends AccessibilityService {
         q.add(root);
         AccessibilityNodeInfo skipNode = null;
         AccessibilityNodeInfo dislikeNode = null;
-        Rect adLabel = null;
-        AccessibilityNodeInfo closeNode = null;
-        Rect closeBounds = null;
+        java.util.List<Rect> adLabels = new java.util.ArrayList<>();
+        java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
+        java.util.List<Rect> closeRects = new java.util.ArrayList<>();
         int seen = 0;
         while (!q.isEmpty() && seen < 900) {
             AccessibilityNodeInfo n = q.poll();
@@ -103,21 +105,24 @@ public class AdCleanService extends AccessibilityService {
 
             if (skipNode == null && isSkip(label)) skipNode = n;
             if (dislikeNode == null && isDislike(label)) dislikeNode = n;
-            if (adLabel == null && isAdLabel(label)) {
+            if (isAdLabel(label)) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
-                if (r.width() > 0 && r.width() < 400 && r.height() > 0) adLabel = r;
+                if (r.width() > 0 && r.width() < 400 && r.height() > 0) adLabels.add(r);
             }
-            if (isClose(label)) {
+            String vid = n.getViewIdResourceName();
+            boolean idClose = vid != null && (vid.contains("tt_splash_skip")
+                || vid.contains("splash_skip") || vid.contains("skip_btn"));
+            if (idClose && skipNode == null) skipNode = n;
+            if (isClose(label) || (vid != null && (vid.contains("ad_close")
+                || vid.contains("close_ad") || vid.contains("tt_close")
+                || vid.contains("ksad_close")))) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 // 关闭按钮通常很小；大块区域不点，防误触
                 if (r.width() > 0 && r.width() <= 220 && r.height() > 0
                         && r.height() <= 220) {
-                    if (closeNode == null) {
-                        closeNode = n;
-                        closeBounds = r;
-                    }
+                    closeNodes.add(n); closeRects.add(r);
                 }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
@@ -132,10 +137,13 @@ public class AdCleanService extends AccessibilityService {
         if (dislikeNode != null && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
         // 3) 广告卡：有「广告」标记且附近有小关闭按钮才点关闭，
         //    没有广告标记绝不乱点页面上的关闭按钮。
-        if (adLabel != null && closeNode != null && closeBounds != null) {
-            int dy = Math.abs(closeBounds.centerY() - adLabel.centerY());
-            if (dy <= 900) clickNode(closeNode, pkg, "关闭广告卡", now);
+        // v3.11: 多张广告卡取离广告标记最近的关闭按钮
+        AccessibilityNodeInfo best = null; int bestDy = Integer.MAX_VALUE;
+        for (Rect lab : adLabels) for (int i = 0; i < closeNodes.size(); i++) {
+            int dy = Math.abs(closeRects.get(i).centerY() - lab.centerY());
+            if (dy < bestDy) { bestDy = dy; best = closeNodes.get(i); }
         }
+        if (best != null && bestDy <= 900) clickNode(best, pkg, "关闭广告卡", now);
     }
 
     private boolean clickNode(AccessibilityNodeInfo n, String pkg,
@@ -156,6 +164,7 @@ public class AdCleanService extends AccessibilityService {
             if (cur.isClickable() && cur.isEnabled() && cur.isVisibleToUser()) {
                 boolean ok = cur.performAction(
                         AccessibilityNodeInfo.ACTION_CLICK);
+                if (!ok) ok = tapAt(r.centerX(), r.centerY());
                 if (ok) {
                     lastSig = sig;
                     lastClickMs = now;
@@ -167,7 +176,22 @@ public class AdCleanService extends AccessibilityService {
             }
             cur = cur.getParent();
         }
+        // 祖先都不可点（穿山甲等 SDK 常见）：手势点中心兜底
+        if (tapAt(r.centerX(), r.centerY())) {
+            lastSig = sig; lastClickMs = now; clicksThisMinute++;
+            Log.i(TAG, "已手势点" + what + "（" + pkg + "）");
+            return true;
+        }
         return false;
+    }
+    private boolean tapAt(int x, int y) {
+        try {
+            Path path = new Path(); path.moveTo(x, y);
+            GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 60))
+                .build();
+            return dispatchGesture(g, null, null);
+        } catch (Throwable t) { return false; }
     }
 
     private static String str(CharSequence cs) {
@@ -199,7 +223,8 @@ public class AdCleanService extends AccessibilityService {
 
     // 广告标记：卡片上的小「广告/推广」字样
     static boolean isAdLabel(String s) {
-        return s.equals("广告") || s.equals("推广")
+        return s.equals("广告") || s.equals("推广") || s.startsWith("广告·")
+                || s.startsWith("推广·") || s.equals("广告信息")
                 || s.equals("广告·") || s.equals("·广告")
                 || s.equalsIgnoreCase("ad") || s.equals("赞助");
     }
@@ -209,6 +234,7 @@ public class AdCleanService extends AccessibilityService {
         if (s.isEmpty() || s.length() > 8 || never(s)) return false;
         return s.equals("关闭") || s.equals("关闭广告")
                 || s.equals("×") || s.equals("✕") || s.equals("✖")
+                || s.equals("╳") || s.equals("✗") || s.equals("关闭按钮")
                 || s.equalsIgnoreCase("close");
     }
 }
