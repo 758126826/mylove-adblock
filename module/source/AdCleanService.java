@@ -1,9 +1,12 @@
 // My Love 去广告：无障碍广告清理（自写，GPL-3.0）。
 // 默认关闭，用户在模块里手动打开后才启用本服务。
-// 只对名单应用生效，只点三类按钮：启动页广告的「跳过」、
-// 广告卡的「关闭/×」、关广告菜单里的「不感兴趣」。
+// 只对用户勾选的名单应用生效（原始名单为空，选哪个清哪个），
+// 只点三类按钮：启动页广告的「跳过」、广告卡的「关闭/×」、
+// 关广告菜单里的「不感兴趣」；浏览器名单内额外点弹窗广告关闭叉。
 // 不读聊天内容、不联网、不上传；点之前逐项核对文字，
-// 含支付/确认/登录/下载等字样的一律不点，防误触。
+// 含支付/确认/登录/下载/密码/转账等字样的一律不点，防误触。
+// 闪窗：广告卡先出现再被点掉，可能闪一下；默认极速档把闪窗
+// 压到最短接近无感，但完全不闪做不到（只能点按钮不能删卡）。
 // 原理上限（如实说明）：无障碍只能点按钮，不能把广告卡
 // 从应用界面里删掉；没有关闭按钮的广告卡只能靠 DNS 断素材。
 package com.mylove.adclean;
@@ -33,32 +36,27 @@ import java.util.regex.Pattern;
 public class AdCleanService extends AccessibilityService {
     private static final String TAG = "MyLoveAdClean";
 
-    // 只处理这些应用；名单外一律不看、不点。
-    private static final Set<String> TARGETS = new HashSet<>();
+    // 浏览器名单：勾选后额外点网页弹窗广告的关闭叉（小叉在右下/右侧）。
+    private static final Set<String> BROWSERS = new HashSet<>();
     static {
-        TARGETS.add("com.coolapk.market");      // 酷安
-        TARGETS.add("com.tencent.mm");          // 微信
-        TARGETS.add("com.tencent.mobileqq");    // QQ
-        TARGETS.add("com.zhihu.android");       // 知乎
-        TARGETS.add("tv.danmaku.bili");         // 哔哩哔哩
-        TARGETS.add("com.qiyi.video");          // 爱奇艺
-        TARGETS.add("com.youku.phone");         // 优酷
-        TARGETS.add("com.taobao.taobao");       // 淘宝
-        TARGETS.add("com.jingdong.app.mall");   // 京东
-        TARGETS.add("com.xunmeng.pinduoduo");   // 拼多多
-        TARGETS.add("com.ss.android.ugc.aweme");// 抖音
-        TARGETS.add("com.smile.gifmaker");      // 快手
-        TARGETS.add("com.netease.cloudmusic");  // 网易云音乐
-        TARGETS.add("com.baidu.searchbox");     // 百度
-        TARGETS.add("com.sina.weibo");          // 微博
-        TARGETS.add("com.xiaomi.market");       // 小米应用商店
+        String[] b = {"com.android.chrome","org.mozilla.firefox","com.microsoft.emmx",
+            "com.opera.browser","com.brave.browser","com.kiwibrowser.browser","mark.via",
+            "com.UCMobile","com.tencent.mtt","com.baidu.browser.apps","com.quark.browser",
+            "com.vivo.browser","com.heytap.browser","com.mi.globalbrowser",
+            "com.sec.android.app.sbrowser","com.huawei.browser","com.sogou.activity.src"};
+        for (String x : b) BROWSERS.add(x);
     }
 
     // 绝不点的字样：防误触支付/授权/下载等。
     private static final String[] NEVER = {
         "支付", "付款", "确认", "登录", "授权", "购买", "下单",
         "下载", "安装", "打开", "查看详情", "立即", "领取",
-        "同意", "允许", "发送", "删除", "卸载", "充值"
+        "同意", "允许", "发送", "删除", "卸载", "充值",
+        "密码", "验证码", "指纹", "人脸", "转账", "提现", "借款",
+        "还款", "开户", "签约", "订购", "订阅", "续费", "注销",
+        "格式化", "恢复出厂", "重启", "关机", "拨打", "呼叫",
+        "接听", "挂断", "录音", "拍照", "录像", "定位", "通讯录",
+        "剪贴板", "分享", "转发", "收藏", "关注", "点赞", "评论"
     };
 
     private long lastScanMs = 0;
@@ -69,7 +67,7 @@ public class AdCleanService extends AccessibilityService {
 
     @Override
     public void onServiceConnected() {
-        Log.i(TAG, "广告清理已启用（只处理名单应用）");
+        Log.i(TAG, "广告清理已启用（只处理用户勾选名单，原始为空）");
         // v3.15 悬浮标记已取消，本应用只做自动点跳过/关闭
     }
 
@@ -87,10 +85,12 @@ public class AdCleanService extends AccessibilityService {
     private Set<String> customTargets;
     private long customTargetsMtime = -1;
     private Set<String> targets() {
-        // 自定义名单（模块里改，存外部目录）；没改过用内置名单
+        // v3.16 原始名单为空：用户勾选保存后才生效，选哪个清哪个。
+        // 文件存在（哪怕清空）以文件为准；没文件=空名单什么都不点。
+        // 旧版已开清理的用户由安装脚本迁移旧内置名单到文件保持原行为。
         try {
             File f = new File(floatDir(), "a11y_apps.txt");
-            if (f.exists() && f.length() > 0) {
+            if (f.exists()) {
                 if (f.lastModified() != customTargetsMtime) {
                     customTargetsMtime = f.lastModified();
                     customTargets = new HashSet<>();
@@ -99,12 +99,28 @@ public class AdCleanService extends AccessibilityService {
                         if (!line.isEmpty()) customTargets.add(line);
                     }
                 }
-                if (customTargets != null && !customTargets.isEmpty())
-                    return customTargets;
+                if (customTargets != null) return customTargets;
             }
         } catch (Throwable ignored) { }
-        return TARGETS;
+        return java.util.Collections.emptySet();
     }
+    // 速度档：0稳 1快 2极速（原始默认极速，闪窗最短）
+    private int speedCache = 2;
+    private long speedCacheMs = 0;
+    private int speed() {
+        long now = System.currentTimeMillis();
+        if (now - speedCacheMs < 2000) return speedCache;
+        speedCacheMs = now;
+        try {
+            int v = Settings.Global.getInt(getContentResolver(),
+                    "mylove_a11y_speed", 2);
+            speedCache = (v >= 0 && v <= 2) ? v : 2;
+        } catch (Throwable t) { speedCache = 2; }
+        return speedCache;
+    }
+    private long throttleMs() { int v = speed(); return v == 0 ? 300 : v == 1 ? 120 : 50; }
+    private long repeatGuardMs() { int v = speed(); return v == 0 ? 2500 : v == 1 ? 1500 : 1000; }
+    private int maxClicksPerMinute() { int v = speed(); return v == 0 ? 20 : v == 1 ? 30 : 40; }
     private boolean cleanEnabled() { return flag("mylove_a11y_clean", 1); }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -134,16 +150,19 @@ public class AdCleanService extends AccessibilityService {
             if (!targets().contains(pkg)) return;
             long now = System.currentTimeMillis();
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                // 启动页跳过按钮常延迟出现且不再发事件：补扫两次
+                // 启动页跳过按钮常延迟出现且不再发事件：按速度档补扫，
+                // 极速档 200ms 起扫，闪窗压到最短接近人眼看不到
                 final String p = pkg;
-                ui.postDelayed(new Runnable() {
-                    @Override public void run() { rescan(p); }
-                }, 900);
-                ui.postDelayed(new Runnable() {
-                    @Override public void run() { rescan(p); }
-                }, 2200);
+                long[] delays = speed() == 0 ? new long[]{900, 2200}
+                        : speed() == 1 ? new long[]{350, 900, 1800}
+                        : new long[]{200, 500, 1000, 1800};
+                for (final long d : delays) {
+                    ui.postDelayed(new Runnable() {
+                        @Override public void run() { rescan(p); }
+                    }, d);
+                }
             }
-            if (now - lastScanMs < 300) return; // 节流，省电
+            if (now - lastScanMs < throttleMs()) return; // 节流，省电
             lastScanMs = now;
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root == null) return;
@@ -179,6 +198,10 @@ public class AdCleanService extends AccessibilityService {
         java.util.List<Rect> adLabels = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
         java.util.List<Rect> closeRects = new java.util.ArrayList<>();
+        AccessibilityNodeInfo sdkClose = null;
+        AccessibilityNodeInfo browserClose = null;
+        Rect rootRect = new Rect();
+        root.getBoundsInScreen(rootRect);
         int seen = 0;
         while (!q.isEmpty() && seen < 900) {
             AccessibilityNodeInfo n = q.poll();
@@ -198,15 +221,27 @@ public class AdCleanService extends AccessibilityService {
             boolean idClose = vid != null && (vid.contains("tt_splash_skip")
                 || vid.contains("splash_skip") || vid.contains("skip_btn"));
             if (idClose && skipNode == null) skipNode = n;
-            if (isClose(label) || (vid != null && (vid.contains("ad_close")
+            boolean sdkId = vid != null && (vid.contains("ad_close")
                 || vid.contains("close_ad") || vid.contains("tt_close")
-                || vid.contains("ksad_close")))) {
+                || vid.contains("ksad_close") || vid.contains("gromore_close"));
+            if (isClose(label) || sdkId) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 // 关闭按钮通常很小；大块区域不点，防误触
                 if (r.width() > 0 && r.width() <= 220 && r.height() > 0
-                        && r.height() <= 220) {
+                        && r.height() <= 220 && n.isVisibleToUser()) {
                     closeNodes.add(n); closeRects.add(r);
+                    // SDK 广告关闭 id 本身就是广告证据，无广告标记也可点
+                    if (sdkId && sdkClose == null) sdkClose = n;
+                    // 浏览器弹窗广告：小叉在屏幕右侧中下部（弹窗右上角），
+                    // 居中正常弹窗/顶部导航关闭不碰，防误点正常弹窗
+                    if (browserClose == null && BROWSERS.contains(pkg)
+                            && isClose(label) && r.width() <= 140 && r.height() <= 140
+                            && rootRect.width() > 0
+                            && r.centerX() > rootRect.left + rootRect.width() * 3 / 4
+                            && r.centerY() > rootRect.top + rootRect.height() * 2 / 5) {
+                        browserClose = n;
+                    }
                 }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
@@ -227,7 +262,11 @@ public class AdCleanService extends AccessibilityService {
             int dy = Math.abs(closeRects.get(i).centerY() - lab.centerY());
             if (dy < bestDy) { bestDy = dy; best = closeNodes.get(i); }
         }
-        if (best != null && bestDy <= 900) clickNode(best, pkg, "关闭广告卡", now);
+        if (best != null && bestDy <= 900) { clickNode(best, pkg, "关闭广告卡", now); return; }
+        // 4) SDK 广告关闭控件（id 实锤是广告）无标记也可点
+        if (sdkClose != null && clickNode(sdkClose, pkg, "关闭广告卡", now)) return;
+        // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
+        if (browserClose != null) clickNode(browserClose, pkg, "关闭弹窗广告", now);
     }
 
     private boolean clickNode(AccessibilityNodeInfo n, String pkg,
@@ -235,13 +274,15 @@ public class AdCleanService extends AccessibilityService {
         // 限速：同一按钮 2.5 秒内不重复点；每分钟最多 20 次
         Rect r = new Rect();
         n.getBoundsInScreen(r);
+        if (r.width() <= 0 || r.height() <= 0 || r.width() > 500 || r.height() > 300)
+            return false; // 大块区域不点，防误触
         String sig = pkg + "|" + what + "|" + r.centerX() + "," + r.centerY();
-        if (sig.equals(lastSig) && now - lastClickMs < 2500) return false;
+        if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs()) return false;
         if (now - minuteStartMs > 60000) {
             minuteStartMs = now;
             clicksThisMinute = 0;
         }
-        if (clicksThisMinute >= 20) return false;
+        if (clicksThisMinute >= maxClicksPerMinute()) return false;
 
         AccessibilityNodeInfo cur = n;
         for (int depth = 0; depth < 5 && cur != null; depth++) {
@@ -282,7 +323,7 @@ public class AdCleanService extends AccessibilityService {
         try {
             Path path = new Path(); path.moveTo(x, y);
             GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 60))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 30))
                 .build();
             return dispatchGesture(g, null, null);
         } catch (Throwable t) { return false; }

@@ -166,7 +166,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.15' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.16' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -621,7 +621,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.15' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.16' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -851,14 +851,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.15' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=38' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.16' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=39' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.15/versionCode 38、签名注释、无原作者标识"
+ok "v3.16/versionCode 39、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -867,8 +867,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.15' and d['versionCode']==38, d
-assert d['zipUrl'].startswith('https://') and 'v3.15' in d['zipUrl'], d
+assert d['version']=='v3.16' and d['versionCode']==39, d
+assert d['zipUrl'].startswith('https://') and 'v3.16' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -880,7 +880,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.15 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.16 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -963,7 +963,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.15' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.16' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -1605,6 +1605,34 @@ grep -q '水晶玻璃' "$ROOT/module/webroot/index.html" || fail "webui crystal 
 ok "v3.15 悬浮取消/壁纸弹窗入口/抓取跳转列表"
 grep -q 'swA11y' "$ROOT/module/webroot/index.html" || fail "webui a11y switch"
 grep -q 'a11yConfirmDialog' "$ROOT/module/webroot/index.html" || fail "webui a11y confirm"
+# v3.16 只留自定义壁纸/卡片等大流光/设置页防卡/名单默认空/一键大部分/速度档
+grep -q 'id="goCustom"' "$ROOT/module/webroot/index.html" && fail "webui goCustom must be removed (only wallpaper)"
+grep -q 'cardSheen' "$ROOT/module/webroot/index.html" || fail "webui card sheen"
+grep -q 'grid-auto-rows:1fr' "$ROOT/module/webroot/index.html" || fail "webui equal cards"
+grep -q 'content-visibility:auto' "$ROOT/module/webroot/index.html" || fail "webui settings perf"
+grep -q '只显示最后 400 行' "$ROOT/module/webroot/index.html" || fail "webui log cap"
+grep -q 'btnA11yBulk' "$ROOT/module/webroot/index.html" || fail "webui a11y bulk"
+grep -q 'a11yRisky' "$ROOT/module/webroot/index.html" || fail "webui a11y risk filter"
+grep -q '原始名单为空' "$ROOT/module/webroot/index.html" || fail "webui a11y empty default"
+grep -q '极速（默认）' "$ROOT/module/webroot/index.html" || fail "webui a11y speed default"
+grep -q 'btnA11yClicks' "$ROOT/module/webroot/index.html" || fail "webui a11y clicks"
+grep -q 'BROWSERS' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean browsers"
+grep -q 'emptySet' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean empty targets"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-a11y-apps)
+pycheck "$out" "d['ok']==True and d['custom']==False and d['apps']==''"
+out=$(timeout 10 sh "$MOD/ctl.sh" set-a11y-speed 2)
+pycheck "$out" "d['ok']==True"
+grep -qx 'a11y_speed=2' "$DATA/config.conf" || fail "a11y_speed config"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['a11y_speed']==2 and d['a11y_count']==0"
+empty_b64=$(printf '\n' | base64 | tr -d '\n')
+out=$(timeout 10 sh "$MOD/ctl.sh" set-a11y-apps "$empty_b64")
+pycheck "$out" "d['ok']==True"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-a11y-apps)
+pycheck "$out" "d['custom']==True and d['apps']==''"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-a11y-clicks)
+pycheck "$out" "d['ok']==True and 'clicks' in d"
+ok "v3.16 壁纸独留/等大流光/防卡/名单空/一键大部分/极速默认/点击记录"
 # v3.14 壁纸存取 + 透明度配置 + 跳过选应用/勾选排前/三档标注文案
 jpg=$(python3 -c "import base64;print(base64.b64encode(b'\\xff\\xd8\\xff\\xe0'+b'x'*200).decode())")
 out=$(timeout 10 sh "$MOD/ctl.sh" set-wallpaper "$jpg") || fail set-wallpaper

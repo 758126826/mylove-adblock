@@ -867,6 +867,38 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 :root[data-style="bento"] nav button{color:#fff6e8}
 :root[data-style="bento"] nav button:not(.active){background:transparent}
 :root[data-style="bento"] .chip{border:2px solid #241a12;border-radius:14px}
+
+/* v3.16 规则强度/拦截配置卡片等大 + 与守护卡同款流光；设置页防卡 */
+.choices{grid-template-columns:1fr 1fr!important;grid-auto-rows:1fr;align-items:stretch}
+.choices .choice{height:100%;min-height:104px;box-sizing:border-box}
+#appsListToggle{grid-template-columns:1fr 1fr 1fr!important}
+#appsListToggle .choice{min-height:84px}
+.choice{overflow:hidden}
+.choice>*{position:relative;z-index:1}
+.choice.active:after{z-index:2}
+@keyframes cardSheen{0%{transform:translateX(-130%) skewX(-14deg)}55%,100%{transform:translateX(240%) skewX(-14deg)}}
+:root:not([data-style="amp"]):not([data-style="terminal"]):not([data-style="newspaper"]):not([data-style="hud"]) .choices .choice:before{
+  content:"";position:absolute;top:0;bottom:0;left:0;width:45%;pointer-events:none;z-index:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.34),rgba(186,240,253,.20),transparent);
+  animation:cardSheen 7s ease-in-out infinite}
+:root[data-style="glass"] .choices .choice:before{background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),rgba(186,240,253,.30),transparent)}
+@media (prefers-reduced-motion:reduce){.choices .choice:before{animation:none!important}}
+/* 设置页卡顿根因：玻璃风每张卡/按钮/输入框都 backdrop-blur，
+   长页滚动逐帧重算模糊。设置页只保留卡片一层模糊并降半径，
+   卡内小件不再叠模糊；离屏卡片 content-visibility 跳过渲染。 */
+:root[data-style="glass"] #page-settings .card{backdrop-filter:blur(12px) saturate(1.45);-webkit-backdrop-filter:blur(12px) saturate(1.45)}
+:root[data-style="glass"] #page-settings .btns button,
+:root[data-style="glass"] #page-settings .chip,
+:root[data-style="glass"] #page-settings input[type="text"],
+:root[data-style="glass"] #page-settings textarea,
+:root[data-style="glass"] #page-settings .switch i{backdrop-filter:none;-webkit-backdrop-filter:none}
+#page-settings .card{content-visibility:auto;contain-intrinsic-size:auto 480px}
+#page-home .card{content-visibility:auto;contain-intrinsic-size:auto 420px}
+#logView{content-visibility:auto;contain-intrinsic-size:auto 260px}
+.seg{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.seg button{flex:1;min-width:76px}
+.seg button.on{outline:2.5px solid var(--pink);outline-offset:1px;font-weight:800}
+#a11yClicks{margin-top:8px;font-size:12.5px;color:var(--muted);white-space:pre-wrap;word-break:break-all}
 </style>
 </head>
 <body>
@@ -904,8 +936,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
 
     <div class="sec-head"><h2>规则强度</h2>
-      <span><button class="link" id="goWall" aria-label="打开自定义壁纸设置">自定义壁纸</button>
-      <button class="link" id="goCustom" aria-label="打开自定义规则设置">自定义规则</button></span></div>
+      <span><button class="link" id="goWall" aria-label="打开自定义壁纸设置">自定义壁纸</button></span></div>
     <div class="choices">
       <button class="choice" id="profileLight" data-act aria-label="切换到轻量规则">
         <b>轻量规则</b><span>国内软件/弹窗广告，种子兜底，可云同步</span>
@@ -961,10 +992,17 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
         </div></div></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
-        <div class="d" id="a11yDesc">默认关。打开后，酷安、微信等名单应用里出现启动页广告会自动点「跳过」，信息流广告卡会自动点「关闭/不感兴趣」。这是手机的无障碍功能在帮你点按钮：不读聊天内容、不联网、不上传。第一次打开会先弹说明，确认后才开；关掉立刻停。提醒：已经缓存到手机里的启动页广告图，第一次还要清一次酷安缓存才会彻底没；没有关闭按钮的广告卡删不掉，只能断它的素材。</div>
+        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
-        <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button></div>
-        <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；没改过时用内置名单（酷安/微信/QQ/抖音等 16 个）。</div></div>
+        <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
+        <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button></div>
+        <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；原始名单为空，勾选保存后才生效。清理速度（默认极速，闪窗最短接近人眼看不到；极速档误点风险略高，介意可调稳）：</div>
+        <div class="seg" id="a11ySpeedSeg" role="group" aria-label="广告清理速度">
+          <button type="button" data-speed="0" aria-label="清理速度稳">稳</button>
+          <button type="button" data-speed="1" aria-label="清理速度快">快</button>
+          <button type="button" data-speed="2" aria-label="清理速度极速">极速（默认）</button>
+        </div>
+        <div id="a11yClicks" style="display:none"></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
@@ -998,6 +1036,11 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         引擎看到的来源是系统而不是应用本身，所以按应用拦截/放行对这类应用
         <b>可能不生效</b>；只有应用自己直连 DNS 时才准。全局拦截最可靠。
         共享 UID 的应用（多个包名共用一个 UID）会一损俱损：勾一个等于勾同组全部。</div>
+      <div class="btns" id="a11yBulkRow" style="display:none;margin-bottom:10px">
+        <button id="btnA11yBulk" aria-label="一键勾选大部分应用并排除有风险应用">一键勾选大部分应用</button>
+        <button id="btnA11yClear" aria-label="清空自动跳过名单勾选">清空勾选</button>
+      </div>
+      <p class="d" id="a11yBulkNote" style="display:none;margin-bottom:10px">一键勾选会自动排除：系统应用、银行/支付/钱包/证券、密码/验证器、电话/短信/相机/闹钟/日历/地图/邮箱等正常弹窗多的应用；浏览器会勾上（点弹窗广告关闭叉）。勾完记得点「保存跳过名单」。</p>
       <input type="search" id="appSearch" placeholder="搜索应用名称或包名…" aria-label="搜索应用包名">
       <p id="appCount" style="margin-top:10px">读取中…</p>
       <div id="appList"></div>
@@ -1332,11 +1375,12 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   <div style="width:100%;max-width:440px;max-height:86vh;overflow:auto;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
     <h3 style="margin:0 0 10px">打开广告清理？先看清这几条</h3>
     <p style="margin:0 0 10px"><b>它做什么</b><br>
-      · 只在酷安、微信、QQ、知乎、哔哩哔哩等名单应用里工作；<br>
-      · 启动页广告自动点「跳过」，广告卡自动点「关闭/不感兴趣」；<br>
-      · 不读聊天内容、不联网、不上传任何数据。</p>
+      · 名单默认是空的，你选哪个应用就只清哪个（选酷安清酷安、选浏览器点弹窗关闭叉、选微信清微信），没选的应用绝不碰；<br>
+      · 启动页广告自动点「跳过」，广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉；<br>
+      · 不读聊天内容、不联网、不上传任何数据。打开后先去「选跳过应用」勾选并保存，名单为空时什么都不会点。</p>
     <p style="margin:0 0 10px"><b>可能出现的问题（误触）</b><br>
-      · 它是看屏幕文字找按钮来点，极少数情况下可能点错（比如页面上正好有写着「关闭/跳过」的正常按钮）；已做限制：只点小按钮、带支付/确认/登录/下载字样的一律不点、点错一次不会连点；<br>
+      · 广告卡会先出现再被点掉，可能闪一下；已尽量加快做到接近无感，但完全不闪做不到；<br>
+      · 它是看屏幕文字找按钮来点，极少数情况下可能点错（比如页面上正好有写着「关闭/跳过」的正常按钮，浏览器正常弹窗的关闭叉也可能被点）；已做限制：只点小按钮、带支付/确认/登录/下载/密码/转账等字样的一律不点、点错一次不会连点、一键勾选自动排除银行/支付/密码/系统等风险应用；<br>
       · 没有关闭按钮的广告卡删不掉，只能靠去广告规则断素材；<br>
       · 已经缓存的启动页广告图，要清一次应用缓存才会彻底消失。</p>
     <p style="margin:0 0 6px"><b>检测面如实说明</b><br>
@@ -1673,7 +1717,7 @@ const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:0, whit
   queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, block_doh:1, tcp_strict:0,
   log:0, response:"zero", updated:0, profile:"light", light_black:0,
   full_black:0, allow_count:0, block_count:0, update_network:"wifi", package_bytes:0,
-  deep_mode:0, a11y_clean:0, a11y_running:false, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
+  deep_mode:0, a11y_clean:0, a11y_running:false, a11y_count:0, a11y_speed:2, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
@@ -1688,7 +1732,7 @@ const PENDING_FIELDS = {toggle:["running","ready"], profile:["profile"],
   "set-dot":["block_dot"], "set-doh":["block_doh"],
   "set-tcp-strict":["tcp_strict"],
   "set-mp-ad":["mp_ad","tencent_ad","wechat_ad"],
-  "set-deep":["deep_mode"], "set-a11y":["a11y_clean"], "set-log":["log"],
+  "set-deep":["deep_mode"], "set-a11y":["a11y_clean"], "set-a11y-speed":["a11y_speed"], "set-log":["log"],
   "set-response":["response"]};
 function scheduleRefresh(){
   clearTimeout(refreshTimer);
@@ -1870,9 +1914,13 @@ function renderStatus(error){
   setSwitch("#swA11y", "set-a11y", !!state.a11y_clean);
   const as = $("#a11yState");
   if (as) as.textContent = state.a11y_clean
-    ? (state.a11y_running ? "已开启：名单应用里会自动点跳过/关闭"
+    ? (state.a11y_running
+       ? (state.a11y_count ? "已开启：已选 " + fmt(state.a11y_count) + " 个应用，会自动点跳过/关闭"
+                            : "已开启但名单是空的：先点「选跳过应用」勾选并保存")
        : "已保存但没启用成功：到系统设置→无障碍里手动打开「My Love 广告清理」")
     : "已关闭，点右边开关开启（会先弹说明）";
+  document.querySelectorAll("#a11ySpeedSeg button").forEach(b =>
+    b.classList.toggle("on", Number(b.dataset.speed) === (state.a11y_speed == null ? 2 : Number(state.a11y_speed))));
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
     "当前已开启，只对深度名单勾选的应用生效；异常先关这里排查" :
@@ -1993,7 +2041,7 @@ async function refreshApps(){
         deep: old.deep !== undefined ? old.deep : !!a.deep,
         a11y: old.a11y !== undefined ? old.a11y : !!a.a11y}) : a;
     });
-    let a11ySet = new Set(BUILTIN_A11Y);
+    let a11ySet = new Set(); /* v3.16 原始名单为空，用户勾选保存后才生效 */
     try {
       const ra = await ctl("get-a11y-apps");
       const txt = ra && ra.apps ? unb64(ra.apps).trim() : "";
@@ -2074,10 +2122,13 @@ function renderAppsHead(){
   $("#appsDesc").textContent = deep
     ? "勾选的应用在开启首页「深度净化（模式二）」后被深度处理（SNI/DoH IP/CNAME）；没开深度净化时勾选不生效。保存后立即重载。"
     : a11y
-      ? "勾选的应用在开启首页「广告清理」后会自动点跳过/关闭；已勾选的排在最前面方便取消。保存后立即生效。"
+      ? "原始名单为空：勾选哪个应用就只清哪个（浏览器勾上会点弹窗广告关闭叉）；已勾选排最前面方便取消。保存后立即生效，没保存不生效。"
     : appsMode
       ? "勾选的应用进入拦截（仅直连 DNS 准，见下方归属限制）。"
       : "勾选的应用不拦截（仅直连 DNS 准，见下方归属限制）。";
+  const bulk = $("#a11yBulkRow"), bulkNote = $("#a11yBulkNote");
+  if (bulk) bulk.style.display = a11y ? "" : "none";
+  if (bulkNote) bulkNote.style.display = a11y ? "" : "none";
   const saveBtn = $("#btnSaveApps");
   if (saveBtn) saveBtn.textContent = deep ? "保存深度名单" : a11y ? "保存跳过名单" : "保存名单";
 }
@@ -3078,6 +3129,62 @@ async function markCapture(btn){
 }
 const baa=$("#btnA11yApps");
 if(baa) baa.onclick=()=>{ appsListMode = "a11y"; renderAppsHead(); goPage("apps"); };
+/* v3.16 一键勾选大部分：排除系统/金融/密码/正常弹窗多的应用，浏览器保留 */
+const A11Y_BROWSERS = new Set(["com.android.chrome","org.mozilla.firefox","com.microsoft.emmx",
+  "com.opera.browser","com.brave.browser","com.kiwibrowser.browser","mark.via",
+  "com.UCMobile","com.tencent.mtt","com.baidu.browser.apps","com.quark.browser",
+  "com.vivo.browser","com.heytap.browser","com.mi.globalbrowser","com.sec.android.app.sbrowser"]);
+function a11yRisky(a){
+  const pkg = String(a.pkg || ""), label = String(a.label || "");
+  if (pkg === "com.mylove.adclean") return true;
+  if (A11Y_BROWSERS.has(pkg)) return false;
+  if (a.system) return true;
+  if (/^(android|com\.android\.|com\.google\.android\.(gms|gsf|packageinstaller|permissioncontroller)|com\.samsung\.android\.(incallui|dialer|messaging))/.test(pkg)) return true;
+  if (/(bank|pay|wallet|alipay|unionpay|securities|stock|fund|insurance|loan|credit|authenticator|password|vpn|proxy)/i.test(pkg)) return true;
+  if (/(银行|支付|钱包|支付宝|云闪付|证券|股票|基金|保险|贷款|借款|信用卡|密码|验证器|令牌|电话|短信|相机|录音|闹钟|日历|计算器|文件管理|设置|安装器|备份|恢复|查找|定位|地图|导航|邮箱|通讯录|相册|时钟|天气)/.test(label)) return true;
+  return false;
+}
+const bab = $("#btnA11yBulk");
+if (bab) bab.onclick = () => {
+  if (!appsLoaded){ toast("应用列表还没读完，等一下再点"); return; }
+  let n = 0, skip = 0;
+  apps.forEach(a => { if (a11yRisky(a)){ skip++; } else { a.a11y = true; n++; } });
+  renderApps();
+  toast("已勾选 " + n + " 个应用（排除有风险/正常弹窗多的 " + skip + " 个），点「保存跳过名单」生效");
+};
+const bac = $("#btnA11yClear");
+if (bac) bac.onclick = () => {
+  apps.forEach(a => { a.a11y = false; });
+  renderApps();
+  toast("已清空勾选，点「保存跳过名单」生效");
+};
+document.querySelectorAll("#a11ySpeedSeg button").forEach(b => {
+  b.onclick = () => {
+    const v = Number(b.dataset.speed);
+    state.a11y_speed = v;
+    document.querySelectorAll("#a11ySpeedSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+    act("set-a11y-speed " + v, "清理速度已保存", {key:"set-a11y-speed"});
+  };
+});
+const bck = $("#btnA11yClicks");
+if (bck) bck.onclick = async () => {
+  const box = $("#a11yClicks");
+  if (box.style.display !== "none"){ box.style.display = "none"; return; }
+  box.style.display = ""; box.textContent = "读取点击记录…";
+  try {
+    const r = await ctl("get-a11y-clicks");
+    const txt = r && r.clicks ? unb64(r.clicks).trim() : "";
+    if (!txt){ box.textContent = "还没有自动点击记录（名单为空或还没遇到广告时是空的）。"; return; }
+    box.textContent = txt.split("\n").slice(-20).map(l => {
+      const m = l.match(/^(\d+)\s+(\S+)\s+(\S+)$/);
+      if (!m) return l;
+      const d = new Date(Number(m[1]));
+      const hh = String(d.getHours()).padStart(2,"0"), mm = String(d.getMinutes()).padStart(2,"0"), ss = String(d.getSeconds()).padStart(2,"0");
+      return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」 " + m[3];
+    }).join("\n");
+  } catch(e){ box.textContent = "读取失败：" + (e.message || e); }
+};
 const ba=$("#btnA11ySettings"); if(ba) ba.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
 const bdr = $("#btnDeepRecommend");
 if (bdr) bdr.onclick = async () => {
@@ -3454,7 +3561,7 @@ $("#btnSaveCustom2").onclick = async (e) => {
   try { await saveCustomLines("批量规则已保存并生效"); }
   finally { setBtnBusy(btn, false); updateSaveButtons(); }
 };
-$("#goCustom").onclick = () => goPage("custom");
+const _gc=$("#goCustom"); if(_gc) _gc.onclick = () => goPage("custom");
 /* v2.9 自定义规则一键清空：二次确认防误删，清空后立即生效，失败回滚 */
 const CUSTOM_HEADER = "# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n";
 async function clearCustomRules(btn){
@@ -3509,12 +3616,20 @@ function renderLogView(text, truncated){
   let lines = String(text || "").split("\n");
   if (onlyBlocked) lines = lines.filter(l => /\bBLOCK\b/.test(l));
   if (kw) lines = lines.filter(l => l.toLowerCase().includes(kw));
-  view.textContent = (truncated ? "（日志较长，只显示最后 64KB，首行可能不完整）\n" : "") +
+  /* v3.16 设置页防卡：日志最多渲染最后 400 行，64KB 全文塞进
+     页面是滚动卡顿主因之一；复制仍是完整最后 64KB。 */
+  const total = lines.length;
+  if (total > 400) lines = lines.slice(total - 400);
+  view.textContent = (truncated ? "（日志较长，只取最后 64KB，首行可能不完整）\n" : "") +
+    (total > 400 ? "（共 " + total + " 行，只显示最后 400 行防卡顿；复制日志是完整的）\n" : "") +
     (lines.join("\n") || "（没有符合过滤条件的记录）");
 }
+let __logFilterTimer = null;
 document.addEventListener("input", e => {
-  if ((e.target.id === "logFilter" || e.target.id === "logOnlyBlocked") && __logText)
-    renderLogView(__logText, false);
+  if ((e.target.id === "logFilter" || e.target.id === "logOnlyBlocked") && __logText){
+    clearTimeout(__logFilterTimer);
+    __logFilterTimer = setTimeout(() => renderLogView(__logText, false), 150);
+  }
 });
 async function fetchLogText(){
   const r = await ctl("get-log");

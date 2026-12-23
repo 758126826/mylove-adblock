@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.15"
+ui_print "       My Love 去广告 v3.16"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -66,6 +66,7 @@ mp_ad=1
 deep_mode=0
 float_mark=0
 a11y_clean=0
+a11y_speed=2
 '
 fi
 [ -w "$DATA/config.conf" ] || install_fail "配置文件不可写"
@@ -90,6 +91,30 @@ ensure_key float_mark 0
 # v3.15 悬浮标记已取消：升级强制关，残留开机清理
 sed -i "s/^float_mark=.*/float_mark=0/" "$DATA/config.conf" 2>/dev/null
 ensure_key a11y_clean 0
+ensure_key a11y_speed 2
+# v3.16 广告清理名单默认空：新装不预选任何应用，用户勾选保存才生效。
+# 旧版已开着广告清理且没自定义过名单的，迁移旧内置 16 个保持原行为，
+# 不让升级后突然失效；想清空到选跳过应用点清空勾选并保存。
+if [ ! -f "$DATA/a11y_apps.txt" ] && grep -qE '^a11y_clean=1' "$DATA/config.conf" 2>/dev/null; then
+    write_or_fail "$DATA/a11y_apps.txt" 'com.coolapk.market
+com.tencent.mm
+com.tencent.mobileqq
+com.zhihu.android
+tv.danmaku.bili
+com.qiyi.video
+com.youku.phone
+com.taobao.taobao
+com.jingdong.app.mall
+com.xunmeng.pinduoduo
+com.ss.android.ugc.aweme
+com.smile.gifmaker
+com.netease.cloudmusic
+com.baidu.searchbox
+com.sina.weibo
+com.xiaomi.market
+'
+    ui_print "- 广告清理名单已迁移旧版内置名单，可在选跳过应用里改"
+fi
 # v3.7 Young 定版：默认风格泡泡便当。一次性迁移（标记文件），
 # 之后用户自己改的风格不再被覆盖。
 if [ ! -f "$DATA/.ui_bento_default_v36" ]; then

@@ -775,7 +775,7 @@ ensure_defaults_inner() {
     fresh=0
     if [ ! -f "$DATA/config.conf" ]; then
         fresh=1
-        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\nblock_doh=1\ntcp_strict=0\nautostart=1\ndeep_mode=0\nfloat_mark=0\na11y_clean=0\n' > "$DATA/config.conf"
+        printf 'scope=global\nblock_quic=1\nlog=0\nresponse=zero\nqueue=42137\nprofile=light\nupdate_network=wifi\nblock_dot=0\nblock_doh=1\ntcp_strict=0\nautostart=1\ndeep_mode=0\nfloat_mark=0\na11y_clean=0\na11y_speed=2\n' > "$DATA/config.conf"
     fi
     if [ -f "$MODDIR/seed_rules.txt" ]; then
         # v2.2：轻量云规则已同步过（有 manifest-light.state）就保留云版，
@@ -812,6 +812,7 @@ ensure_defaults_inner() {
     ensure_key deep_mode 0
     ensure_key float_mark 0
     ensure_key a11y_clean 0
+    ensure_key a11y_speed 2
     # v2.6 改名迁移：公众号去广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
     if ! grep -qE '^mp_ad=' "$DATA/config.conf" 2>/dev/null; then
         echo "mp_ad=$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" >> "$DATA/config.conf"
@@ -1224,7 +1225,7 @@ status_fields() {
     for f in "$DATA/config.conf" "$DATA/runtime.state" \
              "$DATA/rules_stats_light.txt" "$DATA/rules_stats.txt" \
              "$DATA/manifest-light.state" "$DATA/manifest.state" \
-             "$MODDIR/module.prop" "$DATA/allow_apps.txt" \
+             "$MODDIR/module.prop" "$DATA/allow_apps.txt" "$DATA/a11y_apps.txt" \
              "$DATA/block_apps.txt" "$DATA/deep_apps.txt" \
              "$DATA/sync_status_light.txt" "$DATA/sync_status_full.txt" \
              "$DATA/sync_status.txt"; do
@@ -1249,12 +1250,13 @@ status_fields() {
         FILENAME ~ /allow_apps\.txt$/ { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) na++; next }
         FILENAME ~ /block_apps\.txt$/ { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) nb++; next }
         FILENAME ~ /deep_apps\.txt$/ { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) nd++; next }
+        FILENAME ~ /a11y_apps\.txt$/ { if ($0 ~ /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/) nskip++; next }
         {
             eq = index($0, "="); if (!eq) next
             key = substr($0, 1, eq - 1); v = substr($0, eq + 1)
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
             if (FILENAME ~ /config\.conf$/) {
-                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|deep_mode|float_mark|a11y_clean|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|ui_wall|mp_ad|tencent_ad|wechat_ad|queue)$/)
+                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|deep_mode|float_mark|a11y_clean|a11y_speed|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|ui_wall|mp_ad|tencent_ad|wechat_ad|queue)$/)
                     put("cfg_" key, v)
             } else if (FILENAME ~ /runtime\.state$/) {
                 if (key ~ /^(pid|black|white|queries|blocked|allowed|errors|enobufs|verdict_errors|forge_ok|forge4|forge6|load_error|top|queue|started|deep_mode|deep_blocked|sni_blocked|cname_blocked|doh_ip_blocked|reload_seq)$/)
@@ -1282,7 +1284,7 @@ status_fields() {
         }
         END {
             for (k in val) { printf "%s=%s%s%s", k, q, val[k], q; print "" }
-            printf "allow_count=%d\nblock_count=%d\ndeep_count=%d\n", na + 0, nb + 0, nd + 0
+            printf "allow_count=%d\nblock_count=%d\ndeep_count=%d\na11y_count=%d\n", na + 0, nb + 0, nd + 0, nskip + 0
         }' $files 2>/dev/null
 }
 num_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
@@ -1311,7 +1313,7 @@ cmd_status() {
     cfg_wechat_ad=""; rt_black=""; rt_white=""; rt_queries=""; rt_blocked=""
     rt_allowed=""; rt_errors=""; rt_enobufs=""; rt_verdict_errors=""
     rt_forge_ok=""; rt_forge4=""; rt_forge6=""; rt_load_error=""; rt_top=""; rt_pid=""
-    rt_deep_mode=""; rt_deep_blocked=""; rt_sni_blocked=""; rt_queue=""; cfg_float_mark=""; cfg_a11y_clean=""
+    rt_deep_mode=""; rt_deep_blocked=""; rt_sni_blocked=""; rt_queue=""; cfg_float_mark=""; cfg_a11y_clean=""; cfg_a11y_speed=""; a11y_count=0
     rt_cname_blocked=""; rt_doh_ip_blocked=""; deep_count=0
     sl_updated=""; sl_package_bytes=""; sf_updated=""; sf_package_bytes=""
     ml_version=""; mf_version=""; prop_version=""; allow_count=0; block_count=0
@@ -1449,7 +1451,7 @@ cmd_status() {
     fi
     prev_avail=false; prev_available && prev_avail=true
     rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"boot_ready_sec":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"boot_ready_sec":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
@@ -1471,7 +1473,8 @@ cmd_status() {
         "$(num_or "$rt_deep_blocked" 0)" "$(num_or "$rt_sni_blocked" 0)" \
         "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)" \
         0 false \
-        "$(bool_or "$cfg_a11y_clean" 0)" "$(a11y_running)" "$(boot_ready_sec)"
+        "$(bool_or "$cfg_a11y_clean" 0)" "$(a11y_running)" "$(num_or "$a11y_count" 0)" \
+        "$(case "$cfg_a11y_speed" in 0|1|2) echo "$cfg_a11y_speed" ;; *) echo 2 ;; esac)" "$(boot_ready_sec)"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -1723,12 +1726,12 @@ a11y_running() {
 a11y_install() {
     [ -f "$MODDIR/adclean.apk" ] || return 1
     command -v pm >/dev/null 2>&1 || return 1
-    # 已装且版本不旧才跳过（v3.15 小应用已删悬浮加窗代码，
+    # 已装且版本不旧才跳过（# v3.16 小应用名单默认空/速度档/浏览器弹窗，
     # 旧版装着不升级按钮残留还在）
     vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
         | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
     case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
-    [ "$vc" -ge 315 ] && return 0
+    [ "$vc" -ge 316 ] && return 0
     pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1
     pm path "$A11Y_PKG" >/dev/null 2>&1
 }
@@ -2216,7 +2219,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-a11y-clicks|get-wallpaper) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -2368,9 +2371,24 @@ case "$1" in
     mark-block) cmd_mark_block "$2" ;;
     get-a11y-apps)
         ensure_defaults
+        # v3.16 原始名单为空：没保存过=空；保存过（哪怕清空）以文件为准
         if [ -f "$DATA/a11y_apps.txt" ]; then
-            printf '{"ok":true,"apps":"%s"}\n' "$(base64 < "$DATA/a11y_apps.txt" | tr -d '\n')"
-        else echo '{"ok":true,"apps":""}'; fi
+            printf '{"ok":true,"custom":true,"apps":"%s"}\n' "$(base64 < "$DATA/a11y_apps.txt" | tr -d '\n')"
+        else echo '{"ok":true,"custom":false,"apps":""}'; fi
+        ;;
+    get-a11y-clicks)
+        ensure_defaults
+        if [ -f "$FLOAT_DIR/a11y_clicks.txt" ]; then
+            printf '{"ok":true,"clicks":"%s"}\n' "$(tail -c 4096 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')"
+        else echo '{"ok":true,"clicks":""}'; fi
+        ;;
+    set-a11y-speed)
+        case "$2" in 0|1|2)
+            ensure_defaults; cfg_set a11y_speed "$2"
+            command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$2" >/dev/null 2>&1
+            echo '{"ok":true}' ;;
+        *) echo '{"ok":false,"error":"速度档只能是 0/1/2"}'; exit 1 ;;
+        esac
         ;;
     set-a11y-apps)
         ensure_defaults
@@ -2398,6 +2416,10 @@ case "$1" in
         case "$2" in
             1) ensure_defaults; cfg_set a11y_clean 1
                command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_clean 1 >/dev/null 2>&1
+               command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$(cfg_enum a11y_speed 2 0 1 2)" >/dev/null 2>&1
+               mkdir -p "$FLOAT_DIR" 2>/dev/null; chmod 777 "$FLOAT_DIR" 2>/dev/null
+               if [ -f "$DATA/a11y_apps.txt" ]; then cp "$DATA/a11y_apps.txt" "$FLOAT_DIR/a11y_apps.txt" 2>/dev/null; chmod 666 "$FLOAT_DIR/a11y_apps.txt" 2>/dev/null
+               else : > "$FLOAT_DIR/a11y_apps.txt" 2>/dev/null; chmod 666 "$FLOAT_DIR/a11y_apps.txt" 2>/dev/null; fi
                if a11y_enable; then echo '{"ok":true}'
                else echo '{"ok":true,"saved":true,"warning":"已保存，但广告清理没能启用（小应用安装或系统无障碍名单写入失败）；可到系统设置→无障碍里手动打开「My Love 广告清理」"}'; fi ;;
             0) ensure_defaults; cfg_set a11y_clean 0
