@@ -1867,10 +1867,10 @@ a11y_autoblock_process() {
             case "$h" in *.*) h=${h#*.} ;; *) break ;; esac
         done
         [ "$skip" = "1" ] && continue
-        printf '# 来源：自动点跳过/关闭判定广告拦截（点%s，%s）拦错在点击记录恢复\n%s\n' "$what" "$pkg" "$dom" >> "$DATA/custom_rules.txt" || continue
+        printf '# 来源：自动点跳过/关闭判定广告拦截（点%s）拦错在点击记录恢复\n%s\n' "$what" "$dom" >> "$DATA/custom_rules.txt" || continue
         printf '%s|%s|%s|%s\n' "$dom" "$pkg" "$ts" "$what" >> "$DATA/a11y_autoblock.txt"
         added=$((added + 1))
-        elog "点${what}自动判定广告加入拦截：$dom（$pkg，拦错可在点击记录恢复）"
+        elog "点${what}自动判定广告加入拦截：$dom（拦错可在点击记录恢复）"
     done <<EOF
 $(tail -n 100 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
 EOF

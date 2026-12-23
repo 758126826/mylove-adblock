@@ -232,6 +232,10 @@ public class AdCleanService extends AccessibilityService {
             } catch (Throwable ignored) { }
         }
         if (bestRoot != null) {
+            // v3.21 补扫发现前台换成名单应用也算刚开启：刷新启动页
+            // 计时（旧版只靠窗口事件，事件漏了/服务后连上时
+            // lastWindowMs 是旧值，启动页超 15 秒新鲜窗口不点跳过）
+            if (!bestPkg.equals(foregroundPkg)) lastWindowMs = now0();
             foregroundPkg = bestPkg;
             try { scan(bestRoot, bestPkg, System.currentTimeMillis()); }
             catch (Throwable ignored) { }
@@ -330,12 +334,19 @@ public class AdCleanService extends AccessibilityService {
         if (!cleanEnabled()) return;
         try {
             AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root == null) return;
-            try {
-                CharSequence rp = root.getPackageName();
-                if (rp != null && pkg.equals(rp.toString()))
-                    scan(root, pkg, System.currentTimeMillis());
-            } finally { root.recycle(); }
+            boolean hit = false;
+            if (root != null) {
+                try {
+                    CharSequence rp = root.getPackageName();
+                    if (rp != null && pkg.equals(rp.toString())) {
+                        hit = true;
+                        scan(root, pkg, System.currentTimeMillis());
+                    }
+                } finally { root.recycle(); }
+            }
+            // v3.21 启动页常在独立窗口，活动窗口不是该应用时旧版
+            // 补扫直接放弃、要等轮询；现回退扫全部实际窗口
+            if (!hit) pollScanOnce(targets());
         } catch (Throwable t) { Log.w(TAG, "补扫失败（忽略）: " + t); }
     }
 
@@ -344,7 +355,12 @@ public class AdCleanService extends AccessibilityService {
         ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
         q.add(root);
         AccessibilityNodeInfo skipNode = null;
+        // v3.21 跳过候选收多个：启动页常有隐藏/未布局的占位跳过
+        // 节点，旧版只认第一个，点不动就整轮放弃真按钮
+        java.util.List<AccessibilityNodeInfo> skipNodes =
+                new java.util.ArrayList<>();
         AccessibilityNodeInfo dislikeNode = null;
+        AccessibilityNodeInfo promptNode = null;
         java.util.List<Rect> adLabels = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
         java.util.List<Rect> closeRects = new java.util.ArrayList<>();
@@ -369,16 +385,27 @@ public class AdCleanService extends AccessibilityService {
             String desc = str(n.getContentDescription());
             String label = !text.isEmpty() ? text : desc;
 
-            if (skipNode == null && isSkip(label)) {
-                skipNode = n;
+            if ((isSkip(label) || isSkip(desc)) && skipNodes.size() < 6) {
+                skipNodes.add(n);
+                if (skipNode == null) skipNode = n;
                 // v3.18 0 延迟：启动页时段一找到跳过就点，
-                // 不等整页节点扫完（长页面旧版要多等一轮 BFS）
-                if (freshEarly && !triedEarlySkip) {
+                // 不等整页节点扫完（长页面旧版要多等一轮 BFS）；
+                // v3.21 每个候选都试，隐藏占位点不动不挡真按钮
+                if (freshEarly && n.isVisibleToUser()) {
                     triedEarlySkip = true;
-                    if (clickNode(skipNode, pkg, "跳过", now)) return;
+                    if (clickNode(n, pkg, "跳过", now)) return;
                 }
             }
             if (dislikeNode == null && isDislike(label)) dislikeNode = n;
+            // v3.21 评论区关广告后常弹提示（已减少此类广告/知道了），
+            // 收集提示关闭按钮，刚点过广告才点它（见下方）
+            if (promptNode == null && isPromptDismiss(label)
+                    && n.isVisibleToUser()) {
+                Rect pr = new Rect(); n.getBoundsInScreen(pr);
+                if (pr.width() > 0 && pr.width() <= 420
+                        && pr.height() > 0 && pr.height() <= 220)
+                    promptNode = n;
+            }
             if (isAdLabel(label)) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
@@ -387,11 +414,13 @@ public class AdCleanService extends AccessibilityService {
             String vid = n.getViewIdResourceName();
             boolean idClose = vid != null && (vid.contains("tt_splash_skip")
                 || vid.contains("splash_skip") || vid.contains("skip_btn"));
-            if (idClose && skipNode == null) {
-                skipNode = n;
-                if (freshEarly && !triedEarlySkip) {
+            if (idClose && skipNodes.size() < 6
+                    && !skipNodes.contains(n)) {
+                skipNodes.add(n);
+                if (skipNode == null) skipNode = n;
+                if (freshEarly && n.isVisibleToUser()) {
                     triedEarlySkip = true;
-                    if (clickNode(skipNode, pkg, "跳过", now)) return;
+                    if (clickNode(n, pkg, "跳过", now)) return;
                 }
             }
             boolean sdkId = vid != null && (vid.contains("ad_close")
@@ -459,17 +488,33 @@ public class AdCleanService extends AccessibilityService {
         // 右上角小「跳过」（启动页典型位置）也算广告嫌疑可点；
         // 页面中间/大块的跳过仍不碰，防误点正常功能。
         boolean cornerSkip = false;
-        if (skipNode != null && rootRect.width() > 0 && rootRect.height() > 0) {
-            Rect sr = new Rect(); skipNode.getBoundsInScreen(sr);
-            cornerSkip = sr.width() > 0 && sr.width() <= 320
-                    && sr.height() > 0 && sr.height() <= 200
-                    && sr.centerX() > rootRect.left + rootRect.width() * 2 / 3
-                    && sr.centerY() < rootRect.top + rootRect.height() / 4;
+        for (AccessibilityNodeInfo sn : skipNodes) {
+            if (rootRect.width() <= 0 || rootRect.height() <= 0) break;
+            Rect sr = new Rect(); sn.getBoundsInScreen(sr);
+            // v3.21 角落跳过放宽：右上/右下小胶囊都算启动页典型
+            // 位置（不少启动页跳过在右下角，旧版只认右上漏点）
+            if (sr.width() > 0 && sr.width() <= 420
+                    && sr.height() > 0 && sr.height() <= 220
+                    && sr.centerX() > rootRect.left + rootRect.width() * 3 / 5
+                    && (sr.centerY() < rootRect.top + rootRect.height() / 3
+                        || sr.centerY() > rootRect.top
+                            + rootRect.height() * 3 / 4)) {
+                cornerSkip = true; break;
+            }
         }
-        if (skipNode != null && (freshWindow || !adLabels.isEmpty() || cornerSkip)
-                && clickNode(skipNode, pkg, "跳过", now)) return;
+        if (freshWindow || !adLabels.isEmpty() || cornerSkip) {
+            for (AccessibilityNodeInfo sn : skipNodes)
+                if (sn.isVisibleToUser()
+                        && clickNode(sn, pkg, "跳过", now)) return;
+        }
         // 2) 关广告菜单已弹出：点不感兴趣
         if (dislikeNode != null && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
+        // 2b) v3.21 评论去广告后提示：刚点过跳过/关闭/不感兴趣
+        // 10 秒内出现的「知道了」类提示按钮一并点掉，提示不挡
+        // 页面；平时正常弹窗的知道了不碰（没刚点过广告不触发）
+        if (promptNode != null && lastClickMs > 0
+                && now - lastClickMs < 10000
+                && clickNode(promptNode, pkg, "关闭提示", now)) return;
         // 3) 广告卡：有「广告」标记且附近有小关闭按钮才点关闭，
         //    没有广告标记绝不乱点页面上的关闭按钮。
         // v3.11: 多张广告卡取离广告标记最近的关闭按钮
@@ -544,8 +589,10 @@ public class AdCleanService extends AccessibilityService {
         // 限速：同一按钮 2.5 秒内不重复点；每分钟最多 20 次
         Rect r = new Rect();
         n.getBoundsInScreen(r);
-        if (r.width() <= 0 || r.height() <= 0 || r.width() > 500 || r.height() > 300)
-            return false; // 大块区域不点，防误触
+        // 大块区域不点防误触；跳过胶囊带倒计时常更宽，单独放宽
+        int maxW = "跳过".equals(what) ? 640 : 500;
+        if (r.width() <= 0 || r.height() <= 0 || r.width() > maxW || r.height() > 300)
+            return false;
         String sig = pkg + "|" + what + "|" + r.centerX() + "," + r.centerY();
         if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs()) return false;
         if (now - minuteStartMs > 60000) {
@@ -581,7 +628,7 @@ public class AdCleanService extends AccessibilityService {
                     lastSig = sig;
                     lastClickMs = now;
                     clicksThisMinute++;
-                    Log.i(TAG, "已点" + what + "（" + pkg + "）"); recordClick(what, pkg);
+                    Log.i(TAG, "已点" + what); recordClick(what, pkg);
                     scheduleRescans(pkg, speed() == 2 ? 80 : 250, speed() == 2 ? 300 : 700);
                     return true;
                 }
@@ -593,7 +640,7 @@ public class AdCleanService extends AccessibilityService {
         if (!tapAt(r.centerX(), r.centerY())) { retryLater(pkg, sig); return false; }
         if (true) {
             lastSig = sig; lastClickMs = now; clicksThisMinute++;
-            Log.i(TAG, "已手势点" + what + "（" + pkg + "）"); recordClick(what, pkg);
+            Log.i(TAG, "已手势点" + what); recordClick(what, pkg);
             scheduleRescans(pkg, speed() == 2 ? 80 : 250, speed() == 2 ? 300 : 700);
             return true;
         }
@@ -613,7 +660,7 @@ public class AdCleanService extends AccessibilityService {
         try {
             Path path = new Path(); path.moveTo(x, y);
             GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 10))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 30))
                 .build();
             return dispatchGesture(g, null, null);
         } catch (Throwable t) { return false; }
@@ -645,10 +692,24 @@ public class AdCleanService extends AccessibilityService {
         if (s.isEmpty() || s.length() > 14 || never(s)) return false;
         String t = norm(s).replaceAll("[0-9秒sS]", "");
         String low = norm(s).toLowerCase();
+        // v3.21 补倒计时文案：「3秒后跳过」「倒计时3秒跳过」旧版认不出
         return t.equals("跳过") || t.equals("跳过广告") || t.equals("点击跳过")
                 || t.equals("点击跳过广告") || t.equals("跳过此广告")
+                || t.equals("后跳过") || t.equals("秒后跳过")
+                || t.equals("倒计时跳过") || t.equals("倒计时后跳过")
+                || t.equals("跳过倒计时")
                 || low.equals("skip") || low.equals("skipad")
                 || low.equals("skipads") || low.matches("skip[0-9]*");
+    }
+
+    // v3.21 关广告后提示的关闭文案（只在刚点过广告时点，见 scan）
+    static boolean isPromptDismiss(String s) {
+        if (s.isEmpty() || s.length() > 10 || never(s)) return false;
+        String t = norm(s);
+        return t.equals("知道了") || t.equals("我知道了")
+                || t.equals("好的") || t.equals("了解了")
+                || t.equals("关闭提示") || t.equals("不再提示")
+                || t.equalsIgnoreCase("gotit") || t.equalsIgnoreCase("ok");
     }
 
     // 不感兴趣菜单项

@@ -881,6 +881,16 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   animation:cardSheen 7s ease-in-out infinite}
 :root[data-style="glass"] .choices .choice:before{background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),rgba(186,240,253,.30),transparent)}
 @media (prefers-reduced-motion:reduce){.choices .choice:before{animation:none!important}}
+/* v3.21 守护卡片动态：除机甲/报纸/终端/拟物外，其余风格守护卡与
+   规则强度/拦截配置卡同款 7 秒流光（玻璃已有水晶流光不重复叠加，
+   按键不加）。内容抬到流光之上不盖字；减动效自动停。 */
+:root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="aurora"],[data-style="bento"]) .hero{position:relative;overflow:hidden}
+:root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="aurora"],[data-style="bento"]) .hero>*{position:relative;z-index:1}
+:root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="aurora"],[data-style="bento"]) .hero:after{
+  content:"";position:absolute;top:0;bottom:0;left:0;width:45%;pointer-events:none;z-index:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.34),rgba(186,240,253,.20),transparent);
+  animation:cardSheen 7s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){:root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="aurora"],[data-style="bento"]) .hero:after{animation:none!important}}
 /* 设置页卡顿根因：玻璃风每张卡/按钮/输入框都 backdrop-blur，
    长页滚动逐帧重算模糊。设置页只保留卡片一层模糊并降半径，
    卡内小件不再叠模糊；离屏卡片 content-visibility 跳过渲染。 */
@@ -3198,7 +3208,7 @@ if (bck) bck.onclick = async () => {
       if (!m) return l;
       const d = new Date(Number(m[1]));
       const hh = String(d.getHours()).padStart(2,"0"), mm = String(d.getMinutes()).padStart(2,"0"), ss = String(d.getSeconds()).padStart(2,"0");
-      return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」 " + m[3];
+      return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」";
     }).join("\n") : "");
     if (auto){
       const head = document.createElement("div");
@@ -3210,7 +3220,7 @@ if (bck) bck.onclick = async () => {
         const row = document.createElement("div");
         row.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:6px";
         const lab = document.createElement("span"); lab.style.flex = "1";
-        lab.textContent = parts[0] + (parts[3] ? " · 点" + parts[3] : "") + (parts[1] ? " · " + parts[1] : "");
+        lab.textContent = parts[0] + (parts[3] ? " · 点" + parts[3] : "");
         const btn = document.createElement("button"); btn.textContent = "恢复";
         btn.setAttribute("aria-label", "恢复自动拦截 " + parts[0]);
         btn.onclick = async () => {
@@ -3850,7 +3860,8 @@ async function loadDiag(){
     lines.push("--- engine.log（引擎）---");
     lines.push(dec(d.engine_log));
     lines.push("--- a11y_clicks（自动点跳过/关闭记录）---");
-    lines.push(dec(d.float_log) || "（无）");
+    lines.push((dec(d.float_log) || "（无）").split("\n").map(l =>
+      l.replace(/^(\d+\s+\S+)\s+\S+$/, "$1")).join("\n"));
   } catch(e){
     lines.push("ctl diag 失败：" + (e.message || e));
   }

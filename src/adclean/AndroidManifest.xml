@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mylove.adclean"
-    android:versionCode="319"
+    android:versionCode="321"
     android:versionName="3.19">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <application
