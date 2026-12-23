@@ -166,7 +166,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.18' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.19' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -621,7 +621,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.18' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.19' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -851,14 +851,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.18' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=41' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.19' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=42' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.18/versionCode 41、签名注释、无原作者标识"
+ok "v3.19/versionCode 42、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -867,8 +867,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.18' and d['versionCode']==41, d
-assert d['zipUrl'].startswith('https://') and 'v3.18' in d['zipUrl'], d
+assert d['version']=='v3.19' and d['versionCode']==42, d
+assert d['zipUrl'].startswith('https://') and 'v3.19' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -880,7 +880,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.18 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.19 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -963,7 +963,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.18' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.19' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -1639,7 +1639,7 @@ grep -q 'foregroundPoll' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanServi
 grep -q 'iconNodes' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean icon close"
 grep -q 'seen < 1600' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean bfs cap"
 grep -q 'notificationTimeout="0"' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean notif timeout"
-grep -q 'versionCode="318"' "$ROOT/src/adclean/AndroidManifest.xml" || fail "adclean vc 318"
+grep -q 'versionCode="319"' "$ROOT/src/adclean/AndroidManifest.xml" || fail "adclean vc 319"
 grep -q 'a11ySpeedSeg' "$ROOT/module/webroot/index.html" || fail "webui speed seg"
 grep -q '.seg button.on{background:linear-gradient' "$ROOT/module/webroot/index.html" || fail "webui seg rounded on"
 grep -q '关掉再打开一次' "$ROOT/module/webroot/index.html" || fail "webui a11y reopen hint"
@@ -1681,6 +1681,27 @@ out=$(ML_FLOAT_DIR="$T/float" ML_PACKAGES_LIST="$T/packages_ab.list" timeout 10 
 pycheck "$out" "d['ok']==True"
 if grep -qx 'pangolin-sdk-toutiao.com' "$DATA/custom_rules.txt"; then fail "autoblock unblock removes rule"; fi
 ok "v3.18 点关闭自动判定拦截/正常不拦/拦错恢复"
+# v3.19 下拉遮挡/浏览器补扫实际窗口/自动判定立刻处理
+grep -q 'content-visibility:visible;overflow:visible' "$ROOT/module/webroot/index.html" || fail "webui menu unclip"
+grep -q 'menu.style.maxHeight' "$ROOT/module/webroot/index.html" || fail "webui menu fit height"
+grep -q 'pollScanOnce' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean poll actual windows"
+grep -q 'flagRetrieveInteractiveWindows' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean windows flag"
+grep -q 'armForegroundPoll();' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean poll resident"
+# 浏览器弹窗：同域名网站本身不拦、独立广告域名才拦；get-custom 立刻处理
+mkdir -p "$T/float2"
+printf 'mark.via 10400 0 /data/x via\n' > "$T/packages_via.list"
+now_s=$(date +%s); click_ms=$((now_s * 1000))
+printf '%s 关闭弹窗广告 mark.via\n' $((click_ms + 500)) > "$T/float2/a11y_clicks.txt"
+printf '%s ALLOW www.example-video.com uid=10400\n%s ALLOW cdn.example-video.com uid=10400\n' $((now_s-30)) $((now_s-20)) > "$DATA/dns.log"
+out=$(ML_FLOAT_DIR="$T/float2" ML_PACKAGES_LIST="$T/packages_via.list" timeout 10 sh "$MOD/ctl.sh" get-custom)
+if grep -qx 'www.example-video.com' "$DATA/custom_rules.txt"; then fail "autoblock must not block site itself"; fi
+# 水位未越过未处理点击：补上广告域名后重试应加入
+printf '%s ALLOW ads.doubleclick.net uid=1000\n' $((now_s-10)) >> "$DATA/dns.log"
+out=$(ML_FLOAT_DIR="$T/float2" ML_PACKAGES_LIST="$T/packages_via.list" timeout 10 sh "$MOD/ctl.sh" get-custom)
+grep -qx 'ads.doubleclick.net' "$DATA/custom_rules.txt" || fail "autoblock retry after candidate appears"
+out=$(ML_FLOAT_DIR="$T/float2" ML_PACKAGES_LIST="$T/packages_via.list" timeout 10 sh "$MOD/ctl.sh" a11y-auto-unblock ads.doubleclick.net)
+if grep -qx 'ads.doubleclick.net' "$DATA/custom_rules.txt"; then fail "autoblock browser unblock"; fi
+ok "v3.19 下拉不遮挡/补扫看实际窗口/自动判定立刻处理且不拦网站本身"
 # v3.14 壁纸存取 + 透明度配置 + 跳过选应用/勾选排前/三档标注文案
 jpg=$(python3 -c "import base64;print(base64.b64encode(b'\\xff\\xd8\\xff\\xe0'+b'x'*200).decode())")
 out=$(timeout 10 sh "$MOD/ctl.sh" set-wallpaper "$jpg") || fail set-wallpaper

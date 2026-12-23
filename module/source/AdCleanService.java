@@ -16,6 +16,7 @@ import android.graphics.Rect;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
 
@@ -86,19 +87,8 @@ public class AdCleanService extends AccessibilityService {
         Log.i(TAG, "广告清理已启用（只处理用户勾选名单，原始为空）");
         ui.removeCallbacks(heartbeat);
         ui.post(heartbeat);
-        // v3.18 浏览器已在前台时服务才启用/名单才保存：旧版没有
-        // 窗口事件就不启动轮询，弹窗要滑动才关；连接时主动认前台
-        try {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root != null) {
-                CharSequence rp = root.getPackageName();
-                if (rp != null) {
-                    foregroundPkg = rp.toString();
-                    armForegroundPoll(foregroundPkg);
-                }
-                root.recycle();
-            }
-        } catch (Throwable ignored) { }
+        // v3.19 补扫常驻启动：不依赖窗口事件认前台（见 foregroundPoll）
+        armForegroundPoll();
     }
 
     @Override
@@ -184,25 +174,72 @@ public class AdCleanService extends AccessibilityService {
     private String foregroundPkg = "";
     private long lastWindowMs = 0;
     private long now0() { return System.currentTimeMillis(); }
-    // v3.18 前台常驻补扫：名单应用在前台就定时补扫，不操作也关
-    // （旧版只靠事件，广告不动就一直挂着，要滑动才关）。浏览器
-    // 极速 250ms、其它名单应用极速 600ms，切走即停省电；条件
-    // 暂时不满足（名单刚保存/开关刚开）也保持存活立刻生效。
+    // v3.19 前台常驻补扫重写（浏览器弹窗滑动才关真根因）：
+    // v3.18 靠 foregroundPkg 记忆判断扫哪个应用，但输入法/悬浮窗/
+    // 分屏等窗口事件会把记忆覆盖成非名单应用，轮询随即空转，
+    // 弹窗不动不关、滑动产生内容事件才关。现每轮直接看实际窗口：
+    // 活动窗口+全部交互窗口里找名单应用（浏览器优先），找到就扫，
+    // 不靠记忆；服务一连接就常驻，名单为空/开关关时 5 秒一查省电，
+    // 名单应用在前台才高频（浏览器极速 250ms、其它 600ms）。
     private final Runnable foregroundPoll = new Runnable() {
         @Override public void run() {
-            if (foregroundPkg.isEmpty()) return;
-            boolean active = targets().contains(foregroundPkg) && cleanEnabled();
-            if (active) rescan(foregroundPkg);
-            long delay = !active ? 2000
-                    : BROWSERS.contains(foregroundPkg)
-                        ? (speed() == 2 ? 250 : speed() == 1 ? 400 : 800)
-                        : (speed() == 2 ? 600 : speed() == 1 ? 900 : 1500);
+            long delay = 5000;
+            try {
+                Set<String> tg = targets();
+                if (!tg.isEmpty() && cleanEnabled()) {
+                    String hit = pollScanOnce(tg);
+                    delay = hit == null ? 2000
+                            : BROWSERS.contains(hit)
+                                ? (speed() == 2 ? 250 : speed() == 1 ? 400 : 800)
+                                : (speed() == 2 ? 600 : speed() == 1 ? 900 : 1500);
+                }
+            } catch (Throwable ignored) { }
             ui.postDelayed(this, delay);
         }
     };
-    private void armForegroundPoll(String pkg) {
+    private void armForegroundPoll() {
         ui.removeCallbacks(foregroundPoll);
-        if (!pkg.isEmpty()) ui.post(foregroundPoll);
+        ui.post(foregroundPoll);
+    }
+    // 扫一轮实际窗口，返回命中的名单包名（没命中 null）。
+    // 输入法/系统界面窗口跳过，继续找其后面的名单应用窗口。
+    private String pollScanOnce(Set<String> tg) {
+        AccessibilityNodeInfo bestRoot = null;
+        String bestPkg = null;
+        java.util.List<AccessibilityNodeInfo> roots =
+                new java.util.ArrayList<>();
+        try {
+            AccessibilityNodeInfo active = getRootInActiveWindow();
+            if (active != null) roots.add(active);
+            java.util.List<AccessibilityWindowInfo> wins = getWindows();
+            if (wins != null) for (AccessibilityWindowInfo w : wins) {
+                try {
+                    AccessibilityNodeInfo r = w.getRoot();
+                    if (r != null) roots.add(r);
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
+        for (AccessibilityNodeInfo r : roots) {
+            try {
+                CharSequence rp = r.getPackageName();
+                String p = rp == null ? "" : rp.toString();
+                if (tg.contains(p)
+                        && (bestPkg == null
+                            || (BROWSERS.contains(p)
+                                && !BROWSERS.contains(bestPkg)))) {
+                    bestRoot = r; bestPkg = p;
+                }
+            } catch (Throwable ignored) { }
+        }
+        if (bestRoot != null) {
+            foregroundPkg = bestPkg;
+            try { scan(bestRoot, bestPkg, System.currentTimeMillis()); }
+            catch (Throwable ignored) { }
+        }
+        for (AccessibilityNodeInfo r : roots) {
+            try { r.recycle(); } catch (Throwable ignored) { }
+        }
+        return bestPkg;
     }
     // 点掉一张后立刻补扫：连着的下一张广告不用等新事件
     private Runnable pendingRescan;
@@ -222,16 +259,14 @@ public class AdCleanService extends AccessibilityService {
         try {
             if (event == null || event.getPackageName() == null) return;
             String pkg = event.getPackageName().toString();
-            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                    && !pkg.equals("com.android.systemui")) {
-                // v3.18 状态栏/通知等系统窗口事件旧版会覆盖前台包名并
-                // 掐断浏览器轮询，弹窗又要滑动才关；系统界面不算切应用
-                foregroundPkg = pkg;
-                lastWindowMs = now0();
-                armForegroundPoll(pkg);
-            }
             if (!cleanEnabled()) return;
             if (!targets().contains(pkg)) return;
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                // v3.19 只认名单应用的窗口事件：输入法/系统界面/悬浮窗
+                // 事件不再覆盖前台记录与启动页计时（旧版覆盖后补扫空转）
+                foregroundPkg = pkg;
+                lastWindowMs = now0();
+            }
             long now = System.currentTimeMillis();
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 // 启动页跳过按钮常延迟出现且不再发事件：按速度档补扫，
@@ -379,6 +414,11 @@ public class AdCleanService extends AccessibilityService {
                             && r.centerX() > rootRect.left + rootRect.width() * 3 / 4
                             && r.centerY() > rootRect.top + rootRect.height() * 2 / 5) {
                         browserClose = n;
+                        // v3.19 网页节点多，弹窗叉常排在 BFS 后面被
+                        // 1600 上限截掉；带关闭字样的右侧小叉一找到
+                        // 就点，不等整页扫完（位置/大小校验已做）
+                        if (clickNode(browserClose, pkg, "关闭弹窗广告", now))
+                            return;
                     }
                 }
             }

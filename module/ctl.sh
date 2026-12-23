@@ -1293,6 +1293,7 @@ num_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
 bool_or() { case "$1" in 0|1) echo "$1" ;; *) echo "$2" ;; esac; }
 cmd_status() {
     ensure_defaults
+    a11y_autoblock_process
     kill_legacy_watchdog
     pid=$(daemon_pid)
     running=false; [ -n "$pid" ] && running=true
@@ -1803,19 +1804,26 @@ a11y_pkg_uid() { # pkg -> uid
     [ -f "$PACKAGES_LIST" ] || return 0
     awk -v p="$1" '$1==p {print $2; exit}' "$PACKAGES_LIST" 2>/dev/null
 }
-a11y_autoblock_candidate() { # click_sec uid -> domain
+a11y_autoblock_candidate() { # click_sec uid minscore -> domain
+    # v3.19 uid 兜底：不少应用 DNS 由系统解析器代查，日志 uid
+    # 不是应用本身，按应用 uid 找不到时放宽到全部 uid，但只认
+    # 广告特征域名（sc=2），防把别的应用域名误拦。
+    # minscore：浏览器弹窗传 2（只拦独立广告域名，绝不拦网站
+    # 本身）；应用跳过/关闭传 1（可疑也判定广告，拦错可恢复）。
     tail -c 262144 "$DATA/dns.log" 2>/dev/null | awk \
-      -v click="$1" -v uid="$2" '
+      -v click="$1" -v uid="$2" -v minsc="${3:-1}" '
       $2=="ALLOW" && $1 ~ /^[0-9]+$/ {
         ts=$1+0; if (ts < click-180 || ts > click+10) next
-        u=$4; sub(/^uid=/,"",u); if (u != uid) next
+        u=$4; sub(/^uid=/,"",u); own=(u == uid)
         d=tolower($3); sub(/\.$/,"",d)
         if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) next
         if (d ~ /(snssdk|zijieapi|pangolin|anythink|topon|sigmob|mintegral|gromore|oceanengine|ksad|mobads|umeng|tanx|alimama|mmstat|cnzz|talkingdata|growingio|sensorsdata|doubleclick|googlesyndication|googleadservices|admob|inmobi|applovin|vungle|chartboost|ironsource|adcolony|unityads|tapjoy|fyber|startapp|mobvista|smaato|pubmatic|openx|criteo|taboola|outbrain|mgid|adroll|scorecardresearch|doubleverify|moatads|adsafeprotected|tradplus|leadbolt|airpush|doh\.pub|dot\.pub)/) sc=2
         else if (d ~ /(^|[.-])(ad|ads|adx|adservice|adlog|adstat|adcdn|adimg|adpush|adclick|admaster|adview|adsdk|adnetwork|track|tracking|analytics|gdt|pgdt|union|promo|banner|splash|dsp|ssp|rtb|cpro|eclick)([.-]|$)/) sc=2
         else if (d ~ /(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|alipay|tenpay|unionpay|google\.com|googleapis|googleusercontent|gstatic|youtube|ytimg|ggpht|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|jd\.com|pinduoduo|meituan|amap|baidu\.com|bilibili|hdslb|zhihu|weibo|coolapk|miui|xiaomi|huawei|oppo|vivo|honor|netease|cloudflare|akamai|fastly|xtracloud|ntp|cdn|img|pic|video|live|pull-|push-)/) sc=0
         else sc=1
-        if (sc>0 && (sc>bsc || (sc==bsc && ts>bts))) { bsc=sc; bts=ts; bd=d }
+        if (!own && sc<2) next
+        rank=sc*2+own
+        if (sc>=minsc && (rank>bsc || (rank==bsc && ts>bts))) { bsc=rank; bts=ts; bd=d }
       }
       END { if (bd != "") print bd }'
 }
@@ -1824,17 +1832,32 @@ a11y_autoblock_process() {
     [ -f "$DATA/dns.log" ] || return 0
     wm=$(cat "$DATA/.a11y_autoblock_wm" 2>/dev/null | tr -d ' \r\n')
     case "$wm" in ''|*[!0-9]*) wm=0 ;; esac
-    added=0; maxwm=$wm
+    # v3.19 便宜门：没有新点击直接返回，status/get-custom 可放心
+    # 每次调用（旧版只在看护 5 分钟/打开点击记录时处理，用户
+    # 关完广告立刻去看自定义规则是空的，以为没加入）
+    last_ts=$(tail -n 1 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | awk '{print $1}')
+    case "$last_ts" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$last_ts" -le "$wm" ] && return 0
+    added=0; maxwm=$wm; now_ms=$(( $(date +%s) * 1000 ))
     while read -r ts what pkg; do
         case "$ts" in ''|*[!0-9]*) continue ;; esac
-        [ "$ts" -gt "$maxwm" ] && maxwm=$ts
         [ "$ts" -le "$wm" ] && continue
-        case "$what" in 跳过|关闭广告卡|关闭弹窗广告|不感兴趣) ;; *) continue ;; esac
-        case "$pkg" in *[!A-Za-z0-9_.]*|'') continue ;; esac
+        case "$what" in 跳过|关闭广告卡|关闭弹窗广告|不感兴趣) ;; *)
+            [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue ;; esac
+        case "$pkg" in *[!A-Za-z0-9_.]*|'')
+            [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue ;; esac
         uid=$(a11y_pkg_uid "$pkg")
-        case "$uid" in ''|*[!0-9]*) continue ;; esac
-        dom=$(a11y_autoblock_candidate $((ts / 1000)) "$uid")
-        [ -n "$dom" ] || continue
+        case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
+        minsc=1; [ "$what" = "关闭弹窗广告" ] && minsc=2
+        dom=$(a11y_autoblock_candidate $((ts / 1000)) "$uid" "$minsc")
+        if [ -z "$dom" ]; then
+            # v3.19 水位不越过未处理点击：日志还没落盘/刚开日志时
+            # 找不到候选，旧版水位照样前进永不重试；10 分钟内
+            # 留待下轮，超时才放弃防一条坏记录堵死后面全部
+            if [ $((now_ms - ts)) -lt 600000 ]; then break; fi
+            [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue
+        fi
+        [ "$ts" -gt "$maxwm" ] && maxwm=$ts
         valid_domain "$dom" || continue
         # 已在自定义黑/白名单（含父域）不重复加、不盖白名单
         skip=0; h="$dom"
@@ -1852,6 +1875,12 @@ a11y_autoblock_process() {
 $(tail -n 100 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
 EOF
     printf '%s\n' "$maxwm" > "$DATA/.a11y_autoblock_wm" 2>/dev/null
+    # 点击记录只留最近 300 条防无限增长（水位已过的不再需要）
+    if [ "$(wc -l < "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tr -d ' ')" -gt 300 ] 2>/dev/null; then
+        tail -n 200 "$FLOAT_DIR/a11y_clicks.txt" > "$FLOAT_DIR/a11y_clicks.tmp" 2>/dev/null \
+            && mv -f "$FLOAT_DIR/a11y_clicks.tmp" "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null
+        chmod 666 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null
+    fi
     if [ "$added" -gt 0 ]; then
         "$ENGINE" --fsync "$DATA/custom_rules.txt" "$DATA" 2>/dev/null
         reload_engine_only >/dev/null 2>&1
@@ -2727,6 +2756,7 @@ case "$1" in
         ;;
     get-custom)
         ensure_defaults
+        a11y_autoblock_process
         sz=$(wc -c < "$DATA/custom_rules.txt" 2>/dev/null | tr -d ' ')
         case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
         if [ "$sz" -gt 98304 ]; then

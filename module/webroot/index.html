@@ -892,6 +892,13 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 :root[data-style="glass"] #page-settings .switch i{backdrop-filter:none;-webkit-backdrop-filter:none}
 #page-settings .card{content-visibility:auto;contain-intrinsic-size:auto 480px}
 #page-home .card{content-visibility:auto;contain-intrinsic-size:auto 420px}
+/* v3.19 下拉遮挡根因：content-visibility:auto 带 paint containment，
+   会把伸出卡片的下拉菜单裁掉（界面风格菜单只露最后几项，
+   v3.16 设置页性能优化引入；旧 .card:has 规则特异性低于
+   #page-settings .card 压不住）。菜单打开时该卡片取消裁切并抬层，
+   关菜单自动恢复离屏跳过渲染，性能优化不丢。 */
+#page-settings .card:has(.pickmenu.open),#page-home .card:has(.pickmenu.open){
+  content-visibility:visible;overflow:visible;position:relative;z-index:65}
 #logView{content-visibility:auto;contain-intrinsic-size:auto 260px}
 /* v3.17 速度选项圆润胶囊：容器与按键同圆角、跟随各风格配色变量，不突兀 */
 .seg{display:flex;gap:4px;margin-top:8px;padding:4px;border-radius:99px;background:var(--soft);border:1px solid var(--line)}
@@ -977,7 +984,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名 mp.weixin.qq.com 不拦、阅读不受影响；广告位可能空白。订阅列表广告卡若由微信长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
         <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
-        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
+        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
         <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button></div>
@@ -2546,12 +2553,19 @@ function toggleMenu(btnId, menuId){
   closeMenus();
   if (willOpen){
     menu.classList.add("open");
-    /* v3.4 菜单向上翻转：下方空间不够时向上开，不出屏被导航压 */
+    /* v3.4 菜单向上翻转；v3.19 上下都不够时选空间大的一侧并
+       把菜单高度压到可用空间内滚动，选项不再被裁/被导航压 */
     try{
       const r = $(btnId).getBoundingClientRect();
+      const below = window.innerHeight - r.bottom - 16;
+      const above = r.top - 16;
       const need = Math.min(menu.scrollHeight || 320, window.innerHeight * .62);
-      menu.classList.toggle("up",
-        window.innerHeight - r.bottom < need + 16 && r.top > need + 16);
+      const up = below < need && above > below;
+      menu.classList.toggle("up", up);
+      menu.style.maxHeight = Math.max(160,
+        Math.min(need, up ? above : below)) + "px";
+      const act = menu.querySelector(".pickopt.active");
+      if (act) act.scrollIntoView({block:"nearest"});
     }catch(e){}
   }
   $(btnId).setAttribute("aria-expanded", willOpen ? "true" : "false");
