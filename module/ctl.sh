@@ -1804,28 +1804,54 @@ a11y_pkg_uid() { # pkg -> uid
     [ -f "$PACKAGES_LIST" ] || return 0
     awk -v p="$1" '$1==p {print $2; exit}' "$PACKAGES_LIST" 2>/dev/null
 }
-a11y_autoblock_candidate() { # click_sec uid minscore -> domain
-    # v3.19 uid 兜底：不少应用 DNS 由系统解析器代查，日志 uid
-    # 不是应用本身，按应用 uid 找不到时放宽到全部 uid，但只认
-    # 广告特征域名（sc=2），防把别的应用域名误拦。
+a11y_autoblock_candidates() { # click_sec uid minscore -> domains(最多3行)
+    # v3.23 最优判定：广告特征命中就写（不再只挑1个，关了多个
+    # 弹窗每个特征域名都入自定义）；关闭前后对比：点击前出现、
+    # 点击后消失的域名加权（广告关掉后不再请求），点击后还在
+    # 请求的降权。窗口放宽到点击前10分钟（弹窗可能早加载），
+    # 日志尾放宽到1MB防长日志把点击前记录挤掉。
+    # uid 兜底：系统代查 DNS 时日志 uid 不是应用本身，非本应用
+    # 只认广告特征域名（sc=2）防误拦别的应用。
     # minscore：浏览器弹窗传 2（只拦独立广告域名，绝不拦网站
-    # 本身）；应用跳过/关闭传 1（可疑也判定广告，拦错可恢复）。
-    tail -c 262144 "$DATA/dns.log" 2>/dev/null | awk \
+    # 本身）；应用跳过/关闭传 1（可疑+消失也判定，拦错可恢复）。
+    tail -c 1048576 "$DATA/dns.log" 2>/dev/null | awk \
       -v click="$1" -v uid="$2" -v minsc="${3:-1}" '
       $2=="ALLOW" && $1 ~ /^[0-9]+$/ {
-        ts=$1+0; if (ts < click-180 || ts > click+10) next
+        ts=$1+0; if (ts < click-600 || ts > click+180) next
+        if (ts > maxts) maxts=ts
         u=$4; sub(/^uid=/,"",u); own=(u == uid)
         d=tolower($3); sub(/\.$/,"",d)
         if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) next
+        if (ts > click+3) { after[d]=1; next }
+        if (ts > click+10) next
         if (d ~ /(snssdk|zijieapi|pangolin|anythink|topon|sigmob|mintegral|gromore|oceanengine|ksad|mobads|umeng|tanx|alimama|mmstat|cnzz|talkingdata|growingio|sensorsdata|doubleclick|googlesyndication|googleadservices|admob|inmobi|applovin|vungle|chartboost|ironsource|adcolony|unityads|tapjoy|fyber|startapp|mobvista|smaato|pubmatic|openx|criteo|taboola|outbrain|mgid|adroll|scorecardresearch|doubleverify|moatads|adsafeprotected|tradplus|leadbolt|airpush|doh\.pub|dot\.pub)/) sc=2
         else if (d ~ /(^|[.-])(ad|ads|adx|adservice|adlog|adstat|adcdn|adimg|adpush|adclick|admaster|adview|adsdk|adnetwork|track|tracking|analytics|gdt|pgdt|union|promo|banner|splash|dsp|ssp|rtb|cpro|eclick)([.-]|$)/) sc=2
         else if (d ~ /(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|alipay|tenpay|unionpay|google\.com|googleapis|googleusercontent|gstatic|youtube|ytimg|ggpht|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|jd\.com|pinduoduo|meituan|amap|baidu\.com|bilibili|hdslb|zhihu|weibo|coolapk|miui|xiaomi|huawei|oppo|vivo|honor|netease|cloudflare|akamai|fastly|xtracloud|ntp|cdn|img|pic|video|live|pull-|push-)/) sc=0
         else sc=1
         if (!own && sc<2) next
-        rank=sc*2+own
-        if (sc>=minsc && (rank>bsc || (rank==bsc && ts>bts))) { bsc=rank; bts=ts; bd=d }
+        if (sc<minsc) next
+        if (!(d in bsc) || sc>bsc[d]) bsc[d]=sc
+        if (own) bown[d]=1
+        if (ts>bts[d]) bts[d]=ts
       }
-      END { if (bd != "") print bd }'
+      END {
+        # 关闭后数据够不够判断消失：日志已覆盖点击后30秒才算
+        judge=(maxts > click+30)
+        n=0
+        for (d in bsc) {
+          gone=(judge && !(d in after)) ? 1 : 0
+          # 可疑域名必须消失才写（特征命中不依赖消失，立刻写）
+          if (bsc[d]<2 && judge && !gone) continue
+          rank=bsc[d]*10 + (bown[d]?2:0) + gone*3
+          # 插入排序取前3
+          i=n
+          while (i>0 && (rank>rk[i-1] || (rank==rk[i-1] && bts[d]>rt[i-1]))) {
+            rk[i]=rk[i-1]; rt[i]=rt[i-1]; rd[i]=rd[i-1]; i--
+          }
+          rk[i]=rank; rt[i]=bts[d]; rd[i]=d; if (n<3) n++
+        }
+        for (i=0;i<n;i++) print rd[i]
+      }'
 }
 a11y_autoblock_process() {
     [ -f "$FLOAT_DIR/a11y_clicks.txt" ] || return 0
@@ -1849,8 +1875,8 @@ a11y_autoblock_process() {
         uid=$(a11y_pkg_uid "$pkg")
         case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
         minsc=1; [ "$what" = "关闭弹窗广告" ] && minsc=2
-        dom=$(a11y_autoblock_candidate $((ts / 1000)) "$uid" "$minsc")
-        if [ -z "$dom" ]; then
+        doms=$(a11y_autoblock_candidates $((ts / 1000)) "$uid" "$minsc")
+        if [ -z "$doms" ]; then
             # v3.19 水位不越过未处理点击：日志还没落盘/刚开日志时
             # 找不到候选，旧版水位照样前进永不重试；10 分钟内
             # 留待下轮，超时才放弃防一条坏记录堵死后面全部
@@ -1858,6 +1884,7 @@ a11y_autoblock_process() {
             [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue
         fi
         [ "$ts" -gt "$maxwm" ] && maxwm=$ts
+        for dom in $doms; do
         valid_domain "$dom" || continue
         # 已在自定义黑/白名单（含父域）不重复加、不盖白名单
         skip=0; h="$dom"
@@ -1871,6 +1898,7 @@ a11y_autoblock_process() {
         printf '%s|%s|%s|%s\n' "$dom" "$pkg" "$ts" "$what" >> "$DATA/a11y_autoblock.txt"
         added=$((added + 1))
         elog "点${what}自动判定广告加入拦截：$dom（拦错可在点击记录恢复）"
+        done
     done <<EOF
 $(tail -n 100 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
 EOF
