@@ -316,7 +316,7 @@ setTimeout(async () => {
   out.push('settingIcons=' + (document.querySelectorAll('.chip svg').length >= 8));
   out.push('colorRows=' + (['on','off','accent','ambient','btn'].every(k =>
     document.querySelector('[data-color-pick="' + k + '"]') &&
-    document.querySelectorAll('#palette-' + k + ' .swatch').length >= 25)));
+    document.querySelectorAll('#palette-' + k + ' .swatch').length >= 65)));
   document.querySelector('[data-color-pick="on"]').click(); await sleep(150);
   out.push('paletteOpen=' + document.querySelector('#palette-on').classList.contains('open'));
   document.querySelector('#palette-on .swatch[data-color-val="#0f9d63"]').click(); await sleep(200);

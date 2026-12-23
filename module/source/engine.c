@@ -2264,6 +2264,14 @@ static const char *BUILTIN_BLACK[] = {
     "criteo.com", "openx.net", "pubmatic.com",
     "rubiconproject.com", "adnxs.com", "dig.zjurl.cn",
     "httpdns.meituan.com",
+    /* v3.9 Coolapk repeat-ad audit: ad-SDK parents present in full
+     * cloud rules but absent from seed/light and builtin, so a
+     * stale/light rule file leaked them; Kuaishou ad service host
+     * was in no set at all. HTTPDNS hosts included (bypass). */
+    "ads.service.kuaishou.com", "pangolin-sdk-toutiao.com",
+    "pangolin-sdk-toutiao-b.com", "sigmob.cn", "sigmob.com",
+    "anythinktech.com", "toponad.com", "mobads.baidu.com",
+    "cpro.baidu.com", "httpdns.qq.com", "httpdns.alicdn.com",
 };
 static void rules_add_builtin_white(Rules *r) {
     for (size_t i = 0; i < sizeof(BUILTIN_BLACK)/sizeof(*BUILTIN_BLACK); i++) {

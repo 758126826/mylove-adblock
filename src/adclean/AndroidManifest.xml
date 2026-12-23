@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.mylove.adclean"
+    android:versionCode="39"
+    android:versionName="3.9">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <application
+        android:label="My Love 广告清理"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+        <service
+            android:name=".AdCleanService"
+            android:label="My Love 广告清理"
+            android:description="@string/a11y_desc"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/adclean_config" />
+        </service>
+    </application>
+</manifest>

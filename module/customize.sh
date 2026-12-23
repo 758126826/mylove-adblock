@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.8"
+ui_print "       My Love 去广告 v3.9"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -27,7 +27,7 @@ chmod 755 "$MODPATH/young_hosts" "$MODPATH/ctl.sh" "$MODPATH/update_rules.sh" \
 # v2.7 移除管理器 ▶ 按钮：升级时清掉旧版残留 action.sh
 rm -f "$MODPATH/action.sh"
 chmod 644 "$MODPATH/module.prop" "$MODPATH/seed_rules.txt" "$MODPATH/sources.conf" \
-          "$MODPATH/appmeta.dex" "$MODPATH/floatmark.dex" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
+          "$MODPATH/appmeta.dex" "$MODPATH/floatmark.dex" "$MODPATH/adclean.apk" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
 chmod 755 "$MODPATH/webroot" 2>/dev/null
 
 if ! "$MODPATH/young_hosts" --version >/dev/null 2>&1; then
@@ -65,6 +65,7 @@ block_doh=1
 mp_ad=1
 deep_mode=0
 float_mark=0
+a11y_clean=0
 '
 fi
 [ -w "$DATA/config.conf" ] || install_fail "配置文件不可写"
@@ -86,6 +87,7 @@ ensure_key tcp_strict 0
 ensure_key mp_ad 1
 ensure_key deep_mode 0
 ensure_key float_mark 0
+ensure_key a11y_clean 0
 # v3.7 Young 定版：默认风格泡泡便当。一次性迁移（标记文件），
 # 之后用户自己改的风格不再被覆盖。
 if [ ! -f "$DATA/.ui_bento_default_v36" ]; then

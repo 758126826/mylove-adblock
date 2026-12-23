@@ -35,6 +35,7 @@ cp data/captcha_whitelist.txt module/source/captcha_whitelist.txt
 cp data/image_cdn_whitelist.txt module/source/image_cdn_whitelist.txt
 cp data/functional_whitelist.txt module/source/functional_whitelist.txt
 cp data/pcdn_blacklist.txt module/source/pcdn_blacklist.txt
+cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
 
 python3 - "$OUT" <<'PYEOF'
 import os, sys, zipfile
@@ -44,12 +45,13 @@ files = {
     "module.prop": 0o644, "customize.sh": 0o755, "service.sh": 0o755,
 "uninstall.sh": 0o755, "ctl.sh": 0o755,
     "update_rules.sh": 0o755, "sources.conf": 0o644,
-    "seed_rules.txt": 0o644, "young_hosts": 0o755, "appmeta.dex": 0o644, "floatmark.dex": 0o644,
+    "seed_rules.txt": 0o644, "young_hosts": 0o755, "appmeta.dex": 0o644, "floatmark.dex": 0o644, "adclean.apk": 0o644,
     "webroot/index.html": 0o644, "webroot/icon.png": 0o644,
     "META-INF/com/google/android/update-binary": 0o755,
     "META-INF/com/google/android/updater-script": 0o644,
     "LICENSE": 0o644, "NOTICE": 0o644,
     "source/engine.c": 0o644, "source/AppMeta.java": 0o644, "source/FloatMark.java": 0o644,
+    "source/AdCleanService.java": 0o644,
     "source/build.sh": 0o755, "source/seed_source.txt": 0o644,
     "source/captcha_whitelist.txt": 0o644,
     "source/image_cdn_whitelist.txt": 0o644,

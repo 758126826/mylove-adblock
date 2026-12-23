@@ -62,6 +62,9 @@ if [ -f "$DATA/floatmark.pid" ]; then
     kill_if_identity "$f_pid" "" "FloatMark"
     rm -f "$DATA/floatmark.pid"
 fi
+# v3.9 无障碍广告清理：先从系统名单移除再卸小应用，不留残留
+sh "$MODDIR/ctl.sh" set-a11y 0 >/dev/null 2>&1
+command -v pm >/dev/null 2>&1 && pm uninstall com.mylove.adclean >/dev/null 2>&1
 sh "$MODDIR/ctl.sh" stop >/dev/null 2>&1
 # ctl 停不掉时兜底杀 daemon（身份校验防 pid 复用）。身份收紧
 # 同 ctl daemon_pid：comm 必须是 dns_guard/young_hosts 且 cmdline

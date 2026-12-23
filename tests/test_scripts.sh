@@ -166,7 +166,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.8' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.9' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -621,7 +621,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.8' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.9' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -851,14 +851,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.8' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=31' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.9' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=32' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.8/versionCode 31、签名注释、无原作者标识"
+ok "v3.9/versionCode 32、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -867,8 +867,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.8' and d['versionCode']==31, d
-assert d['zipUrl'].startswith('https://') and 'v3.8' in d['zipUrl'], d
+assert d['version']=='v3.9' and d['versionCode']==32, d
+assert d['zipUrl'].startswith('https://') and 'v3.9' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -880,7 +880,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.8 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.9 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -963,7 +963,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.8' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.9' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -1539,6 +1539,46 @@ if ML_CURL="$T/fake_curl" timeout 10 sh "$MOD/ctl.sh" clean-fetch "$redir" >/dev
 fi
 ok "v3.7 净化浏览重定向逐跳校验拒内网"
 
+
+# ---- v3.9 无障碍广告清理：假 pm/settings 验装应用+名单增删 ----
+cp "$ROOT/module/adclean.apk" "$MOD/" 2>/dev/null || fail "adclean.apk missing"
+cat > "$T/bin/pm" <<'PMEOF'
+#!/bin/sh
+case "$1" in
+  path) [ -f "$ML_T/pm_installed" ] && echo "package:/data/app/adclean.apk" && exit 0; exit 1 ;;
+  install) : > "$ML_T/pm_installed"; echo Success; exit 0 ;;
+  uninstall) rm -f "$ML_T/pm_installed"; echo Success; exit 0 ;;
+esac
+exit 0
+PMEOF
+cat > "$T/bin/settings" <<'STEOF'
+#!/bin/sh
+f="$ML_T/a11y_list"
+case "$1 $2 $3" in
+  "get secure enabled_accessibility_services")
+    if [ -f "$f" ]; then cat "$f"; else echo null; fi ;;
+  "put secure enabled_accessibility_services") printf '%s' "$4" > "$f" ;;
+  "delete secure enabled_accessibility_services") rm -f "$f" ;;
+  "put secure accessibility_enabled") printf '%s' "$4" > "$ML_T/a11y_on" ;;
+esac
+exit 0
+STEOF
+chmod +x "$T/bin/pm" "$T/bin/settings"
+printf 'com.other.app/com.other.app.Svc' > "$T/a11y_list"
+out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 1)
+echo "$out" | grep -q '"ok":true' || fail "set-a11y 1: $out"
+grep -q 'com.mylove.adclean/com.mylove.adclean.AdCleanService' "$T/a11y_list" || fail "a11y comp not added"
+grep -q 'com.other.app' "$T/a11y_list" || fail "a11y other service clobbered"
+out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['a11y_clean']==1 and d['a11y_running']==True"
+out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 0)
+echo "$out" | grep -q '"ok":true' || fail "set-a11y 0: $out"
+grep -q 'com.mylove.adclean' "$T/a11y_list" && fail "a11y comp not removed"
+grep -q 'com.other.app' "$T/a11y_list" || fail "a11y other service removed on disable"
+grep -qx 'a11y_clean=0' "$DATA/config.conf" || fail "a11y_clean config"
+grep -q 'swA11y' "$ROOT/module/webroot/index.html" || fail "webui a11y switch"
+grep -q 'a11yConfirmDialog' "$ROOT/module/webroot/index.html" || fail "webui a11y confirm"
+ok "v3.9 广告清理开关：装应用、名单增删不误伤其它无障碍、状态字段"
 
 kill $HTTP_PID 2>/dev/null
 echo "ALL $pass SCRIPT CHECKS PASSED"

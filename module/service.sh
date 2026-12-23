@@ -186,6 +186,13 @@ if [ "$(grep -E '^float_mark=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut
     sh "$MODDIR/ctl.sh" set-float-mark 1 >/dev/null 2>&1
     slog "悬浮标记已按配置恢复（失败可在设置页一键抓取代替）"
 fi
+# v3.9 无障碍广告清理：用户开着就开机恢复（装小应用+写无障碍
+# 名单；默认关不跑，失败不致命，WebUI 可手动重开）。
+if [ "$(grep -E '^a11y_clean=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')" = "1" ] && \
+   [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; then
+    sh "$MODDIR/ctl.sh" set-a11y 1 >/dev/null 2>&1
+    slog "无障碍广告清理已按配置恢复（失败可在 WebUI 手动重开）"
+fi
 # v1.6：不再开机预热 app_process 图标缓存。官方 API 主路已真机
 # 验证通（459 包），辅助程序断言崩溃 rc=134，自动跑只耗电刷日志。
 # 兜底代码保留，ML_META_AUTOGEN=1 或手动 gen-apps-meta 才生成。

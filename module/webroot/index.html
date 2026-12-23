@@ -325,8 +325,7 @@ nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2))
   border:2px solid rgba(255,255,255,.85);box-shadow:0 2px 8px rgba(0,0,0,.25),inset 0 1px 2px rgba(255,255,255,.6)}
 .palette{display:none;flex-wrap:wrap;gap:8px;padding:2px 0 16px 53px}
 .palette.open{display:flex}
-.swatch{width:34px;height:34px;border-radius:50%;flex:none;position:relative;
-  border:2px solid rgba(255,255,255,.8);box-shadow:0 4px 12px rgba(0,0,0,.22),inset 0 2px 4px rgba(255,255,255,.55)}
+.swatch{width:34px;height:34px;border-radius:50%;flex:none;position:relative;border:2px solid rgba(128,128,128,.45);box-shadow:0 4px 12px rgba(0,0,0,.22),inset 0 2px 4px rgba(255,255,255,.55)}
 .swatch.active{outline:2.5px solid var(--pink);outline-offset:2.5px}
 .swatch .tick{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
   color:#fff;font-weight:900;font-size:15px;text-shadow:0 1px 4px rgba(0,0,0,.55)}
@@ -668,40 +667,86 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 :root[data-style="newspaper"] input[type=search],:root[data-style="newspaper"] input[type=text]{background:#fffdf4}
 :root[data-style="newspaper"] .chip{border:1px solid rgba(34,28,18,.65)}
 :root[data-style="newspaper"] .switch input:checked + i{background:linear-gradient(135deg,var(--user-on,#9c1c1c),var(--user-on2,#c0392b))}
-/* --- C hud 机甲：柔化网格 + 雷达环 + 青色左轨，卡片不裁切下拉 --- */
-:root[data-style="hud"]{--radius:12px;--r-inner:9px;--r-btn:8px;--r-nav:14px;--r-chip:8px;--r-icon:8px;
-  --bg:#04101f;--orb:#0a2a4a;--card:#081c34;--card2:#0b2544;--soft:#0b2544;
-  --text:#eaf7ff;--muted:#b3d9f2;--line:rgba(56,189,248,.38);
-  --pink:#ffb020;--pink2:#38bdf8;--pink-soft:rgba(56,189,248,.13);--nav-bg:rgba(7,26,51,.94);
-  --shadow:0 0 0 1px rgba(56,189,248,.08),0 16px 36px rgba(0,0,0,.45),0 0 24px rgba(56,189,248,.12);
-  --btn-shadow:0 0 0 1px rgba(56,189,248,.12),0 10px 24px rgba(0,0,0,.38)}
-:root[data-style="hud"] body{background:radial-gradient(640px 420px at 50% -12%,rgba(56,189,248,.14),transparent 62%),
-  linear-gradient(rgba(56,189,248,.05) 1px,transparent 1px),
-  linear-gradient(90deg,rgba(56,189,248,.05) 1px,transparent 1px),#04101f;background-size:auto,28px 28px,28px 28px}
-:root[data-style="hud"] .hero{text-align:center;padding-top:38px;
-  background:radial-gradient(circle at 50% 42%,transparent 58px,rgba(56,189,248,.20) 59px,transparent 61px),
-    radial-gradient(circle at 50% 42%,transparent 84px,rgba(255,176,32,.22) 85px,transparent 87px),#081c34}
-:root[data-style="hud"] .hero .label{color:var(--pink2);letter-spacing:.20em}
-:root[data-style="hud"] .hero .big{font-size:38px;color:#ffb020;text-shadow:0 0 18px rgba(255,176,32,.50)}
-:root[data-style="hud"] .hero .big.on{color:var(--green)}
-:root[data-style="hud"] .hero .big.err{color:var(--red)}
-:root[data-style="hud"] .metric{background:rgba(56,189,248,.07);border-color:rgba(56,189,248,.28);border-radius:8px}
-:root[data-style="hud"] .card{border-left:3px solid rgba(56,189,248,.50)}
-:root[data-style="hud"] .choice{border-left:3px solid rgba(56,189,248,.50);padding-right:36px;
-  background:linear-gradient(rgba(8,28,52,.72),rgba(8,28,52,.72)),
+/* --- C hud 机甲 v3.9 全面升级：深空座舱 + 雷达环十字线 + 切角装甲 ---
+   卡片不用 clip-path（会裁下拉菜单）；切角感靠不对称圆角+角标渐变。 */
+:root[data-style="hud"]{--radius:14px;--r-inner:10px;--r-btn:10px;--r-nav:16px;--r-chip:8px;--r-icon:9px;
+  --bg:#030b18;--orb:#0a2a4a;--card:#07182e;--card2:#0a2140;--soft:#0a2140;
+  --text:#eef8ff;--muted:#a9d2ee;--line:rgba(56,189,248,.34);
+  --pink:#ffb020;--pink2:#38bdf8;--pink-soft:rgba(56,189,248,.13);--nav-bg:rgba(5,18,36,.96);
+  --shadow:0 0 0 1px rgba(56,189,248,.10),0 18px 40px rgba(0,0,0,.55),0 0 28px rgba(56,189,248,.10);
+  --btn-shadow:0 0 0 1px rgba(56,189,248,.14),0 10px 24px rgba(0,0,0,.42)}
+:root[data-style="hud"] body{background:
+  radial-gradient(720px 460px at 50% -14%,rgba(56,189,248,.18),transparent 62%),
+  radial-gradient(520px 380px at 110% 30%,rgba(255,176,32,.07),transparent 60%),
+  linear-gradient(rgba(56,189,248,.045) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(56,189,248,.045) 1px,transparent 1px),#030b18;
+  background-size:auto,auto,26px 26px,26px 26px}
+:root[data-style="hud"] .brand-name{letter-spacing:.06em}
+:root[data-style="hud"] .live{border-color:rgba(56,189,248,.45);color:#7dd3fc;
+  background:rgba(56,189,248,.08)}
+:root[data-style="hud"] .hero{position:relative;text-align:center;padding:40px 20px 24px;
+  border:1px solid rgba(56,189,248,.42);border-radius:4px 22px 4px 22px;
+  background:
+    linear-gradient(90deg,transparent calc(50% - 1px),rgba(56,189,248,.16) calc(50% - 1px),rgba(56,189,248,.16) calc(50% + 1px),transparent calc(50% + 1px)),
+    radial-gradient(circle at 50% 44%,transparent 52px,rgba(56,189,248,.28) 53px,transparent 55px),
+    radial-gradient(circle at 50% 44%,transparent 76px,rgba(255,176,32,.30) 77px,transparent 79px),
+    radial-gradient(circle at 50% 44%,transparent 104px,rgba(56,189,248,.16) 105px,transparent 107px),
+    radial-gradient(120% 90% at 50% 0%,rgba(56,189,248,.14),transparent 55%),
+    linear-gradient(165deg,#0a2140,#051426 72%);
+  box-shadow:0 0 0 1px rgba(56,189,248,.10),0 20px 44px rgba(0,0,0,.55),0 0 34px rgba(56,189,248,.14),inset 0 1px 0 rgba(125,211,252,.25)}
+:root[data-style="hud"] .hero .label{color:#7dd3fc;letter-spacing:.26em;font-weight:800}
+:root[data-style="hud"] .hero .big{font-size:40px;font-weight:900;letter-spacing:.04em;color:#ffb020;
+  font-family:"Roboto Mono","SF Mono",ui-monospace,monospace;
+  text-shadow:0 0 22px rgba(255,176,32,.55),0 2px 0 rgba(0,0,0,.45)}
+:root[data-style="hud"] .hero .big.on{color:#34d399;text-shadow:0 0 22px rgba(52,211,153,.55)}
+:root[data-style="hud"] .hero .big.err{color:#f87171;text-shadow:0 0 22px rgba(248,113,113,.55)}
+:root[data-style="hud"] .hero .desc{color:#c4e4f7}
+:root[data-style="hud"] .metric{position:relative;background:linear-gradient(165deg,rgba(56,189,248,.12),rgba(10,33,64,.55));
+  border:1px solid rgba(56,189,248,.30);border-radius:3px 14px 3px 14px;
+  box-shadow:inset 0 1px 0 rgba(125,211,252,.18)}
+:root[data-style="hud"] .metric:before{content:"";position:absolute;left:12px;top:0;width:26px;height:3px;
+  background:linear-gradient(90deg,#38bdf8,#ffb020);border-radius:0 0 3px 3px}
+:root[data-style="hud"] .metric b{color:#eef8ff;font-family:"Roboto Mono","SF Mono",ui-monospace,monospace}
+:root[data-style="hud"] .metric span{color:#a9d2ee;letter-spacing:.08em}
+:root[data-style="hud"] .card{border:1px solid rgba(56,189,248,.30);border-left:3px solid rgba(56,189,248,.65);
+  border-radius:4px 18px 4px 18px;
+  background:linear-gradient(165deg,rgba(56,189,248,.06),transparent 42%),linear-gradient(180deg,#081c34,#061527)}
+:root[data-style="hud"] .sec-head h2{letter-spacing:.14em;color:#eef8ff}
+:root[data-style="hud"] .sec-head h2:before{content:"▸ ";color:#ffb020}
+:root[data-style="hud"] .choice{border:1px solid rgba(56,189,248,.32);border-left:3px solid rgba(56,189,248,.55);
+  border-radius:4px 18px 4px 18px;padding-right:38px;
+  background:linear-gradient(rgba(7,24,46,.78),rgba(7,24,46,.78)),
     radial-gradient(150% 130% at 0% 0%,var(--ambient-glow),transparent 56%),
-    linear-gradient(150deg,var(--pink-soft),var(--card) 74%)}
-:root[data-style="hud"] .choice.active{border-color:rgba(255,176,32,.70);border-left:3px solid #ffb020;
-  background:linear-gradient(rgba(8,28,52,.42),rgba(8,28,52,.42)),
+    linear-gradient(150deg,rgba(56,189,248,.13),#07182e 74%)}
+:root[data-style="hud"] .choice.active{border-color:rgba(255,176,32,.75);border-left:3px solid #ffb020;
+  background:linear-gradient(rgba(7,24,46,.45),rgba(7,24,46,.45)),
     radial-gradient(150% 130% at 0% 0%,var(--ambient-glow),transparent 52%),
-    linear-gradient(150deg,rgba(255,176,32,.14),var(--card) 68%);
-  box-shadow:0 0 0 1px rgba(255,176,32,.25),0 14px 32px rgba(0,0,0,.45),0 0 22px rgba(56,189,248,.16)}
-:root[data-style="hud"] .actions button,:root[data-style="hud"] .btns button{background:var(--soft);border:1px solid rgba(56,189,248,.45);letter-spacing:.04em}
-:root[data-style="hud"] .sec-head h2{letter-spacing:.08em}
+    linear-gradient(150deg,rgba(255,176,32,.16),#07182e 68%);
+  box-shadow:0 0 0 1px rgba(255,176,32,.28),0 16px 34px rgba(0,0,0,.5),0 0 24px rgba(255,176,32,.14)}
+:root[data-style="hud"] .actions button,:root[data-style="hud"] .btns button{
+  background:linear-gradient(165deg,#0d2a4d,#081c34);border:1px solid rgba(56,189,248,.5);
+  border-radius:3px 14px 3px 14px;letter-spacing:.06em;color:#eef8ff;
+  box-shadow:inset 0 1px 0 rgba(125,211,252,.22),0 10px 24px rgba(0,0,0,.42)}
+:root[data-style="hud"] .actions button:active,:root[data-style="hud"] .btns button:active{
+  border-color:#ffb020;box-shadow:0 0 18px rgba(255,176,32,.35)}
+:root[data-style="hud"] nav{border:1px solid rgba(56,189,248,.4);border-top:2px solid rgba(255,176,32,.7);
+  border-radius:4px 20px 4px 20px;background:rgba(5,18,36,.96);
+  box-shadow:0 16px 36px rgba(0,0,0,.55),0 0 24px rgba(56,189,248,.12)}
+:root[data-style="hud"] nav button{border-radius:3px 12px 3px 12px;letter-spacing:.05em}
+:root[data-style="hud"] nav button.active{color:#ffb020;background:rgba(255,176,32,.12);
+  box-shadow:inset 0 0 0 1px rgba(255,176,32,.45)}
+:root[data-style="hud"] .chip{border:1px solid rgba(56,189,248,.4);border-radius:3px 10px 3px 10px;
+  background:rgba(56,189,248,.10);color:#7dd3fc}
 :root[data-style="hud"] .console,:root[data-style="hud"] textarea,
-:root[data-style="hud"] input[type=search],:root[data-style="hud"] input[type=text]{background:#051426}
-:root[data-style="hud"] .chip{border:1px solid rgba(56,189,248,.35)}
-:root[data-style="hud"] .switch input:checked + i{background:linear-gradient(135deg,var(--user-on,#b35400),var(--user-on2,#ffb020))}
+:root[data-style="hud"] input[type=search],:root[data-style="hud"] input[type=text]{
+  background:#04101f;border:1px solid rgba(56,189,248,.32);border-radius:3px 14px 3px 14px;
+  box-shadow:inset 0 2px 10px rgba(0,0,0,.5)}
+:root[data-style="hud"] .switch i{background:#0a2140;box-shadow:inset 0 0 0 1px rgba(56,189,248,.45)}
+:root[data-style="hud"] .switch input:checked + i{
+  background:linear-gradient(135deg,var(--user-on,#b35400),var(--user-on2,#ffb020));
+  box-shadow:0 0 14px rgba(255,176,32,.45)}
+:root[data-style="hud"] .pickbtn,:root[data-style="hud"] .pickmenu,:root[data-style="hud"] .pickopt{
+  border-radius:3px 14px 3px 14px}
 /* --- D amp 拟物音响：拉丝面板 + 螺丝旋钮 + 带钮拨动开关 + 内嵌仪表 --- */
 :root[data-style="amp"]{--radius:17px;--r-inner:12px;--r-btn:12px;--r-nav:16px;--r-chip:12px;--r-icon:10px;
   --bg:#26262a;--orb:#3a3a40;--card:#34343a;--card2:#3f3f46;--soft:#3f3f46;
@@ -858,6 +903,10 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
         </div></div>
         <label class="switch"><input type="checkbox" id="swFloat" data-act aria-label="悬浮标记"><i></i></label></div>
+      <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
+        <div class="d" id="a11yDesc">默认关。打开后，酷安、微信等名单应用里出现启动页广告会自动点「跳过」，信息流广告卡会自动点「关闭/不感兴趣」。这是手机的无障碍功能在帮你点按钮：不读聊天内容、不联网、不上传。第一次打开会先弹说明，确认后才开；关掉立刻停。提醒：已经缓存到手机里的启动页广告图，第一次还要清一次酷安缓存才会彻底没；没有关闭按钮的广告卡删不掉，只能断它的素材。</div>
+        <div class="d" id="a11yState" style="margin-top:6px"></div></div>
+        <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
@@ -972,7 +1021,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
             <button type="button" class="pickopt" data-style-opt="aurora" role="radio" aria-checked="false"><span><b>极光渐变</b><small>紫粉青渐变、辉光，最华丽</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="terminal" role="radio" aria-checked="false"><span><b>终端台账</b><small>竖排导航、等宽台账、极客绿</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="newspaper" role="radio" aria-checked="false"><span><b>报纸头版</b><small>刊名报头、衬线大标题、纸面</small></span><span class="tick">✓</span></button>
-            <button type="button" class="pickopt" data-style-opt="hud" role="radio" aria-checked="false"><span><b>机甲 HUD</b><small>雷达圆环、切角卡片、座舱青橙</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-style-opt="hud" role="radio" aria-checked="false"><span><b>机甲 HUD</b><small>深空座舱、雷达环、装甲切角青橙</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="amp" role="radio" aria-checked="false"><span><b>拟物音响</b><small>金属面板、大旋钮、拨动开关行</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="bento" role="radio" aria-checked="false"><span><b>泡泡便当</b><small>不规则拼贴、粗描边、贴纸徽标</small></span><span class="tick">✓</span></button>
           </div>
@@ -1186,6 +1235,25 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     <div class="btns" style="margin-top:14px">
       <button id="btnDeepConfirm" aria-label="确认开启深度净化">确认开启</button>
       <button id="btnDeepCancel" aria-label="取消开启深度净化">取消</button>
+    </div>
+  </div>
+</div>
+<div id="a11yConfirmDialog" role="dialog" aria-label="开启广告清理确认" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
+  <div style="width:100%;max-width:440px;max-height:86vh;overflow:auto;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
+    <h3 style="margin:0 0 10px">打开广告清理？先看清这几条</h3>
+    <p style="margin:0 0 10px"><b>它做什么</b><br>
+      · 只在酷安、微信、QQ、知乎、哔哩哔哩等名单应用里工作；<br>
+      · 启动页广告自动点「跳过」，广告卡自动点「关闭/不感兴趣」；<br>
+      · 不读聊天内容、不联网、不上传任何数据。</p>
+    <p style="margin:0 0 10px"><b>可能出现的问题（误触）</b><br>
+      · 它是看屏幕文字找按钮来点，极少数情况下可能点错（比如页面上正好有写着「关闭/跳过」的正常按钮）；已做限制：只点小按钮、带支付/确认/登录/下载字样的一律不点、点错一次不会连点；<br>
+      · 没有关闭按钮的广告卡删不掉，只能靠去广告规则断素材；<br>
+      · 已经缓存的启动页广告图，要清一次应用缓存才会彻底消失。</p>
+    <p style="margin:0 0 6px"><b>检测面如实说明</b><br>
+      打开后手机里会多一个叫「My Love 广告清理」的小应用，系统无障碍名单里能看到它，个别应用能检测到无障碍服务在运行，可能报异常（微信/QQ 对注入敏感，无障碍不是注入，但不能保证绝对不被检测）。介意就不要开，关掉开关立刻停并从名单移除。</p>
+    <div class="btns" style="margin-top:14px">
+      <button id="btnA11yConfirm" aria-label="确认打开广告清理">确认打开</button>
+      <button id="btnA11yCancel" aria-label="取消打开广告清理">取消</button>
     </div>
   </div>
 </div>
@@ -1508,7 +1576,7 @@ const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:0, whit
   queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, block_doh:1, tcp_strict:0,
   log:0, response:"zero", updated:0, profile:"light", light_black:0,
   full_black:0, allow_count:0, block_count:0, update_network:"wifi", package_bytes:0,
-  deep_mode:0, float_mark:0, float_running:false, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
+  deep_mode:0, float_mark:0, float_running:false, a11y_clean:0, a11y_running:false, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
@@ -1523,7 +1591,7 @@ const PENDING_FIELDS = {toggle:["running","ready"], profile:["profile"],
   "set-dot":["block_dot"], "set-doh":["block_doh"],
   "set-tcp-strict":["tcp_strict"],
   "set-mp-ad":["mp_ad","tencent_ad","wechat_ad"],
-  "set-deep":["deep_mode"], "set-float-mark":["float_mark"], "set-log":["log"],
+  "set-deep":["deep_mode"], "set-float-mark":["float_mark"], "set-a11y":["a11y_clean"], "set-log":["log"],
   "set-response":["response"]};
 function scheduleRefresh(){
   clearTimeout(refreshTimer);
@@ -1703,6 +1771,12 @@ function renderStatus(error){
   setSwitch("#swDeep2", "set-deep", !!state.deep_mode);
   setSwitch("#swFloat", "set-float-mark", !!state.float_mark);
   setSwitch("#swFloat2", "set-float-mark", !!state.float_mark);
+  setSwitch("#swA11y", "set-a11y", !!state.a11y_clean);
+  const as = $("#a11yState");
+  if (as) as.textContent = state.a11y_clean
+    ? (state.a11y_running ? "已开启：名单应用里会自动点跳过/关闭"
+       : "已保存但没启用成功：到系统设置→无障碍里手动打开「My Love 广告清理」")
+    : "已关闭，点右边开关开启（会先弹说明）";
   const fs = $("#floatState");
   if (fs) fs.textContent = state.float_mark
     ? (state.float_running ? "已开启，悬浮按钮应该在屏幕边上；看到广告点它"
@@ -2149,7 +2223,7 @@ function act(args, okMsg, opts){
   /* 优先通道（v3.7）：同步最长约 320 秒排在串行队列里，停止/
      关开关不能等它。同步下载不占主锁，后端可安全并行执行。 */
   const priority = opts.priority || args === "stop" ||
-    /^set-(quic|dot|doh|tcp-strict|mp-ad|log|response|autostart|deep|float-mark)\b/.test(args);
+    /^set-(quic|dot|doh|tcp-strict|mp-ad|log|response|autostart|deep|float-mark|a11y)\b/.test(args);
   const queued = actQueue.find(j => j.key === key && !j.started && j.args);
   if (queued){
     /* 同操作还没开始执行又点了：只保留最新一份，不重复发 ctl */
@@ -2326,15 +2400,15 @@ document.querySelectorAll("[data-style-opt]").forEach(b => {
   b.onclick = () => { applyStyle(b.dataset.styleOpt, true); closeMenus();
     toast("已切换界面风格"); log("界面风格: " + b.dataset.styleOpt); };
 });
-applyStyle(document.documentElement.dataset.style || "glass", false);
+applyStyle(document.documentElement.dataset.style || "bento", false);
 /* v2.0 界面颜色：开启/未开启/强调/氛围四色，精选色板点击瞬间生效，
    localStorage + ctl config 双持久化；对比度守卫自动调文字/强调明暗。 */
 const COLOR_PALETTES = {
-  on: [["默认",""], ["爱心橙红","#d63a00"], ["嫩粉","#e75480"], ["玫红","#c2185b"], ["翡翠绿","#0f9d63"], ["天空蓝","#1e88e5"], ["紫罗兰","#7c3aed"], ["青碧","#0d9488"], ["琥珀","#d97706"], ["红宝石","#e11d48"], ["珊瑚红","#ff6b5e"], ["橘橙","#f97316"], ["金黄","#ca8a04"], ["青柠绿","#65a30d"], ["翠绿","#10b981"], ["墨绿","#047857"], ["青色","#06b6d4"], ["湖蓝","#0284c7"], ["宝蓝","#2563eb"], ["靛蓝","#4f46e5"], ["葡萄紫","#9333ea"], ["品红","#c026d3"], ["粉红","#ec4899"], ["玫瑰红","#f43f5e"], ["深红","#b91c1c"]],
-  off: [["默认",""], ["雾灰紫","#8b7d9b"], ["蓝灰","#7d8aa0"], ["粉灰","#b08a96"], ["青灰","#7a948f"], ["暖灰","#9a8a80"], ["深灰","#4b5563"], ["浅银","#c3cad4"], ["石板灰","#64748b"], ["炭灰","#374151"], ["银灰","#9ca3af"], ["深蓝灰","#475569"], ["雾蓝","#7c93b8"], ["湖灰","#6d8ea0"], ["浅灰蓝","#b6c2d2"], ["薰衣草灰","#9b8ec4"], ["藕荷","#b39eb5"], ["玫瑰灰","#c08a9a"], ["浅粉灰","#d8b4c0"], ["陶土灰","#b07d62"], ["沙色","#c2a878"], ["奶咖","#a68a64"], ["暖褐灰","#a1887f"], ["橄榄灰","#8a9160"], ["苔绿灰","#6b8f71"], ["浅青灰","#a8c3bc"]],
-  accent: [["默认",""], ["嫩粉","#e75480"], ["爱心橙红","#d63a00"], ["玫红","#c2185b"], ["紫罗兰","#7c3aed"], ["天空蓝","#1e88e5"], ["翡翠绿","#0f9d63"], ["青碧","#0d9488"], ["琥珀","#b45309"], ["红宝石","#e11d48"], ["珊瑚红","#e0524d"], ["橘橙","#ea580c"], ["金黄","#a16207"], ["青柠绿","#4d7c0f"], ["翠绿","#059669"], ["墨绿","#065f46"], ["青色","#0891b2"], ["湖蓝","#0369a1"], ["宝蓝","#1d4ed8"], ["靛蓝","#4338ca"], ["葡萄紫","#7e22ce"], ["品红","#a21caf"], ["粉红","#db2777"], ["玫瑰红","#be123c"], ["深红","#991b1b"]],
-  btn: [["默认",""], ["嫩粉","#f7a8b8"], ["樱花粉","#fbcfe8"], ["玫瑰粉","#fecdd3"], ["珊瑚","#fda4af"], ["蜜桃","#fed7aa"], ["杏黄","#fde68a"], ["柠檬","#fef08a"], ["青柠","#d9f99d"], ["薄荷","#a7f3d0"], ["天青","#a5f3fc"], ["浅蓝","#bfdbfe"], ["丁香","#ddd6fe"], ["薰衣草","#e9d5ff"], ["爱心橙红","#d63a00"], ["玫红","#c2185b"], ["粉红","#ec4899"], ["橘橙","#f97316"], ["琥珀","#d97706"], ["翡翠绿","#0f9d63"], ["青碧","#0d9488"], ["天空蓝","#1e88e5"], ["宝蓝","#2563eb"], ["紫罗兰","#7c3aed"], ["葡萄紫","#9333ea"], ["深灰","#4b5563"]],
-  ambient: [["默认",""], ["粉紫","#c084fc"], ["嫩粉","#f9a8c9"], ["天空蓝","#7dd3fc"], ["青碧","#5eead4"], ["琥珀","#fcd34d"], ["爱心橙","#fdba74"], ["紫罗兰","#a78bfa"], ["樱花粉","#fbcfe8"], ["玫瑰粉","#fecdd3"], ["珊瑚粉","#fda4af"], ["粉红","#f472b6"], ["蜜桃","#fed7aa"], ["杏黄","#fde68a"], ["柠檬黄","#fef08a"], ["青柠","#d9f99d"], ["薄荷","#a7f3d0"], ["翡翠浅","#6ee7b7"], ["天青","#a5f3fc"], ["湖蓝浅","#67e8f9"], ["浅蓝","#bfdbfe"], ["宝蓝浅","#93c5fd"], ["丁香","#ddd6fe"], ["薰衣草","#e9d5ff"], ["品红浅","#f0abfc"], ["紫罗兰深","#8b5cf6"]]
+  on: [["默认",""], ["爱心橙红","#d63a00"], ["嫩粉","#e75480"], ["玫红","#c2185b"], ["翡翠绿","#0f9d63"], ["天空蓝","#1e88e5"], ["紫罗兰","#7c3aed"], ["青碧","#0d9488"], ["琥珀","#d97706"], ["红宝石","#e11d48"], ["珊瑚红","#ff6b5e"], ["橘橙","#f97316"], ["金黄","#ca8a04"], ["青柠绿","#65a30d"], ["翠绿","#10b981"], ["墨绿","#047857"], ["青色","#06b6d4"], ["湖蓝","#0284c7"], ["宝蓝","#2563eb"], ["靛蓝","#4f46e5"], ["葡萄紫","#9333ea"], ["品红","#c026d3"], ["粉红","#ec4899"], ["玫瑰红","#f43f5e"], ["深红","#b91c1c"], ["纯白","#ffffff"], ["雪白","#f8fafc"], ["米白","#faf3e3"], ["奶白","#fff8ec"], ["纯黑","#000000"], ["炭黑","#171717"], ["墨黑","#1f2430"], ["深灰","#404040"], ["中灰","#737373"], ["浅灰","#d4d4d4"], ["银色","#c0c0c0"], ["正红","#e60012"], ["朱红","#f04e23"], ["橙红","#ff5722"], ["橙色","#ff7a00"], ["金橙","#ff9800"], ["黄色","#ffd600"], ["柠檬黄","#fff176"], ["草绿","#7ac74f"], ["正绿","#00a651"], ["深绿","#00693c"], ["墨绿","#004d40"], ["青色","#00bcd4"], ["天蓝","#29b6f6"], ["正蓝","#1565ff"], ["深蓝","#0d2a6b"], ["藏青","#1a2a4a"], ["紫色","#7b1fa2"], ["深紫","#4a148c"], ["粉色","#ff8fab"], ["桃粉","#ffb6c1"], ["玫粉","#e91e63"], ["棕色","#795548"], ["咖啡","#4e342e"], ["卡其","#b8a67a"], ["军绿","#556b2f"], ["酒红","#7b1e2b"], ["藏红","#c62828"], ["湖绿","#009688"], ["靛青","#283593"]],
+  off: [["默认",""], ["雾灰紫","#8b7d9b"], ["蓝灰","#7d8aa0"], ["粉灰","#b08a96"], ["青灰","#7a948f"], ["暖灰","#9a8a80"], ["深灰","#4b5563"], ["浅银","#c3cad4"], ["石板灰","#64748b"], ["炭灰","#374151"], ["银灰","#9ca3af"], ["深蓝灰","#475569"], ["雾蓝","#7c93b8"], ["湖灰","#6d8ea0"], ["浅灰蓝","#b6c2d2"], ["薰衣草灰","#9b8ec4"], ["藕荷","#b39eb5"], ["玫瑰灰","#c08a9a"], ["浅粉灰","#d8b4c0"], ["陶土灰","#b07d62"], ["沙色","#c2a878"], ["奶咖","#a68a64"], ["暖褐灰","#a1887f"], ["橄榄灰","#8a9160"], ["苔绿灰","#6b8f71"], ["浅青灰","#a8c3bc"], ["纯白","#ffffff"], ["雪白","#f8fafc"], ["米白","#faf3e3"], ["奶白","#fff8ec"], ["纯黑","#000000"], ["炭黑","#171717"], ["墨黑","#1f2430"], ["深灰","#404040"], ["中灰","#737373"], ["浅灰","#d4d4d4"], ["银色","#c0c0c0"], ["正红","#e60012"], ["朱红","#f04e23"], ["橙红","#ff5722"], ["橙色","#ff7a00"], ["金橙","#ff9800"], ["黄色","#ffd600"], ["柠檬黄","#fff176"], ["草绿","#7ac74f"], ["正绿","#00a651"], ["深绿","#00693c"], ["墨绿","#004d40"], ["青色","#00bcd4"], ["天蓝","#29b6f6"], ["正蓝","#1565ff"], ["深蓝","#0d2a6b"], ["藏青","#1a2a4a"], ["紫色","#7b1fa2"], ["深紫","#4a148c"], ["粉色","#ff8fab"], ["桃粉","#ffb6c1"], ["玫粉","#e91e63"], ["棕色","#795548"], ["咖啡","#4e342e"], ["卡其","#b8a67a"], ["军绿","#556b2f"], ["酒红","#7b1e2b"], ["藏红","#c62828"], ["湖绿","#009688"], ["靛青","#283593"]],
+  accent: [["默认",""], ["嫩粉","#e75480"], ["爱心橙红","#d63a00"], ["玫红","#c2185b"], ["紫罗兰","#7c3aed"], ["天空蓝","#1e88e5"], ["翡翠绿","#0f9d63"], ["青碧","#0d9488"], ["琥珀","#b45309"], ["红宝石","#e11d48"], ["珊瑚红","#e0524d"], ["橘橙","#ea580c"], ["金黄","#a16207"], ["青柠绿","#4d7c0f"], ["翠绿","#059669"], ["墨绿","#065f46"], ["青色","#0891b2"], ["湖蓝","#0369a1"], ["宝蓝","#1d4ed8"], ["靛蓝","#4338ca"], ["葡萄紫","#7e22ce"], ["品红","#a21caf"], ["粉红","#db2777"], ["玫瑰红","#be123c"], ["深红","#991b1b"], ["纯白","#ffffff"], ["雪白","#f8fafc"], ["米白","#faf3e3"], ["奶白","#fff8ec"], ["纯黑","#000000"], ["炭黑","#171717"], ["墨黑","#1f2430"], ["深灰","#404040"], ["中灰","#737373"], ["浅灰","#d4d4d4"], ["银色","#c0c0c0"], ["正红","#e60012"], ["朱红","#f04e23"], ["橙红","#ff5722"], ["橙色","#ff7a00"], ["金橙","#ff9800"], ["黄色","#ffd600"], ["柠檬黄","#fff176"], ["草绿","#7ac74f"], ["正绿","#00a651"], ["深绿","#00693c"], ["墨绿","#004d40"], ["青色","#00bcd4"], ["天蓝","#29b6f6"], ["正蓝","#1565ff"], ["深蓝","#0d2a6b"], ["藏青","#1a2a4a"], ["紫色","#7b1fa2"], ["深紫","#4a148c"], ["粉色","#ff8fab"], ["桃粉","#ffb6c1"], ["玫粉","#e91e63"], ["棕色","#795548"], ["咖啡","#4e342e"], ["卡其","#b8a67a"], ["军绿","#556b2f"], ["酒红","#7b1e2b"], ["藏红","#c62828"], ["湖绿","#009688"], ["靛青","#283593"]],
+  btn: [["默认",""], ["嫩粉","#f7a8b8"], ["樱花粉","#fbcfe8"], ["玫瑰粉","#fecdd3"], ["珊瑚","#fda4af"], ["蜜桃","#fed7aa"], ["杏黄","#fde68a"], ["柠檬","#fef08a"], ["青柠","#d9f99d"], ["薄荷","#a7f3d0"], ["天青","#a5f3fc"], ["浅蓝","#bfdbfe"], ["丁香","#ddd6fe"], ["薰衣草","#e9d5ff"], ["爱心橙红","#d63a00"], ["玫红","#c2185b"], ["粉红","#ec4899"], ["橘橙","#f97316"], ["琥珀","#d97706"], ["翡翠绿","#0f9d63"], ["青碧","#0d9488"], ["天空蓝","#1e88e5"], ["宝蓝","#2563eb"], ["紫罗兰","#7c3aed"], ["葡萄紫","#9333ea"], ["深灰","#4b5563"], ["纯白","#ffffff"], ["雪白","#f8fafc"], ["米白","#faf3e3"], ["奶白","#fff8ec"], ["纯黑","#000000"], ["炭黑","#171717"], ["墨黑","#1f2430"], ["深灰","#404040"], ["中灰","#737373"], ["浅灰","#d4d4d4"], ["银色","#c0c0c0"], ["正红","#e60012"], ["朱红","#f04e23"], ["橙红","#ff5722"], ["橙色","#ff7a00"], ["金橙","#ff9800"], ["黄色","#ffd600"], ["柠檬黄","#fff176"], ["草绿","#7ac74f"], ["正绿","#00a651"], ["深绿","#00693c"], ["墨绿","#004d40"], ["青色","#00bcd4"], ["天蓝","#29b6f6"], ["正蓝","#1565ff"], ["深蓝","#0d2a6b"], ["藏青","#1a2a4a"], ["紫色","#7b1fa2"], ["深紫","#4a148c"], ["粉色","#ff8fab"], ["桃粉","#ffb6c1"], ["玫粉","#e91e63"], ["棕色","#795548"], ["咖啡","#4e342e"], ["卡其","#b8a67a"], ["军绿","#556b2f"], ["酒红","#7b1e2b"], ["藏红","#c62828"], ["湖绿","#009688"], ["靛青","#283593"]],
+  ambient: [["默认",""], ["粉紫","#c084fc"], ["嫩粉","#f9a8c9"], ["天空蓝","#7dd3fc"], ["青碧","#5eead4"], ["琥珀","#fcd34d"], ["爱心橙","#fdba74"], ["紫罗兰","#a78bfa"], ["樱花粉","#fbcfe8"], ["玫瑰粉","#fecdd3"], ["珊瑚粉","#fda4af"], ["粉红","#f472b6"], ["蜜桃","#fed7aa"], ["杏黄","#fde68a"], ["柠檬黄","#fef08a"], ["青柠","#d9f99d"], ["薄荷","#a7f3d0"], ["翡翠浅","#6ee7b7"], ["天青","#a5f3fc"], ["湖蓝浅","#67e8f9"], ["浅蓝","#bfdbfe"], ["宝蓝浅","#93c5fd"], ["丁香","#ddd6fe"], ["薰衣草","#e9d5ff"], ["品红浅","#f0abfc"], ["紫罗兰深","#8b5cf6"], ["纯白","#ffffff"], ["雪白","#f8fafc"], ["米白","#faf3e3"], ["奶白","#fff8ec"], ["纯黑","#000000"], ["炭黑","#171717"], ["墨黑","#1f2430"], ["深灰","#404040"], ["中灰","#737373"], ["浅灰","#d4d4d4"], ["银色","#c0c0c0"], ["正红","#e60012"], ["朱红","#f04e23"], ["橙红","#ff5722"], ["橙色","#ff7a00"], ["金橙","#ff9800"], ["黄色","#ffd600"], ["柠檬黄","#fff176"], ["草绿","#7ac74f"], ["正绿","#00a651"], ["深绿","#00693c"], ["墨绿","#004d40"], ["青色","#00bcd4"], ["天蓝","#29b6f6"], ["正蓝","#1565ff"], ["深蓝","#0d2a6b"], ["藏青","#1a2a4a"], ["紫色","#7b1fa2"], ["深紫","#4a148c"], ["粉色","#ff8fab"], ["桃粉","#ffb6c1"], ["玫粉","#e91e63"], ["棕色","#795548"], ["咖啡","#4e342e"], ["卡其","#b8a67a"], ["军绿","#556b2f"], ["酒红","#7b1e2b"], ["藏红","#c62828"], ["湖绿","#009688"], ["靛青","#283593"]]
 };
 let uiColors = {};
 try { uiColors = JSON.parse(localStorage.getItem("ml-colors") || "{}") || {}; } catch(e){ uiColors = {}; }
@@ -2688,6 +2762,34 @@ function floatToggle(e){
 }
 $("#swFloat").onchange = floatToggle;
 $("#swFloat2").onchange = floatToggle;
+/* v3.9 广告清理：开启前先弹确认（误触/检测面），取消保持关闭 */
+function a11yToggle(e){
+  if (!e.target.checked){
+    switchAct(e.target, "set-a11y 0", "广告清理已关闭",
+      v => { state.a11y_clean = v ? 1 : 0; state.a11y_running = false; renderStatus(""); });
+    return;
+  }
+  e.target.checked = false;
+  $("#a11yConfirmDialog").style.display = "flex";
+}
+$("#swA11y").onchange = a11yToggle;
+$("#btnA11yCancel").onclick = () => {
+  $("#a11yConfirmDialog").style.display = "none";
+  toast("已取消，广告清理保持关闭");
+};
+$("#a11yConfirmDialog").onclick = e => {
+  if (e.target === e.currentTarget){
+    e.currentTarget.style.display = "none";
+    toast("已取消，广告清理保持关闭");
+  }
+};
+$("#btnA11yConfirm").onclick = () => {
+  $("#a11yConfirmDialog").style.display = "none";
+  const sw = $("#swA11y");
+  sw.checked = true;
+  switchAct(sw, "set-a11y 1", "广告清理已开启，名单应用里会自动点跳过/关闭",
+    v => { state.a11y_clean = v ? 1 : 0; renderStatus(""); });
+};
 async function markCapture(btn){
   const list = $("#floatMarkList");
   if (btn) setBtnBusy(btn, true);

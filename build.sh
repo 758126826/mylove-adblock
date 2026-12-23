@@ -56,6 +56,7 @@ mkdir -p build module module/source/vendor
 cp src/engine.c module/source/engine.c
 cp src/AppMeta.java module/source/AppMeta.java
 cp src/FloatMark.java module/source/FloatMark.java
+cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
 # 应用名称/图标辅助程序 dex：有 JDK17+d8 时从源码重建，
 # 否则用仓库内已提交的 module/appmeta.dex（源码在 src/AppMeta.java）。
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ] && [ -n "${D8_JAR:-}" ]; then
@@ -81,6 +82,16 @@ elif [ -f module/appmeta.dex ] && [ -f module/floatmark.dex ]; then
 else
     echo "错误：缺 module/appmeta.dex 或 module/floatmark.dex 且无 JDK/d8 工具链" >&2
     exit 1
+fi
+# 无障碍广告清理小应用：有完整工具链+签名密钥时重建，
+# 否则用仓库内已提交的 module/adclean.apk（源码 src/adclean/）。
+if [ -x tools/android-14/aapt2 ] && [ -f tools/platform/android-34/android.jar ] && \
+   [ -f "$HOME/workspace/young-hosts-private/adclean.keystore" ]; then
+    sh src/adclean/build_apk.sh
+elif [ -f module/adclean.apk ]; then
+    echo "adclean.apk 使用仓库内已构建产物（工具链齐全时自动重建）"
+else
+    echo "错误：缺 module/adclean.apk 且无完整工具链" >&2; exit 1
 fi
 cp src/vendor/* module/source/vendor/ 2>/dev/null || true
 cp LICENSE NOTICE module/ 2>/dev/null || true
