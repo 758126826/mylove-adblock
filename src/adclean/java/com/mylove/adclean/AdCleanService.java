@@ -259,6 +259,99 @@ public class AdCleanService extends AccessibilityService {
         ui.removeCallbacks(foregroundPoll);
         ui.post(foregroundPoll);
     }
+    // v3.28 窗口内容校验根治（真机实锤：节点树全是桌面
+    // 最近任务界面、pkg 却标目标应用，坐标点全打在桌面上）：
+    // 事件包名是目标应用、活动窗口却是桌面时，旧版拿桌面
+    // 窗口按目标应用扫，右上角点的是桌面按钮。现扫描/兜底
+    // 前必须校验：root 包名等于目标，且节点 id 包名分布不
+    // 以桌面/系统界面为主；对不上整窗排除、不扫不点。
+    private String lastRootPkg = "";
+    private String lastIdDist = "";
+    private static String pkgOf(AccessibilityNodeInfo n) {
+        try {
+            CharSequence p = n == null ? null : n.getPackageName();
+            return p == null ? "" : p.toString();
+        } catch (Throwable t) { return ""; }
+    }
+    static boolean isSystemWindowPkg(String p) {
+        if (p == null || p.isEmpty()) return false;
+        String s = p.toLowerCase();
+        return s.contains(".launcher") || s.endsWith("launcher")
+                || s.equals("com.android.systemui")
+                || s.endsWith(".systemui")
+                || s.contains("inputmethod")
+                || s.equals("android");
+    }
+    static String idPkgOf(String vid) {
+        if (vid == null) return "";
+        int i = vid.indexOf(':');
+        return i > 0 ? vid.substring(0, i) : "";
+    }
+    // 候选节点 id 包名与目标不一致不点（桌面/系统按钮混进
+    // 目标窗口时靠这条挡；无 id 的自绘节点不受影响）
+    static boolean idAllowedForPkg(String vid, String pkg) {
+        String ip = idPkgOf(vid);
+        return ip.isEmpty() || ip.equals(pkg) || ip.equals("android");
+    }
+    private boolean windowContentOk(AccessibilityNodeInfo root,
+            String pkg) {
+        String rp = pkgOf(root);
+        lastRootPkg = rp;
+        if (root == null || pkg == null || !pkg.equals(rp)
+                || isSystemWindowPkg(rp)) {
+            lastIdDist = "reject:rootPkg=" + rp;
+            return false;
+        }
+        int sys = 0, target = 0, other = 0, seen = 0;
+        String firstSys = "";
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty() && seen < 200) {
+            AccessibilityNodeInfo n = q.poll();
+            seen++;
+            String ip = idPkgOf(n.getViewIdResourceName());
+            if (!ip.isEmpty()) {
+                if (ip.equals(pkg)) target++;
+                else if (isSystemWindowPkg(ip)) {
+                    sys++;
+                    if (firstSys.isEmpty()) firstSys = ip;
+                } else other++;
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+            if (n != root) {
+                try { n.recycle(); } catch (Throwable ignored) { }
+            }
+        }
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n != root) {
+                try { n.recycle(); } catch (Throwable ignored) { }
+            }
+        }
+        lastIdDist = "idTarget=" + target + ",idSys=" + sys
+                + ",idOther=" + other
+                + (firstSys.isEmpty() ? "" : ",sysPkg=" + firstSys);
+        return !(sys >= 2 && sys > target);
+    }
+    // 坐标兜底前确认前台真是目标应用：活动窗口是桌面/系统
+    // 界面或别的应用时不盲点，等下一轮（防点打在桌面上）
+    private boolean foregroundIsTarget(String pkg) {
+        AccessibilityNodeInfo active = null;
+        try {
+            active = getRootInActiveWindow();
+            if (active == null) return true;
+            return windowContentOk(active, pkg);
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (active != null) {
+                try { active.recycle(); } catch (Throwable ignored) { }
+            }
+        }
+    }
     // 扫一轮实际窗口，返回命中的名单包名（没命中 null）。
     // 输入法/系统界面窗口跳过，继续找其后面的名单应用窗口。
     private String pollScanOnce(Set<String> tg) {
@@ -277,11 +370,12 @@ public class AdCleanService extends AccessibilityService {
                 } catch (Throwable ignored) { }
             }
         } catch (Throwable ignored) { }
+        // v3.28 活动窗口排第一（roots 首个），内容校验通过
+        // 才算命中；桌面/系统窗口内容对不上整窗排除
         for (AccessibilityNodeInfo r : roots) {
             try {
-                CharSequence rp = r.getPackageName();
-                String p = rp == null ? "" : rp.toString();
-                if (tg.contains(p)
+                String p = pkgOf(r);
+                if (tg.contains(p) && windowContentOk(r, p)
                         && (bestPkg == null
                             || (isBrowser(p)
                                 && !isBrowser(bestPkg)))) {
@@ -304,9 +398,9 @@ public class AdCleanService extends AccessibilityService {
             for (AccessibilityNodeInfo r : roots) {
                 if (scanned >= 3) break;
                 try {
-                    CharSequence rp = r.getPackageName();
-                    String pp = rp == null ? "" : rp.toString();
+                    String pp = pkgOf(r);
                     if (!tg.contains(pp)) continue;
+                    if (!windowContentOk(r, pp)) continue;
                     if (!scannedWins.add(r.getWindowId())) continue;
                     scanned++;
                     scan(r, pp, System.currentTimeMillis());
@@ -429,6 +523,12 @@ public class AdCleanService extends AccessibilityService {
     }
 
     private void scan(AccessibilityNodeInfo root, String pkg, long now) {
+        // v3.28 窗口内容校验：root 包名/节点 id 分布对不上
+        // 目标应用整窗不扫（事件包名是目标、活动窗口是桌面
+        // 时旧版把桌面树当目标树扫，点全打在桌面上）
+        if (!windowContentOk(root, pkg)) return;
+        String scanRootPkg = lastRootPkg;
+        String scanIdDist = lastIdDist;
         // BFS 收集节点（上限 1600 个：评论区长列表旧上限 900 会漏掉靠后的广告卡）
         ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
         q.add(root);
@@ -493,6 +593,9 @@ public class AdCleanService extends AccessibilityService {
             String text = str(n.getText());
             String desc = str(n.getContentDescription());
             String label = !text.isEmpty() ? text : desc;
+            // v3.28 候选 id 包名与目标不一致不收不点
+            boolean idOk = idAllowedForPkg(
+                    n.getViewIdResourceName(), pkg);
             if (n.isScrollable()) scrollableCount++;
             if (n.isEditable()) editableCount++;
             if (n.isClickable() && n.isVisibleToUser()) clickableCount++;
@@ -518,7 +621,7 @@ public class AdCleanService extends AccessibilityService {
                     fullscreenNode = true;
             }
 
-            if ((isSkip(label) || isSkip(desc)) && skipNodes.size() < 6) {
+            if (idOk && (isSkip(label) || isSkip(desc)) && skipNodes.size() < 6) {
                 skipNodes.add(n);
                 if (skipNode == null) skipNode = n;
                 // v3.18 0 延迟：启动页时段一找到跳过就点，
@@ -529,17 +632,17 @@ public class AdCleanService extends AccessibilityService {
                     if (clickNode(n, pkg, "跳过", now)) return;
                 }
             }
-            if (dislikeNode == null && isDislike(label)) dislikeNode = n;
+            if (idOk && dislikeNode == null && isDislike(label)) dislikeNode = n;
             // v3.21 评论区关广告后常弹提示（已减少此类广告/知道了），
             // 收集提示关闭按钮，刚点过广告才点它（见下方）
-            if (promptNode == null && isPromptDismiss(label)
+            if (idOk && promptNode == null && isPromptDismiss(label)
                     && n.isVisibleToUser()) {
                 Rect pr = new Rect(); n.getBoundsInScreen(pr);
                 if (pr.width() > 0 && pr.width() <= 420
                         && pr.height() > 0 && pr.height() <= 220)
                     promptNode = n;
             }
-            if (isAdLabel(label)) {
+            if (idOk && isAdLabel(label)) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (r.width() > 0 && r.width() < 400 && r.height() > 0) adLabels.add(r);
@@ -548,7 +651,7 @@ public class AdCleanService extends AccessibilityService {
             // v3.22 跳过控件 id 放宽：各广告 SDK 命名不一
             // （skip_ad/btn_skip/ad_skip/tt_splash_skip 等），
             // id 里带 skip 就算跳过候选（仍受新鲜窗口/角落校验）
-            boolean idClose = vid != null
+            boolean idClose = idOk && vid != null
                 && vid.toLowerCase().contains("skip");
             if (idClose && skipNodes.size() < 6
                     && !skipNodes.contains(n)) {
@@ -559,10 +662,10 @@ public class AdCleanService extends AccessibilityService {
                     if (clickNode(n, pkg, "跳过", now)) return;
                 }
             }
-            boolean sdkId = vid != null && (vid.contains("ad_close")
+            boolean sdkId = idOk && vid != null && (vid.contains("ad_close")
                 || vid.contains("close_ad") || vid.contains("tt_close")
                 || vid.contains("ksad_close") || vid.contains("gromore_close"));
-            if (isClose(text) || isClose(desc) || sdkId) {
+            if (idOk && (isClose(text) || isClose(desc) || sdkId)) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 // 关闭按钮通常很小；大块区域不点，防误触
@@ -590,7 +693,7 @@ public class AdCleanService extends AccessibilityService {
                     }
                 }
             }
-            if (label.isEmpty() && isBrowser(pkg) && n.isVisibleToUser()) {
+            if (idOk && label.isEmpty() && isBrowser(pkg) && n.isVisibleToUser()) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (r.width() >= webIconMinPx && r.width() <= webIconCollectMaxPx
@@ -611,7 +714,7 @@ public class AdCleanService extends AccessibilityService {
             // v3.26 右上角候选放宽：旧版只收无文字小节点，带
             // 倒计时数字（「3」「3s」）或短文字的跳过胶囊被漏掉；
             // 现短标签也收，纯数字倒计时标记优先
-            if ((label.isEmpty() || (label.length() <= 8 && !never(label)))
+            if (idOk && (label.isEmpty() || (label.length() <= 8 && !never(label)))
                     && n.isVisibleToUser() && rootRect.width() > 0) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
@@ -625,7 +728,7 @@ public class AdCleanService extends AccessibilityService {
                             || isCountdownDigit(desc));
                 }
             }
-            if (label.isEmpty() && n.isClickable() && n.isVisibleToUser()) {
+            if (idOk && label.isEmpty() && n.isClickable() && n.isVisibleToUser()) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (r.width() >= 36 && r.width() <= 170
@@ -707,7 +810,10 @@ public class AdCleanService extends AccessibilityService {
         // 热启动晚出现的启动页：切前台 30 秒内画像强也兜底，
         // 但无证据坐标盲点只限刚开启 12 秒内（见下方）
         boolean lateSplash = strongSplash && fgAgeMs < 30000;
-        boolean fallbackGate = (freshSplash || lateSplash)
+        // v3.28 坐标/角落兜底前确认前台真是目标应用窗口：
+        // 活动窗口是桌面/系统界面时不盲点，等下一轮
+        boolean fgTarget = foregroundIsTarget(pkg);
+        boolean fallbackGate = fgTarget && (freshSplash || lateSplash)
                 && (adEvidence || splashLike)
                 && (adEvidence ? seen < 1600 : seen < 1600)
                 && rootRect.width() > 0 && rootRect.height() > 0;
@@ -716,7 +822,8 @@ public class AdCleanService extends AccessibilityService {
                     clickableCount, editableCount, scrollableCount,
                     fullscreenNode, adLabels.size(), skipNodes.size(),
                     cornerNodes.size(), adEvidence, splashLike,
-                    strongSplash, fallbackGate, treeDump);
+                    strongSplash, fallbackGate, treeDump,
+                    scanRootPkg, scanIdDist, fgTarget);
         }
         if (fallbackGate) {
             if (!pkg.equals(splashFallbackPkg)
@@ -1363,7 +1470,8 @@ public class AdCleanService extends AccessibilityService {
             boolean fullscreenNode, int adLabelCount, int skipCount,
             int cornerCount, boolean adEvidence, boolean splashLike,
             boolean strongSplash, boolean fallbackGate,
-            StringBuilder treeDump) {
+            StringBuilder treeDump, String rootPkg, String idDist,
+            boolean fgTarget) {
         try {
             String sig = pkg + "|" + windowId + "|" + lastWindowMs;
             if (sig.equals(splashDumpSig) && now - splashDumpMs < 1500)
@@ -1372,6 +1480,9 @@ public class AdCleanService extends AccessibilityService {
             splashDumpMs = now;
             StringBuilder out = new StringBuilder();
             out.append("time=").append(now).append(" pkg=").append(pkg)
+                .append(" rootPkg=").append(rootPkg)
+                .append(" ").append(idDist)
+                .append(" fgTarget=").append(fgTarget ? 1 : 0)
                 .append(" window=").append(windowId)
                 .append(" ageMs=").append(now - lastWindowMs)
                 .append(" seen=").append(seen)
