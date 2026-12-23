@@ -36,6 +36,9 @@ cp data/image_cdn_whitelist.txt module/source/image_cdn_whitelist.txt
 cp data/functional_whitelist.txt module/source/functional_whitelist.txt
 cp data/pcdn_blacklist.txt module/source/pcdn_blacklist.txt
 cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
+# v3.24 包内小应用版本门槛与源码清单同步生成，防写死旧数字
+grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' > module/adclean.version
+[ -s module/adclean.version ] || { echo "错误：读不到 adclean versionCode" >&2; exit 1; }
 
 python3 - "$OUT" <<'PYEOF'
 import os, sys, zipfile
@@ -46,6 +49,7 @@ files = {
 "uninstall.sh": 0o755, "ctl.sh": 0o755,
     "update_rules.sh": 0o755, "sources.conf": 0o644,
     "seed_rules.txt": 0o644, "young_hosts": 0o755, "appmeta.dex": 0o644, "adclean.apk": 0o644,
+    "adclean.version": 0o644,
     "webroot/index.html": 0o644, "webroot/icon.png": 0o644,
     "META-INF/com/google/android/update-binary": 0o755,
     "META-INF/com/google/android/updater-script": 0o644,

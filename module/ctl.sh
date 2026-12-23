@@ -1729,14 +1729,27 @@ a11y_running() {
 a11y_install() {
     [ -f "$MODDIR/adclean.apk" ] || return 1
     command -v pm >/dev/null 2>&1 || return 1
-    # 已装且版本不旧才跳过（# v3.18 小应用启动页 0 延迟，
-    # 旧版装着不升级按钮残留还在）
+    # v3.24 真根因修复：旧版把「已装版本够新」的门槛写死成
+    # v3.18 的数字，之后小应用每次升版门槛没跟上，手机上
+    # 一直装着旧小应用（新版手势声明等更新从未装上，启动页
+    # 跳过手势被系统拒绝、广告播完才进应用）。现门槛读包内
+    # adclean.version（与包内小应用版本同步，出包时自动生成），
+    # 绝不再写死数字；读不到门槛就强制覆盖装，不猜。
+    want=$(cat "$MODDIR/adclean.version" 2>/dev/null | tr -d ' \r\n')
+    case "$want" in ''|*[!0-9]*) want=999999 ;; esac
     vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
         | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
     case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
-    [ "$vc" -ge 318 ] && return 0
-    pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1
-    pm path "$A11Y_PKG" >/dev/null 2>&1
+    [ "$vc" -ge "$want" ] && return 0
+    was_running=$(a11y_running)
+    pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1 || return 1
+    pm path "$A11Y_PKG" >/dev/null 2>&1 || return 1
+    # 升级后服务自动恢复：覆盖装会让已启用的无障碍服务停掉，
+    # 原本开着就关开一次重新拉起，不用用户手动折腾
+    if [ "$was_running" = "true" ]; then
+        a11y_disable; sleep 1; a11y_enable >/dev/null 2>&1 || true
+    fi
+    return 0
 }
 a11y_enable() {
     a11y_install || return 1

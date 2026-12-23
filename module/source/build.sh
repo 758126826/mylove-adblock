@@ -83,6 +83,7 @@ elif [ -f module/adclean.apk ]; then
 else
     echo "错误：缺 module/adclean.apk 且无完整工具链" >&2; exit 1
 fi
+grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' > module/adclean.version
 cp src/vendor/* module/source/vendor/ 2>/dev/null || true
 cp LICENSE NOTICE module/ 2>/dev/null || true
 ML_VER="$(grep -E '^version=' module/module.prop | cut -d= -f2 | sed 's/^v//')"

@@ -5,7 +5,7 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.23"
+ui_print "       My Love 去广告 v3.24"
 ui_print "======================================"
 
 ARCH=$(uname -m 2>/dev/null)
@@ -27,7 +27,7 @@ chmod 755 "$MODPATH/young_hosts" "$MODPATH/ctl.sh" "$MODPATH/update_rules.sh" \
 # v2.7 移除管理器 ▶ 按钮：升级时清掉旧版残留 action.sh
 rm -f "$MODPATH/action.sh"
 chmod 644 "$MODPATH/module.prop" "$MODPATH/seed_rules.txt" "$MODPATH/sources.conf" \
-          "$MODPATH/appmeta.dex" "$MODPATH/adclean.apk" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
+          "$MODPATH/appmeta.dex" "$MODPATH/adclean.apk" "$MODPATH/adclean.version" "$MODPATH/webroot/index.html" "$MODPATH/webroot/icon.png" 2>/dev/null
 chmod 755 "$MODPATH/webroot" 2>/dev/null
 
 if ! "$MODPATH/young_hosts" --version >/dev/null 2>&1; then
