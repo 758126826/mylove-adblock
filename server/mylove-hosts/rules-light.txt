@@ -1,4 +1,4 @@
-# My Love merged rules: black=19603 white=260
+# My Love merged rules: black=19604 white=260
 @@||a.hcaptcha.com^$important
 @@||challenges.cloudflare.com^$important
 @@||cm.passport.iqiyi.com^$important
@@ -7021,6 +7021,7 @@ app.investmentadvisors.53.com
 app.log.nf.migu.cn
 app.lz55.cn
 app.m1.adsolutions.yp.com
+app.snipastekn.cn
 app.starschina.com
 app.uc.cn
 appad-api-01.perfectcorp.com
