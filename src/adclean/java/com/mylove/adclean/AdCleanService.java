@@ -79,7 +79,8 @@ public class AdCleanService extends AccessibilityService {
         "还款", "开户", "签约", "订购", "订阅", "续费", "注销",
         "格式化", "恢复出厂", "重启", "关机", "拨打", "呼叫",
         "接听", "挂断", "录音", "拍照", "录像", "定位", "通讯录",
-        "剪贴板", "分享", "转发", "收藏", "关注", "点赞", "评论"
+        "剪贴板", "分享", "转发", "收藏", "关注", "点赞", "评论",
+        "设置", "提醒"
     };
 
     private long lastScanMs = 0;
@@ -846,7 +847,16 @@ public class AdCleanService extends AccessibilityService {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 // 关闭按钮通常很小；大块区域不点，防误触
-                if (r.width() > 0 && r.width() <= 220 && r.height() > 0
+                // v3.31 包含匹配场景约束：长文案关闭类（如
+                // 关闭此悬浮窗）只认小尺寸靠右的真叉，设置页
+                // 整行「关闭通知」类不收（never 另排设置/提醒）
+                boolean closeSceneOk = sdkId
+                        || (r.width() <= 220 && r.height() <= 220
+                            && (Math.max(text.length(), desc.length()) <= 4
+                                || (rootRect.width() > 0
+                                    && r.centerX() > rootRect.left
+                                        + rootRect.width() / 2)));
+                if (closeSceneOk && r.width() > 0 && r.width() <= 220 && r.height() > 0
                         && r.height() <= 220 && n.isVisibleToUser()
                         && !hasSearchAncestor(n)
                         && (isBrowser(pkg)
@@ -1533,10 +1543,10 @@ public class AdCleanService extends AccessibilityService {
                         if (a.length == 4 && b.length == 4
                                 && a[0].equals(b[0]) && a[1].equals(b[1])
                                 && a[2].equals(b[2])
-                                && Math.abs(r.width() - w) <= Math.max(24, w / 2)
-                                && Math.abs(r.height() - h) <= Math.max(24, h / 2)
-                                && Math.abs(r.centerX() - cx) <= 60
-                                && Math.abs(r.centerY() - cy) <= 60)
+                                && Math.abs(r.width() - w) <= 20
+                                && Math.abs(r.height() - h) <= 20
+                                && Math.abs(r.centerX() - cx) <= 20
+                                && Math.abs(r.centerY() - cy) <= 20)
                             return true;
                     } else if (Math.abs(r.centerX() - cx) <= 24
                             && Math.abs(r.centerY() - cy) <= 24
@@ -1838,10 +1848,18 @@ public class AdCleanService extends AccessibilityService {
                 .append(" candidates=").append(candidates)
                 .append('\n').append(treeDump);
             if (out.length() > 65536) out.setLength(65536);
-            FileOutputStream o = new FileOutputStream(
-                    new File(floatDir(), "browser_tree.txt"));
-            o.write(out.toString().getBytes("UTF-8"));
-            o.close();
+            // v3.31 异步写：采样落盘不占扫描线程，节流已在
+            // 调用处（5 秒一帧），写失败静默不影响关闭逻辑
+            final byte[] data = out.toString().getBytes("UTF-8");
+            final File dst = new File(floatDir(), "browser_tree.txt");
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        FileOutputStream o = new FileOutputStream(dst);
+                        o.write(data); o.close();
+                    } catch (Throwable ignored) { }
+                }
+            }).start();
         } catch (Throwable ignored) { }
     }
     // 网页叉位置记忆文件：包名 窗口类型 x y 时间戳，

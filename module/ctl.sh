@@ -1896,6 +1896,7 @@ a11y_autoblock_process() {
     while read -r ts what pkg; do
         case "$ts" in ''|*[!0-9]*) continue ;; esac
         [ "$ts" -le "$wm" ] && continue
+        # 尝试未生效记录不在白名单，自动判定不吃失败记录防污染黑名单
         case "$what" in 跳过|关闭广告卡|关闭弹窗广告|关闭网页弹窗|关闭应用浮层|不感兴趣) ;; *)
             [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue ;; esac
         case "$pkg" in *[!A-Za-z0-9_.]*|'')
@@ -2263,15 +2264,15 @@ cmd_diag() {
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
         "$(tail_b64 "$DATA/meta.log")" \
-        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
         "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)" \
         "$adclean_vc" "$adclean_want" "$(a11y_running)" \
-        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
         "$diag_a11y_clean" "$diag_a11y_speed" "$diag_a11y_browser" \
         "$(json_escape "$diag_browser_scan")" \
-        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')"
+        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')"
 }
 
 cmd_upload_issue() {
