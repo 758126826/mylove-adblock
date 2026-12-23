@@ -309,6 +309,16 @@ int main(void) {
     inet_pton(AF_INET6, "2400:3200::1", &s6); inet_pton(AF_INET6, "fe80::2", &d6);
     uint8_t seg[2048];
     size_t slen = build_udp_v6(&s6, &d6, 53, 12345, q, qlen, seg, sizeof(seg));
+    /* v3.10 full IPv6 header builder (HDRINCL forge) */
+    { uint8_t pkt6[2048];
+      size_t p6 = build_ipv6_udp(&s6, &d6, 53, 12345, q, qlen, pkt6, sizeof(pkt6));
+      CHECK(p6 == 40 + slen);
+      CHECK(pkt6[0] == 0x60 && pkt6[6] == IPPROTO_UDP);
+      CHECK(((pkt6[4] << 8) | pkt6[5]) == (int)slen);
+      CHECK(memcmp(pkt6 + 8, &s6, 16) == 0 && memcmp(pkt6 + 24, &d6, 16) == 0);
+      CHECK(memcmp(pkt6 + 40, seg, slen) == 0);
+      CHECK(build_ipv6_udp(&s6, &d6, 53, 12345, q, qlen, pkt6, 40) == 0);
+    }
     CHECK(slen == 8 + qlen);
     uint16_t saved; memcpy(&saved, seg + 6, 2);
     CHECK(udp_checksum_v6(&s6, &d6, seg, slen) == 0 || saved != 0);

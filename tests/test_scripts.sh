@@ -166,7 +166,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.9' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.10' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -621,7 +621,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.9' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.10' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -851,14 +851,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.9' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=32' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.10' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=33' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.9/versionCode 32、签名注释、无原作者标识"
+ok "v3.10/versionCode 33、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -867,8 +867,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.9' and d['versionCode']==32, d
-assert d['zipUrl'].startswith('https://') and 'v3.9' in d['zipUrl'], d
+assert d['version']=='v3.10' and d['versionCode']==33, d
+assert d['zipUrl'].startswith('https://') and 'v3.10' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -880,7 +880,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.9 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.10 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -963,7 +963,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.9' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.10' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -973,12 +973,23 @@ sleep 1
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
 pycheck "$out" "d['desired']=='on' and d['watchdog_pid']==0"
 out=$(timeout 10 sh "$MOD/ctl.sh" watchdog)
-pycheck "$out" "d['watchdog']=='disabled'"
+pycheck "$out" "d['watchdog']=='5min-liveness'"
 epid=$(cat "$DATA/daemon.pid"); kill -9 "$epid" 2>/dev/null
 sleep 4
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
 pycheck "$out" "d['running']==False"
-ok "无看护自动拉起（死亡不复活，靠引擎进程内永生）"
+# v3.10 看护存活检查：desired=on 引擎死亡自动拉起并计数
+out=$(timeout 15 sh "$MOD/ctl.sh" watchdog-check)
+pycheck "$out" "d['watchdog']=='restarted'"
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['running']==True"
+out=$(timeout 10 sh "$MOD/ctl.sh" watchdog-check)
+pycheck "$out" "d['watchdog']=='running'"
+ok "v3.10 看护存活检查自动拉起"
+timeout 15 sh "$MOD/ctl.sh" stop >/dev/null || fail "v310 stop for desired-off check"
+out=$(timeout 10 sh "$MOD/ctl.sh" watchdog-check)
+pycheck "$out" "d['watchdog']=='skipped-desired-off'"
+ok "v3.10 desired=off 看护不复活"
 timeout 15 sh "$MOD/ctl.sh" start >/dev/null || fail "v17 manual restart"
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
 pycheck "$out" "d['running']==True"

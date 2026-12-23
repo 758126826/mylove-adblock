@@ -3399,7 +3399,7 @@ async function loadDiag(){
     const startedTxt = d.engine_started ?
       new Date(d.engine_started * 1000).toLocaleString() : "（无）";
     lines.push("引擎期望: " + (d.desired || "（未设置）") +
-      "，无看护（进程内永生）" +
+      "，看护每5分钟存活检查自动拉起" +
       "，引擎启动时刻: " + startedTxt +
       "，历史拉起次数: " + (d.engine_restarts || 0));
     lines.push("--- engine.exit（最近退出原因）---");

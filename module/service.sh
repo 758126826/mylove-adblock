@@ -218,11 +218,15 @@ else
           [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break
           [ -f "$DATA/.sync_loop.stop" ] && break
           sh "$MODDIR/ctl.sh" housekeeping >/dev/null 2>&1
+          sh "$MODDIR/ctl.sh" watchdog-check >/dev/null 2>&1
           sh "$MODDIR/ctl.sh" sync-auto >/dev/null 2>&1
           n=0
-          while [ $n -lt 6 ]; do
-              sleep 3600; n=$((n + 1))
-              sh "$MODDIR/ctl.sh" housekeeping >/dev/null 2>&1
+          while [ $n -lt 72 ]; do
+              sleep 300; n=$((n + 1))
+              # v3.10 每 5 分钟存活检查（只 kill -0，省电）：引擎被
+              # 外部杀掉 5 分钟内自动拉起，不再永久躺平放行广告
+              sh "$MODDIR/ctl.sh" watchdog-check >/dev/null 2>&1
+              [ $((n % 12)) -eq 0 ] && sh "$MODDIR/ctl.sh" housekeeping >/dev/null 2>&1
               [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break 2
               [ -f "$DATA/.sync_loop.stop" ] && break 2
           done

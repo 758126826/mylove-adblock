@@ -307,9 +307,54 @@ elog() {
         >> "$DATA/engine.log" 2>/dev/null
 }
 cmd_watchdog() {
-    # v1.7 已取消看护：旧调用直接返回，绝不轮询/拉起。
+    # v3.10 低频看护：service 后台循环每 5 分钟调 watchdog-check
+    # 存活检查（只 kill -0，省电）；本命令保留兼容，报看护状态。
     kill_legacy_watchdog
-    echo '{"ok":true,"watchdog":"disabled"}'
+    echo '{"ok":true,"watchdog":"5min-liveness"}'
+}
+# v3.10 存活检查自动拉起：引擎被外部 SIGTERM 杀掉（真机 pid1384
+# root 反复杀、desired=on）后无机制恢复=广告全放行。只在
+# desired=on、模块未禁用、引擎确实不在时拉起；每小时最多 6 次
+# 防崩溃循环耗电，超限留痕停拉（手动启动不受限）。
+cmd_watchdog_check() {
+    ensure_defaults
+    if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
+        echo '{"ok":true,"watchdog":"skipped-disabled"}'; return 0
+    fi
+    if [ "$(desired_get)" != "on" ]; then
+        echo '{"ok":true,"watchdog":"skipped-desired-off"}'; return 0
+    fi
+    pid=$(daemon_pid)
+    if [ -n "$pid" ]; then
+        echo '{"ok":true,"watchdog":"running"}'; return 0
+    fi
+    now=$(date +%s); case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    hist="$DATA/.watchdog_restarts"
+    recent=0; kept=""
+    if [ -f "$hist" ]; then
+        while read -r ts; do
+            case "$ts" in ''|*[!0-9]*) continue ;; esac
+            if [ $((now - ts)) -lt 3600 ] && [ $((now - ts)) -ge 0 ]; then
+                recent=$((recent + 1)); kept="$kept$ts
+"
+            fi
+        done < "$hist"
+    fi
+    printf '%s' "$kept" > "$hist" 2>/dev/null
+    if [ "$recent" -ge 6 ]; then
+        elog "看护拉起超限（1小时内已拉 ${recent} 次），暂停自动拉起，可手动启动"
+        echo '{"ok":false,"watchdog":"rate-limited"}'; return 1
+    fi
+    restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
+    case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
+    printf '%s\n' $((restarts + 1)) > "$DATA/.engine_restarts" 2>/dev/null
+    printf '%s\n' "$now" >> "$hist" 2>/dev/null
+    elog "看护发现引擎不在（desired=on），自动拉起第 $((restarts + 1)) 次"
+    out=$(cmd_start)
+    case "$out" in
+        *'"ok":true'*) echo '{"ok":true,"watchdog":"restarted"}' ;;
+        *) elog "看护拉起失败：$out"; echo '{"ok":false,"watchdog":"restart-failed"}'; return 1 ;;
+    esac
 }
 # 包名 -> UID 列表（空格分隔），严格校验包名格式
 expand_uids() { # 主 UID -> 实际存在的 user 变体（v3.4 只扩 /data/user 实有，
@@ -2160,6 +2205,7 @@ reload_or_warn() {
 case "$1" in
     status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
+    watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     reload) lock_acquire_main "重载" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     *) lock_acquire_main "设置" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -2188,6 +2234,7 @@ case "$1" in
     selfcheck) cmd_selfcheck ;;
     upload-issue) cmd_upload_issue "$2" ;;
     watchdog) cmd_watchdog ;;
+    watchdog-check) cmd_watchdog_check ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
     reload) cmd_reload ;;

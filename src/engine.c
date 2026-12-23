@@ -1103,6 +1103,25 @@ size_t build_udp_v6(const struct in6_addr *src, const struct in6_addr *dst,
     return ulen;
 }
 
+/* v3.10 forge6 EINVAL 根因：旧版用 IPV6_PKTINFO 把源地址设成
+ * 被查询的 DNS 服务器（非本机地址），内核校验源地址必须是本机
+ * 已分配地址，直接 EINVAL，真机每次启动 20 条 forge6 失败。
+ * 改与 IPv4 相同：IPV6_HDRINCL + 自建完整 IPv6 头伪造源地址。 */
+size_t build_ipv6_udp(const struct in6_addr *src, const struct in6_addr *dst,
+                      uint16_t sport, uint16_t dport,
+                      const uint8_t *payload, size_t plen,
+                      uint8_t *out, size_t outsz) {
+    size_t total = 40 + 8 + plen;
+    if (total > outsz || plen + 8 > 65535) return 0;
+    memset(out, 0, total);
+    out[0] = 0x60; /* version 6 */
+    out[4] = (uint8_t)((8 + plen) >> 8); out[5] = (uint8_t)(8 + plen);
+    out[6] = IPPROTO_UDP; out[7] = 64; /* next header / hop limit */
+    memcpy(out + 8, src, 16); memcpy(out + 24, dst, 16);
+    build_udp_v6(src, dst, sport, dport, payload, plen, out + 40, outsz - 40);
+    return total;
+}
+
 /* fe80::/10 link-local check (v3.1 P1-2). */
 int is_link_local6(const struct in6_addr *a) {
     return a && a->s6_addr[0] == 0xfe && (a->s6_addr[1] & 0xc0) == 0x80;
@@ -1590,6 +1609,25 @@ static volatile sig_atomic_t g_daemonized = 0;
 static volatile sig_atomic_t g_term_sender_pid = 0;
 static volatile sig_atomic_t g_term_sender_uid = -1;
 static volatile sig_atomic_t g_term_sender_code = 0;
+/* v3.10：授权停止也记发送者 comm/cmdline + 放行原因。真机
+ * pid=1384 root 反复 SIGTERM 且 term_ignored=0，说明走了授权
+ * 通道（desired=off/停止标记/模块禁用/连发3次之一），旧版只记
+ * pid 分不清是哪条、更不知道 1384 是谁。handler 内 open/read
+ * /proc（async-signal-safe），engine.exit 直接可定因。 */
+static char g_term_sender_comm[64] = "";
+static char g_term_sender_cmdline[256] = "";
+static volatile sig_atomic_t g_term_auth_reason = 0;
+static const char *term_auth_reason_name(int r) {
+    switch (r) {
+        case 1: return "foreground";
+        case 2: return "init-or-kernel";
+        case 3: return "desired-off";
+        case 4: return "stop-marker";
+        case 5: return "module-disabled";
+        case 6: return "unauth-x3";
+        default: return "none";
+    }
+}
 static volatile sig_atomic_t g_term_ignored = 0;
 static volatile sig_atomic_t g_term_ignored_pending = 0;
 static volatile sig_atomic_t g_last_ignored_pid = 0;
@@ -1745,7 +1783,7 @@ static void write_engine_exit_ex(const char *reason, int sig,
         cpath[cn] = 0;
         crash_count = bump_crash_count_file(cpath);
     }
-    char buf[1536]; size_t n = 0;
+    char buf[2048]; size_t n = 0;
     n += fmt_str(buf + n, "pid="); n += fmt_long(buf + n, (long long)getpid());
     n += fmt_str(buf + n, "\nstarted="); n += fmt_long(buf + n, (long long)g_started_at);
     n += fmt_str(buf + n, "\nreason="); n += fmt_str(buf + n, reason ? reason : "?");
@@ -1770,14 +1808,30 @@ static void write_engine_exit_ex(const char *reason, int sig,
     n += fmt_str(buf + n, "\nterm_sender_pid="); n += fmt_long(buf + n, (int)g_term_sender_pid);
     n += fmt_str(buf + n, "\nterm_sender_uid="); n += fmt_long(buf + n, (int)g_term_sender_uid);
     n += fmt_str(buf + n, "\nterm_sender_code="); n += fmt_long(buf + n, (int)g_term_sender_code);
+    n += fmt_str(buf + n, "\nauth_reason=");
+    n += fmt_str(buf + n, term_auth_reason_name((int)g_term_auth_reason));
+    n += fmt_str(buf + n, "\nterm_sender_comm=");
+    n += fmt_str(buf + n, g_term_sender_comm);
+    n += fmt_str(buf + n, "\nterm_sender_cmdline=");
+    n += fmt_str(buf + n, g_term_sender_cmdline);
     n += fmt_str(buf + n, "\nterm_ignored_count="); n += fmt_long(buf + n, (int)g_term_ignored);
     n += fmt_str(buf + n, "\nlast_ignored_pid="); n += fmt_long(buf + n, (int)g_last_ignored_pid);
     n += fmt_str(buf + n, "\nlast_ignored_uid="); n += fmt_long(buf + n, (int)g_last_ignored_uid);
     n += fmt_str(buf + n, "\nlast_ignored_at="); n += fmt_long(buf + n, g_last_ignored_at);
     n += fmt_str(buf + n, "\n");
     if (n > sizeof(buf)) n = sizeof(buf);
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd >= 0) { if (write(fd, buf, n) < 0) {} close(fd); }
+    /* v3.10 原子落盘：tmp+rename，state-write 阶段被杀也不留半写文件 */
+    char tpath[720]; size_t tn = 0;
+    tn += fmt_str(tpath + tn, path);
+    tn += fmt_str(tpath + tn, ".tmp.");
+    tn += fmt_long(tpath + tn, (long long)getpid());
+    tpath[tn] = 0;
+    int fd = open(tpath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        if (write(fd, buf, n) < 0) {}
+        close(fd);
+        if (rename(tpath, path) != 0) unlink(tpath);
+    }
     if (write(STDERR_FILENO, buf, n) < 0) {}
 }
 static void write_engine_exit(const char *reason, int sig) {
@@ -1853,6 +1907,33 @@ static int sig_module_disabled(void) {
     if (g_remove_path[0] && access(g_remove_path, F_OK) == 0) return 1;
     return 0;
 }
+static void sig_capture_sender(long spid) {
+    g_term_sender_comm[0] = 0; g_term_sender_cmdline[0] = 0;
+    if (spid <= 1) return;
+    char p[96]; size_t pn = 0;
+    pn += fmt_str(p + pn, "/proc/");
+    pn += fmt_long(p + pn, spid);
+    pn += fmt_str(p + pn, "/comm"); p[pn] = 0;
+    int n = sig_read_small(p, g_term_sender_comm, sizeof(g_term_sender_comm));
+    if (n > 0) {
+        while (n > 0 && (g_term_sender_comm[n-1] == '\n' ||
+                         g_term_sender_comm[n-1] == '\r'))
+            g_term_sender_comm[--n] = 0;
+    } else g_term_sender_comm[0] = 0;
+    pn = 0;
+    pn += fmt_str(p + pn, "/proc/");
+    pn += fmt_long(p + pn, spid);
+    pn += fmt_str(p + pn, "/cmdline"); p[pn] = 0;
+    n = sig_read_small(p, g_term_sender_cmdline,
+                       sizeof(g_term_sender_cmdline));
+    if (n > 0) {
+        for (int i = 0; i < n; i++)
+            if ((unsigned char)g_term_sender_cmdline[i] < 0x20)
+                g_term_sender_cmdline[i] = ' ';
+        while (n > 0 && g_term_sender_cmdline[n-1] == ' ')
+            g_term_sender_cmdline[--n] = 0;
+    } else g_term_sender_cmdline[0] = 0;
+}
 static void on_signal_info(int sig, siginfo_t *info, void *uctx) {
     (void)uctx;
     if (sig == SIGUSR2) g_reload = 1;
@@ -1864,14 +1945,18 @@ static void on_signal_info(int sig, siginfo_t *info, void *uctx) {
         long now = (long)time(NULL);
         int uc = (int)g_unauth_count;
         long uf = g_unauth_first_at;
+        int d_off = sig_desired_is_off();
+        int m_match = sig_stop_marker_matches(spid, now);
+        int m_dis = sig_module_disabled();
         int auth = term_stop_authorized((int)g_daemonized, spid,
-                                        sig_desired_is_off(),
-                                        sig_stop_marker_matches(spid, now),
-                                        sig_module_disabled(), now,
+                                        d_off, m_match, m_dis, now,
                                         &uc, &uf);
         g_unauth_count = uc;
         g_unauth_first_at = uf;
         if (auth) {
+            g_term_auth_reason = !g_daemonized ? 1 : spid <= 1 ? 2 :
+                d_off ? 3 : m_match ? 4 : m_dis ? 5 : 6;
+            sig_capture_sender(spid);
             g_term_sender_pid = (sig_atomic_t)spid;
             g_term_sender_uid = (sig_atomic_t)suid;
             g_term_sender_code = scode;
@@ -1935,11 +2020,17 @@ static int state_write_due(time_t last, time_t now, int min_interval) {
  * by restoring from the previous runtime.state at startup. */
 static void daemon_write_state(Daemon *d) {
     g_stage = STAGE_STATE_WRITE;
+    /* v3.10 优雅落盘：写状态期间屏蔽 TERM/INT（写完恢复，待处理
+     * 信号随后送达走正常退出），配合 tmp+rename 原子写，半写
+     * 状态文件不可能出现。 */
+    sigset_t block, prev;
+    sigemptyset(&block); sigaddset(&block, SIGTERM); sigaddset(&block, SIGINT);
+    sigprocmask(SIG_BLOCK, &block, &prev);
     char path[640], tmp[700], top[1024];
     path_join(path, sizeof(path), d->data_dir, "runtime.state");
     snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
     FILE *f = fopen(tmp, "w");
-    if (!f) return;
+    if (!f) { sigprocmask(SIG_SETMASK, &prev, NULL); return; }
     top_format(&d->top, top, sizeof(top));
     char cpath[640];
     path_join(cpath, sizeof(cpath), d->data_dir, "crash.count");
@@ -1965,6 +2056,7 @@ static void daemon_write_state(Daemon *d) {
     atomic_finish_ex(f, tmp, path, 0); /* status: no fsync (see atomic_finish_ex) */
     d->last_state_write = time(NULL);
     if (d->logf) fflush(d->logf);
+    sigprocmask(SIG_SETMASK, &prev, NULL);
 }
 static int daemon_write_state_throttled(Daemon *d, int min_interval) {
     if (!state_write_due(d->last_state_write, time(NULL), min_interval))
@@ -2715,32 +2807,21 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
     }
     if (d->raw6 < 0) { maybe_reopen_raw(d, time(NULL)); }
     if (d->raw6 < 0) return -1;
-    uint8_t seg[2048];
-    size_t n = build_udp_v6(&pi->dst6, &pi->src6, pi->dport, pi->sport,
-                            dns_resp, resp_len, seg, sizeof(seg));
+    /* v3.10：完整 IPv6 头 + IPV6_HDRINCL 伪造源地址（旧 pktinfo
+     * 指定非本机源地址必 EINVAL）；scope 只在链路本地时由调用方
+     * 传入，全球地址为 0。 */
+    uint8_t pkt[2048];
+    size_t n = build_ipv6_udp(&pi->dst6, &pi->src6, pi->dport, pi->sport,
+                              dns_resp, resp_len, pkt, sizeof(pkt));
     if (!n) return -1;
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
-    dst.sin6_port = htons(pi->sport); /* v1.9: was 0, forge never landed */
+    dst.sin6_port = htons(pi->sport);
     dst.sin6_scope_id = scope_ifindex;
-    /* set source address to the DNS server the app queried */
-    struct in6_pktinfo pktinfo; memset(&pktinfo, 0, sizeof(pktinfo));
-    pktinfo.ipi6_addr = pi->dst6;
-    pktinfo.ipi6_ifindex = scope_ifindex;
-    _Alignas(8) char cbuf[CMSG_SPACE(sizeof(pktinfo))];
-    struct iovec iov = { seg, n };
-    struct msghdr msg; memset(&msg, 0, sizeof(msg));
-    msg.msg_name = &dst; msg.msg_namelen = sizeof(dst);
-    msg.msg_iov = &iov; msg.msg_iovlen = 1;
-    msg.msg_control = cbuf; msg.msg_controllen = sizeof(cbuf);
-    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
-    cmsg->cmsg_level = IPPROTO_IPV6;
-    cmsg->cmsg_type = IPV6_PKTINFO;
-    cmsg->cmsg_len = CMSG_LEN(sizeof(pktinfo));
-    memcpy(CMSG_DATA(cmsg), &pktinfo, sizeof(pktinfo));
-    if (sendmsg(d->raw6, &msg, 0) >= 0) return 0;
+    if (sendto(d->raw6, pkt, n, 0, (struct sockaddr *)&dst, sizeof(dst)) >= 0)
+        return 0;
     { static long forge_err_n; if (++forge_err_n <= 20 || forge_err_n % 1000 == 0)
-        fprintf(stderr, "young_hosts: forge6 sendmsg: %s (n=%ld)\n",
+        fprintf(stderr, "young_hosts: forge6 sendto: %s (n=%ld)\n",
                 strerror(errno), forge_err_n); }
     return -1;
 }
@@ -2768,27 +2849,18 @@ static int forge_tcp_rst(Daemon *d, const PacketInfo *pi,
     if (d->raw6tcp < 0) { maybe_reopen_raw(d, time(NULL)); }
     if (d->raw6tcp < 0) return -1;
     uint8_t seg[20];
-    size_t n = build_tcp_rst_v6(pi, seg, sizeof(seg));
-    if (!n) return -1;
+    size_t sn = build_tcp_rst_v6(pi, seg, sizeof(seg));
+    if (!sn) return -1;
+    uint8_t pkt[60]; memset(pkt, 0, sizeof(pkt));
+    pkt[0] = 0x60; pkt[5] = 20; pkt[6] = IPPROTO_TCP; pkt[7] = 64;
+    memcpy(pkt + 8, &pi->dst6, 16); memcpy(pkt + 24, &pi->src6, 16);
+    memcpy(pkt + 40, seg, 20);
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
     dst.sin6_port = htons(pi->sport);
     dst.sin6_scope_id = scope_ifindex;
-    struct in6_pktinfo pktinfo; memset(&pktinfo, 0, sizeof(pktinfo));
-    pktinfo.ipi6_addr = pi->dst6;
-    pktinfo.ipi6_ifindex = scope_ifindex;
-    _Alignas(8) char cbuf[CMSG_SPACE(sizeof(pktinfo))];
-    struct iovec iov = { seg, n };
-    struct msghdr msg; memset(&msg, 0, sizeof(msg));
-    msg.msg_name = &dst; msg.msg_namelen = sizeof(dst);
-    msg.msg_iov = &iov; msg.msg_iovlen = 1;
-    msg.msg_control = cbuf; msg.msg_controllen = sizeof(cbuf);
-    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
-    cmsg->cmsg_level = IPPROTO_IPV6;
-    cmsg->cmsg_type = IPV6_PKTINFO;
-    cmsg->cmsg_len = CMSG_LEN(sizeof(pktinfo));
-    memcpy(CMSG_DATA(cmsg), &pktinfo, sizeof(pktinfo));
-    return sendmsg(d->raw6tcp, &msg, 0) < 0 ? -1 : 0;
+    return sendto(d->raw6tcp, pkt, sizeof(pkt), 0,
+                  (struct sockaddr *)&dst, sizeof(dst)) < 0 ? -1 : 0;
 }
 
 static void sync_pkt_globals(Daemon *d) {
@@ -3220,18 +3292,23 @@ static void reopen_raw(Daemon *d) {
         d->raw4 = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
         if (d->raw4 >= 0) { int one = 1; setsockopt(d->raw4, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)); }
     }
+    /* v3.10：IPv6 伪造走 IPV6_HDRINCL 自建完整头（见 build_ipv6_udp）；
+     * HDRINCL 设置失败就关掉如实报 forge6=false，不假装可用。 */
     if (d->raw6 < 0) {
-        d->raw6 = socket(AF_INET6, SOCK_RAW, IPPROTO_UDP);
-#ifdef IPV6_FREEBIND
-        if (d->raw6 >= 0) { int one = 1; if (setsockopt(d->raw6, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)) < 0)
-            fprintf(stderr, "young_hosts: IPV6_FREEBIND: %s\n", strerror(errno)); }
-#endif
+        d->raw6 = socket(AF_INET6, SOCK_RAW, IPPROTO_RAW);
+        if (d->raw6 >= 0) { int one = 1;
+            if (setsockopt(d->raw6, IPPROTO_IPV6, IPV6_HDRINCL, &one, sizeof(one)) < 0) {
+                fprintf(stderr, "young_hosts: IPV6_HDRINCL udp: %s\n", strerror(errno));
+                close(d->raw6); d->raw6 = -1;
+            } }
     }
     if (d->raw6tcp < 0) {
-        d->raw6tcp = socket(AF_INET6, SOCK_RAW, IPPROTO_TCP);
-#ifdef IPV6_FREEBIND
-        if (d->raw6tcp >= 0) { int one = 1; setsockopt(d->raw6tcp, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)); }
-#endif
+        d->raw6tcp = socket(AF_INET6, SOCK_RAW, IPPROTO_RAW);
+        if (d->raw6tcp >= 0) { int one = 1;
+            if (setsockopt(d->raw6tcp, IPPROTO_IPV6, IPV6_HDRINCL, &one, sizeof(one)) < 0) {
+                fprintf(stderr, "young_hosts: IPV6_HDRINCL tcp: %s\n", strerror(errno));
+                close(d->raw6tcp); d->raw6tcp = -1;
+            } }
     }
 }
 /* v3.1 P2: raw-socket creation failure at startup used to be
@@ -3371,6 +3448,9 @@ static int __attribute__((unused)) run_daemon(const char *data_dir, int daemoniz
     sigaction(SIGFPE, &ca, NULL);
     sigaction(SIGILL, &ca, NULL);
 
+    fprintf(stderr, "young_hosts: engine start pid=%ld version=%s daemonized=%d\n",
+            (long)getpid(), ML_VERSION, (int)g_daemonized);
+    fflush(stderr);
     daemon_restore_stats(&d); /* counters persist across restarts */
     daemon_load_all(&d);
     /* NFQUEUE 绑定失败（队列被占/开机早期 netfilter 未就绪）进程内
@@ -3417,6 +3497,9 @@ static int __attribute__((unused)) run_daemon(const char *data_dir, int daemoniz
         }
     }
 
+    fprintf(stderr, "young_hosts: engine ready pid=%ld queue=%d forge4=%d forge6=%d\n",
+            (long)getpid(), d.bound_queue, d.raw4 >= 0, d.raw6 >= 0);
+    fflush(stderr);
     static uint8_t buf[262144];
     while (!g_stop) {
         service_ignored_term_log();
