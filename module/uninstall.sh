@@ -62,6 +62,16 @@ if [ -f "$DATA/floatmark.pid" ]; then
     kill_if_identity "$f_pid" "" "FloatMark"
     rm -f "$DATA/floatmark.pid"
 fi
+# v3.13 悬浮 watcher + 系统开关镜像一并清，不留残留
+if [ -f "$DATA/float_watcher.pid" ]; then
+    fw_pid=$(cat "$DATA/float_watcher.pid" 2>/dev/null | tr -d ' \r\n')
+    kill_if_identity "$fw_pid" "" "float-watcher"
+    rm -f "$DATA/float_watcher.pid"
+fi
+command -v settings >/dev/null 2>&1 && {
+    settings delete global mylove_float_mark >/dev/null 2>&1
+    settings delete global mylove_a11y_clean >/dev/null 2>&1
+}
 # v3.9 无障碍广告清理：先从系统名单移除再卸小应用，不留残留
 sh "$MODDIR/ctl.sh" set-a11y 0 >/dev/null 2>&1
 command -v pm >/dev/null 2>&1 && pm uninstall com.mylove.adclean >/dev/null 2>&1

@@ -482,7 +482,7 @@ setTimeout(async () => {
   applyStyle('glass', false); await sleep(100);
   const glassChoice = document.querySelector('.choice.active');
   out.push('choiceOldStyleRestored=' + (glassChoice &&
-    getComputedStyle(glassChoice, ':after').content === 'none'));
+    getComputedStyle(glassChoice, ':after').content.includes('已启用')));
   // v3.3 点击延迟修复：pending 中拨回不吞点击、按钮不禁用、
   // 全量未同步先乐观变色、风格连点 ctl 合并
   document.querySelector('[data-page="home"]').click(); await sleep(200);

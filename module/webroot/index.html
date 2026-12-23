@@ -375,8 +375,16 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   border-radius:99px;font-size:10.5px;font-weight:800;color:#fff;
   background:linear-gradient(135deg,var(--press1),var(--press2));
   box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.choice.active:after{content:"已启用";position:absolute;top:10px;right:10px;padding:2px 9px;
+  border-radius:99px;font-size:10.5px;font-weight:800;color:#fff;
+  background:linear-gradient(135deg,var(--press1),var(--press2));
+  box-shadow:0 4px 12px rgba(0,0,0,.25)}
 #appsListToggle .choice.active:after{content:none!important}
 .choice{padding-right:30px}
+/* v3.13 选深度应用按键：深底白字，白底浅字看不清 */
+#btnPickDeepApps,#btnPickDeepApps2{background:linear-gradient(135deg,var(--press1),var(--press2))!important;
+  color:#fff!important;font-weight:800;border:2px solid var(--press2)!important;
+  box-shadow:0 6px 16px rgba(0,0,0,.22)}
 /* ===== v3.2 五骨架风格（换布局骨架不只换色，旧五套不变） ===== */
 /* v3.4 骨架补语义色/color-scheme/按钮配色：不随主题漂移、不被按键色刷花 */
 :root[data-style="terminal"],:root[data-style="hud"],:root[data-style="amp"]{color-scheme:dark;--green:#5fd69b;--green-soft:rgba(76,195,138,.16);--red:#ff8792;--red-soft:rgba(255,135,146,.14);--amber:#eec27a;--amber-soft:rgba(238,194,122,.16)}
@@ -404,7 +412,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 :root[data-style="terminal"] .choice{border-radius:4px}
 :root[data-style="terminal"] .choice{border-left:3px solid rgba(45,255,143,.25);padding-left:20px}
 :root[data-style="terminal"] .choice.active{border-left:3px solid var(--pink);background:linear-gradient(90deg,rgba(45,255,143,.14),#071a10 62%)}
-:root[data-style="terminal"] .choice.active:after{content:"✓";border-radius:4px;padding:2px 8px;background:#0b6e3f}
+:root[data-style="terminal"] .choice.active:after{content:"已启用";border-radius:4px;padding:2px 8px;background:#0b6e3f}
 :root[data-style="terminal"] .sec-head h2{letter-spacing:.5px}
 :root[data-style="terminal"] .actions button,:root[data-style="terminal"] .btns button{border-radius:4px;border:1px solid var(--pink)}
 :root[data-style="terminal"] .sec-head h2:before{content:"> ";color:var(--pink)}
@@ -895,17 +903,24 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页深度名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用 uBlock Origin 元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
         <div class="btns" style="margin-top:8px">
           <button id="btnPickDeepApps" aria-label="去应用页选择深度净化应用">选深度应用</button>
+          <button id="btnDeepRecommend" aria-label="一键勾选推荐深度净化应用">一键勾选推荐应用</button>
         </div></div>
         <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
       <div class="row"><div><div class="t">悬浮标记（看到广告点一下）</div>
-        <div class="d" id="floatDesc">默认关。打开后屏幕边上出现一个小按钮「标记广告」：在任何应用里看到没拦住的广告，点它，就会把刚才几分钟偷偷连过的地址列出来，点哪个哪个以后就被拦住并记住。不用读屏、不往应用里塞东西。打开时会自动打开流量日志（只存本机，24 小时自动关）。系统不让悬浮时按钮出不来，可到设置页用「刚看到广告」按钮代替。</div>
+        <div class="d" id="floatDesc">默认关。打开后屏幕边上出现一个小按钮「标记广告」：在任何应用里看到没拦住的广告，点它，就会把刚才几分钟偷偷连过的地址列出来，点哪个哪个以后就被拦住并记住。不用读屏、不往应用里塞东西。打开时会自动打开流量日志（只存本机，24 小时自动关）。按钮由广告清理小应用显示（要开它的无障碍，打开本开关时会自动处理）；按钮没出来时，可到设置页用「刚看到广告」按钮代替。</div>
         <div class="btns" style="margin-top:8px">
           <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
         </div></div>
         <label class="switch"><input type="checkbox" id="swFloat" data-act aria-label="悬浮标记"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
         <div class="d" id="a11yDesc">默认关。打开后，酷安、微信等名单应用里出现启动页广告会自动点「跳过」，信息流广告卡会自动点「关闭/不感兴趣」。这是手机的无障碍功能在帮你点按钮：不读聊天内容、不联网、不上传。第一次打开会先弹说明，确认后才开；关掉立刻停。提醒：已经缓存到手机里的启动页广告图，第一次还要清一次酷安缓存才会彻底没；没有关闭按钮的广告卡删不掉，只能断它的素材。</div>
-        <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button></div></div>
+        <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
+        <button id="btnA11yApps" aria-label="自定义自动跳过应用名单">自定义名单</button></div>
+        <div id="a11yAppsBox" style="display:none;margin-top:8px">
+          <div class="d">一行一个包名，保存后只对这些应用自动点跳过/关闭；清空保存恢复内置名单（酷安/微信/QQ/抖音等 16 个）。</div>
+          <textarea id="a11yAppsText" rows="6" style="width:100%" aria-label="自动跳过应用包名名单"></textarea>
+          <div class="btns" style="margin-top:6px"><button id="btnA11yAppsSave">保存名单</button></div>
+        </div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
@@ -1113,6 +1128,10 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnCopyLog" data-act aria-label="复制流量日志最后64KB">复制日志（最后64KB）</button>
         <button id="btnClearLog" data-act aria-label="清除流量日志">清除日志</button>
       </div>
+      <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+        <input id="logFilter" type="text" placeholder="过滤关键词（域名）" aria-label="日志过滤关键词" style="flex:1;min-width:0">
+        <label style="flex:none;font-size:13px"><input type="checkbox" id="logOnlyBlocked"> 只看被拦</label>
+      </div>
       <div class="console" id="logView" aria-label="流量日志内容"></div>
       <div id="allowMarkBox" style="margin-top:14px">
         <div class="t" style="font-weight:700;font-size:14px">最近放行域名 · 一键标记拦截</div>
@@ -1169,10 +1188,10 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <svg viewBox="0 0 340 56" style="width:100%;max-width:360px;display:block;margin:10px auto" role="img" aria-label="三步图示：装小工具、复制名单、粘贴导入">
         <circle cx="55" cy="18" r="11" fill="#c2185b"/><text x="55" y="22" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">1</text>
         <text x="55" y="46" text-anchor="middle" fill="currentColor" font-size="11">装小工具</text>
-        <path d="M74 18h88" stroke="currentColor" stroke-width="1.5" opacity=".45"/><path d="M156 13l7 5-7 5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".45"/>
+        <path d="M72 18h72" stroke="currentColor" stroke-width="1.5" opacity=".45"/><path d="M144 13l7 5-7 5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".45"/>
         <circle cx="170" cy="18" r="11" fill="#1565c0"/><text x="170" y="22" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">2</text>
         <text x="170" y="46" text-anchor="middle" fill="currentColor" font-size="11">复制名单</text>
-        <path d="M189 18h88" stroke="currentColor" stroke-width="1.5" opacity=".45"/><path d="M271 13l7 5-7 5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".45"/>
+        <path d="M187 18h72" stroke="currentColor" stroke-width="1.5" opacity=".45"/><path d="M259 13l7 5-7 5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".45"/>
         <circle cx="285" cy="18" r="11" fill="#0d9488"/><text x="285" y="22" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">3</text>
         <text x="285" y="46" text-anchor="middle" fill="currentColor" font-size="11">粘贴导入</text>
       </svg>
@@ -1780,7 +1799,7 @@ function renderStatus(error){
   const fs = $("#floatState");
   if (fs) fs.textContent = state.float_mark
     ? (state.float_running ? "已开启，悬浮按钮应该在屏幕边上；看到广告点它"
-       : "已开启但悬浮按钮没跑起来（系统可能拦了悬浮窗）；用下面按钮代替，效果一样")
+       : "已开启，悬浮按钮正在启动（几秒内出现在屏幕边上）；一直没出来就到系统设置→无障碍确认「My Love 广告清理」已打开，或用下面按钮代替")
     : "已关闭，点右边开关开启（会自动打开流量日志，只存本机）";
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
@@ -1804,7 +1823,9 @@ function renderStatus(error){
   $("#respDesc").textContent = state.response === "nxdomain"
     ? "返回 NXDOMAIN" : "返回 0.0.0.0 / ::";
   $("#statsNote").textContent = error ? ""
-    : "查询 " + fmt(state.queries) + " · 已拦截 " + fmt(state.blocked);
+    : "查询 " + fmt(state.queries) + " · 已拦截 " + fmt(state.blocked) +
+      (state.queries ? "（拦截率 " + (state.blocked * 100 / state.queries).toFixed(1) + "%）" : "") +
+      (state.boot_ready_sec ? " · 开机后 " + state.boot_ready_sec + " 秒守护就绪" : "");
   renderNetMode();
   const mb = state.package_bytes ? (state.package_bytes/1048576).toFixed(2) + " MB" : "-";
   $("#syncInfo").textContent = "上次同步（" + (full ? "全量" : "轻量") + "档）：" +
@@ -2809,7 +2830,7 @@ async function markCapture(btn){
       cands.map(c => '<div class="app"><span class="meta"><span class="label">' + esc(c.domain) +
         '</span><span class="pkg">' + (c.already ? "已记住，以后会被拦"
           : c.whitelisted ? "在白名单里，要先去自定义规则删掉白名单行"
-          : c.ago_sec + " 秒前连过") + '</span></span>' +
+          : c.ago_sec + " 秒前连过" + (c.uid ? " · 应用 uid " + c.uid : "")) + '</span></span>' +
         '<button type="button" class="mini-del" data-floatmark="' + esc(c.domain) + '"' +
         ((c.already || c.whitelisted) ? " disabled" : "") +
         ' aria-label="标记拦截 ' + esc(c.domain) + '">' +
@@ -2828,7 +2849,34 @@ async function markCapture(btn){
     list.innerHTML = '<p style="padding:8px 0">抓取失败：' + esc(err.message || err) + '</p>';
   } finally { if (btn) setBtnBusy(btn, false); }
 }
+const baa=$("#btnA11yApps");
+if(baa) baa.onclick=async()=>{ const box=$("#a11yAppsBox");
+  box.style.display = box.style.display==="none" ? "block" : "none";
+  if(box.style.display==="block" && hasBridge()){
+    try{ const r=await ctl("get-a11y-apps");
+      $("#a11yAppsText").value = r&&r.apps ? unb64(r.apps) : ""; }catch(e){}
+  } };
+const baas=$("#btnA11yAppsSave");
+if(baas) baas.onclick=async()=>{ try{
+  const r=await ctl("set-a11y-apps "+b64($("#a11yAppsText").value));
+  toast(r&&r.ok?"名单已保存":"保存失败："+((r&&r.error)||"未知错误"));
+}catch(e){ toast("保存失败："+(e.message||e)); } };
 const ba=$("#btnA11ySettings"); if(ba) ba.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
+const bdr = $("#btnDeepRecommend");
+if (bdr) bdr.onclick = async () => {
+  const rec = ["com.coolapk.market","com.tencent.mm","com.tencent.mobileqq",
+    "com.ss.android.ugc.aweme","com.smile.gifmaker","com.taobao.taobao",
+    "com.jingdong.app.mall","com.xunmeng.pinduoduo","tv.danmaku.bili",
+    "com.qiyi.video","com.youku.phone","com.zhihu.android","com.sina.weibo"];
+  try {
+    const cur = await ctl("get-app-lists");
+    const merged = Array.from(new Set([...(cur.deep || []), ...rec]));
+    const r = await ctl("set-apps deep " + b64(merged.join("\n") + "\n"));
+    toast(r && r.ok ? "已勾选推荐应用（深度名单共 " + merged.length + " 个），打开深度净化开关生效"
+                    : "勾选失败");
+    scheduleRefresh();
+  } catch(e){ toast("勾选失败：" + (e.message || e)); }
+};
 $("#btnMarkCapture").onclick = e => markCapture(e.currentTarget);
 $("#btnFloatCaptureHome").onclick = () => { goPage("settings"); markCapture($("#btnMarkCapture")); };
 
@@ -3234,6 +3282,20 @@ $("#btnClearLog").onclick = (e) => {
 };
 /* 日志查看与复制（v3.0 复制日志按钮：一键复制全部日志） */
 let __logText = "";
+function renderLogView(text, truncated){
+  const view = $("#logView");
+  const kw = ($("#logFilter").value || "").trim().toLowerCase();
+  const onlyBlocked = $("#logOnlyBlocked").checked;
+  let lines = String(text || "").split("\n");
+  if (onlyBlocked) lines = lines.filter(l => /\bBLOCK\b/.test(l));
+  if (kw) lines = lines.filter(l => l.toLowerCase().includes(kw));
+  view.textContent = (truncated ? "（日志较长，只显示最后 64KB，首行可能不完整）\n" : "") +
+    (lines.join("\n") || "（没有符合过滤条件的记录）");
+}
+document.addEventListener("input", e => {
+  if ((e.target.id === "logFilter" || e.target.id === "logOnlyBlocked") && __logText)
+    renderLogView(__logText, false);
+});
 async function fetchLogText(){
   const r = await ctl("get-log");
   if (!r.ok) throw new Error(r.error || "未知错误");
@@ -3326,8 +3388,7 @@ $("#btnViewLog").onclick = async () => {
   view.textContent = "读取中…";
   try {
     const { text, truncated } = await fetchLogText();
-    view.textContent = (truncated ? "（日志较长，只显示最后 64KB，首行可能不完整）\n" : "") +
-      (text || "（日志为空：流量日志未开启或尚无记录）");
+    renderLogView(text, truncated);
     view.scrollTop = view.scrollHeight;
     await loadCustom();
     renderAllowMarks(text);

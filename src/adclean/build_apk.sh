@@ -27,7 +27,8 @@ rm -rf "$WORK"; mkdir -p "$WORK/res" "$WORK/classes" "$WORK/dex"
     -bootclasspath "$ANDROID_JAR" -d "$WORK/classes" \
     src/adclean/java/com/mylove/adclean/AdCleanService.java
 "$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$WORK/dex" \
-    "$WORK/classes/com/mylove/adclean/AdCleanService.class"
+    "$WORK/classes/com/mylove/adclean/AdCleanService.class" \
+    "$WORK"/classes/com/mylove/adclean/AdCleanService\$*.class
 cd "$WORK/dex" && zip -q "$WORK/unsigned.apk" classes.dex && cd "$ROOT"
 "$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 PW=$(cat "$KSPW_FILE")
