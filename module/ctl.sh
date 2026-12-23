@@ -2252,7 +2252,7 @@ cmd_diag() {
     wpid_now=$(watchdog_pid)
     restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
     case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"splash_tree":"%s","a11y_clean":%s,"a11y_speed":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree":"%s"}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"splash_tree":"%s","a11y_clean":%s,"a11y_speed":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree":"%s","browser_windows":"%s"}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2272,7 +2272,8 @@ cmd_diag() {
         "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
         "$diag_a11y_clean" "$diag_a11y_speed" "$diag_a11y_browser" \
         "$(json_escape "$diag_browser_scan")" \
-        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')"
+        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')"
 }
 
 cmd_upload_issue() {

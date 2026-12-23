@@ -36,6 +36,13 @@ cp data/image_cdn_whitelist.txt module/source/image_cdn_whitelist.txt
 cp data/functional_whitelist.txt module/source/functional_whitelist.txt
 cp data/pcdn_blacklist.txt module/source/pcdn_blacklist.txt
 cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
+# v3.32 小应用源码树带进包（清单/配置/资源/构建脚本）
+mkdir -p module/source/adclean/java/com/mylove/adclean module/source/adclean/res/xml module/source/adclean/res/values
+cp src/adclean/AndroidManifest.xml module/source/adclean/AndroidManifest.xml
+cp src/adclean/build_apk.sh module/source/adclean/build_apk.sh
+cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/adclean/java/com/mylove/adclean/AdCleanService.java
+cp src/adclean/res/xml/adclean_config.xml module/source/adclean/res/xml/adclean_config.xml
+cp src/adclean/res/values/strings.xml module/source/adclean/res/values/strings.xml
 # v3.24 包内小应用版本门槛与源码清单同步生成，防写死旧数字
 adclean_vc_gen=$(grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' | head -n 1)
 case "$adclean_vc_gen" in ''|*[!0-9]*)
@@ -61,6 +68,11 @@ files = {
     "LICENSE": 0o644, "NOTICE": 0o644,
     "source/engine.c": 0o644, "source/AppMeta.java": 0o644,
     "source/AdCleanService.java": 0o644,
+    "source/adclean/AndroidManifest.xml": 0o644,
+    "source/adclean/build_apk.sh": 0o755,
+    "source/adclean/java/com/mylove/adclean/AdCleanService.java": 0o644,
+    "source/adclean/res/xml/adclean_config.xml": 0o644,
+    "source/adclean/res/values/strings.xml": 0o644,
     "source/build.sh": 0o755, "source/seed_source.txt": 0o644,
     "source/captcha_whitelist.txt": 0o644,
     "source/image_cdn_whitelist.txt": 0o644,

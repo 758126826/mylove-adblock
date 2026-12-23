@@ -86,6 +86,9 @@ public class AdCleanService extends AccessibilityService {
     private long lastScanMs = 0;
     private String lastSig = "";
     private long lastClickMs = 0;
+    // v3.32 点击记录去重：同动作同包 100ms 内只记一条
+    private String lastRecordKey = "";
+    private long lastRecordMs = 0;
     private int clicksThisMinute = 0;
     private long minuteStartMs = 0;
     // v3.22 启动页坐标兜底防重复；v3.24 改可限速重试：
@@ -543,8 +546,12 @@ public class AdCleanService extends AccessibilityService {
             // 都扫（最多 3 个，重复点有间隔守卫）
             java.util.Set<Integer> scannedWins = new java.util.HashSet<>();
             int scanned = 0;
+            // v3.32 网页内容可能不在活动窗口而在浏览器
+            // 另一个窗口：浏览器名单窗口最多扫 6 个，
+            // 节点在别窗也直接扫到（重复点有间隔守卫）
+            int scanCap = isBrowser(bestPkg) ? 6 : 3;
             for (AccessibilityNodeInfo r : roots) {
-                if (scanned >= 3) break;
+                if (scanned >= scanCap) break;
                 try {
                     String pp = pkgOf(r);
                     if (!tg.contains(pp)) continue;
@@ -1852,15 +1859,90 @@ public class AdCleanService extends AccessibilityService {
             // 调用处（5 秒一帧），写失败静默不影响关闭逻辑
             final byte[] data = out.toString().getBytes("UTF-8");
             final File dst = new File(floatDir(), "browser_tree.txt");
+            // v3.32 多窗口诊断独立文件 browser_windows.txt：
+            // 活动窗口只有浏览器外壳（seen=46）时网页内容
+            // 可能在另一个窗口，把所有窗口根节点倒出来定因
+            StringBuilder win = new StringBuilder();
+            win.append("time=").append(now).append(" pkg=").append(pkg)
+               .append('\n').append(dumpAllWindows());
+            if (win.length() > 131072) win.setLength(131072);
+            final byte[] winData = win.toString().getBytes("UTF-8");
+            final File winDst = new File(floatDir(), "browser_windows.txt");
             new Thread(new Runnable() {
                 @Override public void run() {
                     try {
                         FileOutputStream o = new FileOutputStream(dst);
                         o.write(data); o.close();
+                        FileOutputStream o2 = new FileOutputStream(winDst);
+                        o2.write(winData); o2.close();
                     } catch (Throwable ignored) { }
                 }
             }).start();
         } catch (Throwable ignored) { }
+    }
+    // v3.32 所有窗口节点树摘要（脱敏同上）：每窗头行带
+    // 窗口 id/类型/层级/焦点/包名/范围与节点数，节点
+    // 每窗最多 200 个、最多 6 窗，防诊断文件过大
+    private StringBuilder dumpAllWindows() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            java.util.List<AccessibilityWindowInfo> wins = getWindows();
+            if (wins == null) return sb.append("windows=null\n");
+            sb.append("windows=").append(wins.size()).append('\n');
+            int wi = 0;
+            for (AccessibilityWindowInfo w : wins) {
+                if (wi >= 6) break;
+                wi++;
+                AccessibilityNodeInfo r = null;
+                try {
+                    r = w.getRoot();
+                    Rect wr = new Rect(); w.getBoundsInScreen(wr);
+                    sb.append("win").append(wi)
+                      .append(" id=").append(w.getId())
+                      .append(" type=").append(w.getType())
+                      .append(" layer=").append(w.getLayer())
+                      .append(" focused=").append(w.isFocused() ? 1 : 0)
+                      .append(" active=").append(w.isActive() ? 1 : 0)
+                      .append(" pkg=").append(r == null ? "null" : pkgOf(r))
+                      .append(" b=[").append(wr.left).append(',')
+                      .append(wr.top).append(',').append(wr.right)
+                      .append(',').append(wr.bottom).append("]\n");
+                    if (r == null) continue;
+                    java.util.ArrayDeque<AccessibilityNodeInfo> q =
+                            new java.util.ArrayDeque<>();
+                    q.add(r);
+                    int nSeen = 0;
+                    while (!q.isEmpty() && nSeen < 200) {
+                        AccessibilityNodeInfo n = q.poll();
+                        nSeen++;
+                        Rect db = new Rect(); n.getBoundsInScreen(db);
+                        sb.append(" w").append(wi).append('-').append(nSeen)
+                          .append(" t=").append(maskLabel(str(n.getText())))
+                          .append(" d=").append(maskLabel(
+                                  str(n.getContentDescription())))
+                          .append(" id=").append(n.getViewIdResourceName())
+                          .append(" b=[").append(db.left).append(',')
+                          .append(db.top).append(',').append(db.right)
+                          .append(',').append(db.bottom).append("] clk=")
+                          .append(n.isClickable() ? 1 : 0)
+                          .append(" vis=").append(n.isVisibleToUser() ? 1 : 0)
+                          .append('\n');
+                        for (int i = 0; i < n.getChildCount(); i++) {
+                            AccessibilityNodeInfo c = n.getChild(i);
+                            if (c != null) q.add(c);
+                        }
+                    }
+                    sb.append(" win").append(wi).append(" nodes>=")
+                      .append(nSeen).append('\n');
+                } catch (Throwable ignored) {
+                } finally {
+                    if (r != null) {
+                        try { r.recycle(); } catch (Throwable ignored) { }
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return sb;
     }
     // 网页叉位置记忆文件：包名 窗口类型 x y 时间戳，
     // 只存坐标不存页面内容；30 分钟过期自动失效
@@ -1900,12 +1982,19 @@ public class AdCleanService extends AccessibilityService {
             o.close();
         } catch (Throwable ignored) { }
     }
-    private void recordClick(String what, String pkg) {
+    private synchronized void recordClick(String what, String pkg) {
         // 点击记录落盘，诊断可查自动跳过/关闭到底点没点
+        // v3.32 去重：验证与兜底两条路径同毫秒各记一条，
+        // 同动作同包 100ms 内重复只记第一条
+        long nowMs = System.currentTimeMillis();
+        String key = what + " " + pkg;
+        if (key.equals(lastRecordKey) && nowMs - lastRecordMs < 100) return;
+        lastRecordKey = key;
+        lastRecordMs = nowMs;
         try {
             java.io.FileOutputStream o = new java.io.FileOutputStream(
                     new File(floatDir(), "a11y_clicks.txt"), true);
-            o.write((System.currentTimeMillis() + " " + what + " " + pkg + "\n")
+            o.write((nowMs + " " + what + " " + pkg + "\n")
                     .getBytes("UTF-8"));
             o.close();
         } catch (Throwable ignored) { }

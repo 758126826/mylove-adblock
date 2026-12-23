@@ -3897,6 +3897,10 @@ async function loadDiag(){
       lines.push("--- browser_tree（浏览器节点树摘要，脱敏）---");
       lines.push(dec(d.browser_tree));
     }
+    if (d.browser_windows) {
+      lines.push("--- browser_windows（全部窗口节点树摘要，脱敏）---");
+      lines.push(dec(d.browser_windows));
+    }
     lines.push("--- a11y_clicks（自动点跳过/关闭记录）---");
     lines.push(dec(d.float_log) || "（无）");
   } catch(e){
