@@ -16,24 +16,10 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
 
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
-import android.graphics.Color;
-import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.View;
-import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -84,20 +70,11 @@ public class AdCleanService extends AccessibilityService {
     @Override
     public void onServiceConnected() {
         Log.i(TAG, "广告清理已启用（只处理名单应用）");
-        // v3.13 悬浮标记改走本应用加窗：root 裸进程被 Android 16
-        // 窗口服务拒（Unknown pid），无障碍服务是注册进程，
-        // TYPE_ACCESSIBILITY_OVERLAY 可直接加窗，无需悬浮窗权限。
-        try {
-            IntentFilter f = new IntentFilter("com.mylove.adclean.FLOAT_CHANGED");
-            registerReceiver(floatReceiver, f);
-        } catch (Throwable t) { Log.w(TAG, "注册悬浮广播失败: " + t); }
-        refreshFloat();
+        // v3.15 悬浮标记已取消，本应用只做自动点跳过/关闭
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
-        hideFloat();
-        try { unregisterReceiver(floatReceiver); } catch (Throwable ignored) { }
         return super.onUnbind(intent);
     }
 
@@ -129,243 +106,23 @@ public class AdCleanService extends AccessibilityService {
         return TARGETS;
     }
     private boolean cleanEnabled() { return flag("mylove_a11y_clean", 1); }
-    private boolean floatEnabled() { return flag("mylove_float_mark", 0); }
 
-    private final BroadcastReceiver floatReceiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { refreshFloat(); }
-    };
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private WindowManager wm;
-    private TextView floatBtn;
-    private LinearLayout panel;
-    private WindowManager.LayoutParams floatLp;
-    private boolean heartbeatOn = false;
-
     private File floatDir() {
         File d = getExternalFilesDir(null);
         if (d == null) d = getFilesDir();
-        if (!d.exists()) d.mkdirs();
         return d;
-    }
-    private void writeFile(String name, String text) {
-        try {
-            FileOutputStream o = new FileOutputStream(new File(floatDir(), name));
-            o.write(text.getBytes("UTF-8")); o.close();
-        } catch (Throwable t) { Log.w(TAG, "写 " + name + " 失败: " + t); }
     }
     private String readFile(String name) {
         try {
             File f = new File(floatDir(), name);
-            byte[] buf = new byte[(int) Math.min(f.length(), 262144)];
             FileInputStream in = new FileInputStream(f);
+            byte[] buf = new byte[(int) Math.min(f.length(), 65536)];
             int n = in.read(buf); in.close();
             return n > 0 ? new String(buf, 0, n, "UTF-8") : "";
         } catch (Throwable t) { return ""; }
     }
 
-    private void refreshFloat() {
-        if (floatEnabled()) showFloat(); else hideFloat();
-    }
-
-    private void showFloat() {
-        if (floatBtn != null) { writeFile("alive.txt", "" + System.currentTimeMillis()); return; }
-        try {
-            wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-            floatBtn = new TextView(this);
-            floatBtn.setText("标记广告");
-            floatBtn.setTextSize(13);
-            floatBtn.setTextColor(0xFF5B2333);
-            floatBtn.setGravity(Gravity.CENTER);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xFFF7A8C4);
-            bg.setCornerRadius(48);
-            bg.setStroke(2, 0xFFC2185B);
-            floatBtn.setBackground(bg);
-            int pad = (int) (10 * getResources().getDisplayMetrics().density);
-            floatBtn.setPadding(pad, pad / 2, pad, pad / 2);
-            floatLp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                    PixelFormat.TRANSLUCENT);
-            floatLp.gravity = Gravity.TOP | Gravity.START;
-            android.content.SharedPreferences sp =
-                    getSharedPreferences("float", MODE_PRIVATE);
-            floatLp.x = sp.getInt("x", 16); floatLp.y = sp.getInt("y", 400);
-            final float[] down = new float[4];
-            floatBtn.setOnTouchListener(new View.OnTouchListener() {
-                @Override public boolean onTouch(View v, MotionEvent e) {
-                    switch (e.getAction()) {
-                        case MotionEvent.ACTION_DOWN:
-                            down[0] = e.getRawX(); down[1] = e.getRawY();
-                            down[2] = floatLp.x; down[3] = floatLp.y;
-                            return true;
-                        case MotionEvent.ACTION_MOVE:
-                            floatLp.x = (int) (down[2] + e.getRawX() - down[0]);
-                            floatLp.y = (int) (down[3] + e.getRawY() - down[1]);
-                            try { wm.updateViewLayout(floatBtn, floatLp); }
-                            catch (Throwable ignored) { }
-                            return true;
-                        case MotionEvent.ACTION_UP:
-                            getSharedPreferences("float", MODE_PRIVATE).edit()
-                                    .putInt("x", floatLp.x).putInt("y", floatLp.y)
-                                    .apply();
-                            if (Math.abs(e.getRawX() - down[0]) < 12
-                                    && Math.abs(e.getRawY() - down[1]) < 12)
-                                openPanel();
-                            return true;
-                    }
-                    return false;
-                }
-            });
-            wm.addView(floatBtn, floatLp);
-            writeFile("alive.txt", "" + System.currentTimeMillis());
-            if (!heartbeatOn) {
-                heartbeatOn = true;
-                ui.postDelayed(new Runnable() {
-                    @Override public void run() {
-                        if (floatBtn == null) { heartbeatOn = false; return; }
-                        writeFile("alive.txt", "" + System.currentTimeMillis());
-                        ui.postDelayed(this, 10000);
-                    }
-                }, 10000);
-            }
-            Log.i(TAG, "悬浮标记按钮已显示");
-        } catch (Throwable t) {
-            Log.w(TAG, "悬浮按钮加窗失败: " + t);
-            floatBtn = null;
-        }
-    }
-
-    private void hideFloat() {
-        try { if (panel != null && wm != null) wm.removeView(panel); }
-        catch (Throwable ignored) { }
-        panel = null;
-        try { if (floatBtn != null && wm != null) wm.removeView(floatBtn); }
-        catch (Throwable ignored) { }
-        floatBtn = null;
-        try { new File(floatDir(), "alive.txt").delete(); } catch (Throwable ignored) { }
-    }
-
-    // 点按钮 -> 写请求文件，root 侧 watcher 跑 mark-capture 回写
-    // resp.txt；本应用无 root，读不到 dns.log/写不了自定义规则，
-    // 只经自己外部目录与模块交换请求/结果。
-    private void openPanel() {
-        if (panel != null) return;
-        try {
-            float density = getResources().getDisplayMetrics().density;
-            panel = new LinearLayout(this);
-            panel.setOrientation(LinearLayout.VERTICAL);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xFFFFF5F7);
-            bg.setCornerRadius(24);
-            bg.setStroke(2, 0xFFC2185B);
-            panel.setBackground(bg);
-            int pad = (int) (14 * density);
-            panel.setPadding(pad, pad, pad, pad);
-            TextView title = new TextView(this);
-            title.setText("标记广告");
-            title.setTextSize(17);
-            title.setTextColor(0xFF5B2333);
-            panel.addView(title);
-            final TextView status = new TextView(this);
-            status.setText("正在读取最近 10 分钟出现的域名…");
-            status.setTextSize(13);
-            panel.addView(status);
-            final LinearLayout list = new LinearLayout(this);
-            list.setOrientation(LinearLayout.VERTICAL);
-            ScrollView scroll = new ScrollView(this);
-            scroll.addView(list);
-            panel.addView(scroll, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, (int) (360 * density)));
-            Button close = new Button(this);
-            close.setText("关闭");
-            close.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    try { wm.removeView(panel); } catch (Throwable ignored) { }
-                    panel = null;
-                }
-            });
-            panel.addView(close);
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    (int) (320 * density),
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                    PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.CENTER;
-            wm.addView(panel, lp);
-            final long reqAt = System.currentTimeMillis();
-            writeFile("req.txt", "capture " + reqAt + "\n");
-            pollResp(reqAt, 0, new RespCb() {
-                @Override public void onResp(String resp) {
-                    if (panel == null) return;
-                    if (resp == null) {
-                        status.setText("读取失败：模块没回应。确认悬浮标记开着，"
-                                + "或到模块设置页用「刚看到广告」抓取。");
-                        return;
-                    }
-                    Matcher m = Pattern.compile(
-                            "\"domain\":\"([a-z0-9.-]+)\"[^}]*\"kind\":\"(ad|normal|suspect)\"")
-                            .matcher(resp);
-                    int count = 0;
-                    while (m.find() && count < 30) {
-                        final String domain = m.group(1);
-                        // v3.14 三档标注：广告可点、正常别点、可疑不认识再点
-                        final String kind = "ad".equals(m.group(2)) ? "【广告】"
-                                : "normal".equals(m.group(2)) ? "【正常】" : "【可疑】";
-                        count++;
-                        final Button b = new Button(AdCleanService.this);
-                        b.setText(kind + domain);
-                        b.setTextSize(13);
-                        b.setAllCaps(false);
-                        b.setOnClickListener(new View.OnClickListener() {
-                            @Override public void onClick(View v) {
-                                b.setEnabled(false);
-                                status.setText("正在屏蔽 " + domain + " …");
-                                long at = System.currentTimeMillis();
-                                writeFile("req.txt", "block " + domain + " " + at + "\n");
-                                pollResp(at, 0, new RespCb() {
-                                    @Override public void onResp(String r) {
-                                        boolean ok = r != null && r.contains("\"ok\":true");
-                                        b.setText(kind + domain + (ok ? "  ✓已屏蔽" : "  ✗失败"));
-                                        status.setText(ok ? "已屏蔽 " + domain
-                                                : "屏蔽失败（可能在白名单里）");
-                                    }
-                                });
-                            }
-                        });
-                        list.addView(b);
-                    }
-                    status.setText(count == 0
-                            ? "最近 10 分钟没抓到可疑域名。先打开带广告的页面再点。"
-                            : "标【广告】的可以点，【正常】别点，【可疑】不认识再点（共 " + count + " 个）");
-                }
-            });
-        } catch (Throwable t) {
-            Log.w(TAG, "打开标记面板失败: " + t);
-            panel = null;
-        }
-    }
-
-    private interface RespCb { void onResp(String resp); }
-    private void pollResp(final long reqAt, final int tries, final RespCb cb) {
-        ui.postDelayed(new Runnable() {
-            @Override public void run() {
-                File f = new File(floatDir(), "resp.txt");
-                if (f.exists() && f.lastModified() >= reqAt - 1000) {
-                    cb.onResp(readFile("resp.txt"));
-                } else if (tries < 33) {
-                    pollResp(reqAt, tries + 1, cb);
-                } else {
-                    cb.onResp(null);
-                }
-            }
-        }, 300);
-    }
-
-    @Override
     public void onInterrupt() { }
 
     @Override
@@ -373,7 +130,7 @@ public class AdCleanService extends AccessibilityService {
         try {
             if (event == null || event.getPackageName() == null) return;
             String pkg = event.getPackageName().toString();
-            if (!cleanEnabled()) return; // 只开悬浮时不点广告
+            if (!cleanEnabled()) return;
             if (!targets().contains(pkg)) return;
             long now = System.currentTimeMillis();
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {

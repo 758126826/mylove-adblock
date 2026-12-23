@@ -543,7 +543,7 @@ setTimeout(async () => {
   const termBefore = getComputedStyle(document.querySelector('.choice b'), ':before').content;
   out.push('terminalNoBrackets=' + (!termBefore.includes('[')));
   out.push('floatMarkCard=' + !!document.querySelector('#floatMarkCard #btnMarkCapture'));
-  out.push('floatSwitches=' + (!!document.querySelector('#swFloat') && !!document.querySelector('#swFloat2')));
+  out.push('floatSwitches=' + (!document.querySelector('#swFloat') && !document.querySelector('#swFloat2') && !!document.querySelector('#goWall') && !!document.querySelector('#wallDialog')));
   out.push('cleanBrowseCard=' + (!!document.querySelector('#cleanBrowseCard #btnCleanOpen') && !!document.querySelector('#cleanFrame')));
   out.push('cleanHideRevoke=' + !!document.querySelector('#cleanHideList'));
   applyStyle('glass', false);

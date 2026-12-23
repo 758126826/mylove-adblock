@@ -55,7 +55,6 @@ fi
 mkdir -p build module module/source/vendor
 cp src/engine.c module/source/engine.c
 cp src/AppMeta.java module/source/AppMeta.java
-cp src/FloatMark.java module/source/FloatMark.java
 cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
 # 应用名称/图标辅助程序 dex：有 JDK17+d8 时从源码重建，
 # 否则用仓库内已提交的 module/appmeta.dex（源码在 src/AppMeta.java）。
@@ -68,19 +67,10 @@ if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ] && [ -n "${D8_JAR:-}
         build/appmeta-classes/mlmeta/AppMeta.class
     cp build/appmeta-dex/classes.dex module/appmeta.dex
     echo "appmeta.dex 已从源码重建"
-    mkdir -p build/floatmark-classes build/floatmark-dex
-    "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 \
-        -d build/floatmark-classes src/FloatMark.java
-    "$JAVA_HOME/bin/java" -cp "$D8_JAR" com.android.tools.r8.D8 \
-        --min-api 26 --output build/floatmark-dex \
-        build/floatmark-classes/mlmeta/FloatMark.class \
-        build/floatmark-classes/mlmeta/FloatMark\$*.class
-    cp build/floatmark-dex/classes.dex module/floatmark.dex
-    echo "floatmark.dex 已从源码重建"
-elif [ -f module/appmeta.dex ] && [ -f module/floatmark.dex ]; then
-    echo "appmeta.dex/floatmark.dex 使用仓库内已构建产物（设置 JAVA_HOME 与 D8_JAR 可重建）"
+elif [ -f module/appmeta.dex ]; then
+    echo "appmeta.dex 使用仓库内已构建产物（设置 JAVA_HOME 与 D8_JAR 可重建）"
 else
-    echo "错误：缺 module/appmeta.dex 或 module/floatmark.dex 且无 JDK/d8 工具链" >&2
+    echo "错误：缺 module/appmeta.dex 且无 JDK/d8 工具链" >&2
     exit 1
 fi
 # 无障碍广告清理小应用：有完整工具链+签名密钥时重建，

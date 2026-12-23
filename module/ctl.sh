@@ -1331,7 +1331,7 @@ cmd_status() {
         *) ui_style=bento ;;
     esac
     ui_colors=$(printf '%s' "$cfg_ui_colors" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)
-    ui_wall=$(printf '%s' "$cfg_ui_wall" | grep -E '^[0-9]{1,3}:[0-9]{1,3}:[0-9]{1,3}$' || true)
+    ui_wall=$(printf '%s' "$cfg_ui_wall" | grep -E '^[0-9]{1,3}:[0-9]{1,3}:[0-9]{1,3}(:[01](:[0-9]{1,2})?)?$' || true)
     wall_on=false; [ -s "$DATA/wallpaper.jpg" ] && wall_on=true
     mp_ad_raw="$cfg_mp_ad"
     [ -n "$mp_ad_raw" ] || mp_ad_raw="$cfg_tencent_ad"
@@ -1470,7 +1470,7 @@ cmd_status() {
         "$(bool_or "$cfg_deep_mode" 0)" "$(num_or "$deep_count" 0)" \
         "$(num_or "$rt_deep_blocked" 0)" "$(num_or "$rt_sni_blocked" 0)" \
         "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)" \
-        "$(bool_or "$cfg_float_mark" 0)" "$(float_running)" \
+        0 false \
         "$(bool_or "$cfg_a11y_clean" 0)" "$(a11y_running)" "$(boot_ready_sec)"
 }
 launch_engine() {
@@ -1683,99 +1683,25 @@ cmd_get_log() {
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
 }
 
-# ---------- v3.5 悬浮标记（v3.13 改走无障碍应用加窗） ----------
-# 看到广告点悬浮按钮 -> mark-capture 抓最近放行域名 -> 点域名
-# mark-block 写自定义黑名单记忆。不读屏、不注入，默认关、手动开。
-# v3.13 根因：旧版 root 裸进程 app_process 加窗被 Android 16 窗口
-# 服务拒（Unknown pid，三种窗口类型全失败，真机 floatmark.log
-# 实锤）。改由 adclean 无障碍应用加窗（注册进程 +
-# TYPE_ACCESSIBILITY_OVERLAY）；应用无 root，经自己外部目录
-# req.txt/resp.txt 与 root 侧 watcher 交换请求/结果，watcher
-# 只在悬浮开着时跑（1 秒查一次请求文件），关掉即停。
+# ---------- v3.15 悬浮标记已取消（只保留一键抓取） ----------
+# 旧版残留清理：关系统开关镜像、杀 watcher、删心跳；广告清理
+# 没开着时一并撤无障碍名单（旧版悬浮单独拉起的服务）。
 FLOAT_DIR="${ML_FLOAT_DIR:-/sdcard/Android/data/com.mylove.adclean/files}"
-float_running() { # 应用心跳文件 20 秒内更新过才算按钮真在
-    [ -f "$FLOAT_DIR/alive.txt" ] || { echo false; return; }
-    mt=$(stat -c %Y "$FLOAT_DIR/alive.txt" 2>/dev/null)
-    case "$mt" in ''|*[!0-9]*) echo false; return ;; esac
-    age=$(( $(date +%s) - mt ))
-    if [ "$age" -ge 0 ] && [ "$age" -lt 20 ]; then echo true; else echo false; fi
-}
-float_watcher_pid() {
-    wpid=$(cat "$DATA/float_watcher.pid" 2>/dev/null | tr -d ' \r\n')
-    case "$wpid" in ''|*[!0-9]*|0|1) echo ""; return ;; esac
-    kill -0 "$wpid" 2>/dev/null || { echo ""; return; }
-    if [ -r "/proc/$wpid/cmdline" ]; then
-        cmd=$(tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null)
-        case "$cmd" in *float-watcher*) echo "$wpid" ;; *) echo "" ;; esac
-        return
-    fi
-    echo "$wpid"
-}
-float_watcher_start() {
-    [ -n "$(float_watcher_pid)" ] && return 0
-    mkdir -p "$FLOAT_DIR" 2>/dev/null; chmod 777 "$FLOAT_DIR" 2>/dev/null
-    rm -f "$FLOAT_DIR/req.txt" "$FLOAT_DIR/resp.txt" 2>/dev/null
-    if command -v setsid >/dev/null 2>&1; then
-        setsid sh "$MODDIR/ctl.sh" float-watcher \
-            >> "$DATA/floatmark.log" 2>&1 8>&- 9>&- &
-    else
-        sh "$MODDIR/ctl.sh" float-watcher \
-            >> "$DATA/floatmark.log" 2>&1 8>&- 9>&- &
-    fi
-    printf '%s\n' "$!" > "$DATA/float_watcher.pid" 2>/dev/null
-    return 0
-}
-# watcher 主体：只认 capture / block <域名> 两种请求，域名再经
-# mark-block 严格校验；结果写 resp.txt（666 供应用读）。
-cmd_float_watcher() {
-    mkdir -p "$FLOAT_DIR" 2>/dev/null; chmod 777 "$FLOAT_DIR" 2>/dev/null
-    while :; do
-        [ "$(cfg_bool float_mark 0)" = "1" ] || break
-        [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break
-        if [ -f "$FLOAT_DIR/req.txt" ]; then
-            read -r act arg _rest < "$FLOAT_DIR/req.txt" 2>/dev/null
-            rm -f "$FLOAT_DIR/req.txt" 2>/dev/null
-            case "$act" in
-                capture) out=$(cmd_mark_capture 600) ;;
-                block) out=$(cmd_mark_block "$arg") ;;
-                *) out='{"ok":false}' ;;
-            esac
-            printf '%s\n' "$out" > "$FLOAT_DIR/resp.txt.tmp" 2>/dev/null
-            chmod 666 "$FLOAT_DIR/resp.txt.tmp" 2>/dev/null
-            mv -f "$FLOAT_DIR/resp.txt.tmp" "$FLOAT_DIR/resp.txt" 2>/dev/null
-        fi
-        sleep 1
-    done
-    rm -f "$DATA/float_watcher.pid" 2>/dev/null
-}
-float_broadcast() { # on|off 通知应用立刻显示/隐藏按钮
-    command -v am >/dev/null 2>&1 || return 0
-    am broadcast -a com.mylove.adclean.FLOAT_CHANGED \
-        --ez on "$1" >/dev/null 2>&1
-    return 0
-}
-float_start() {
-    # 装应用+写无障碍名单（与广告清理共用服务）；清理开关镜像
-    # 按配置写，只开悬浮时服务不点广告。
-    a11y_enable || return 1
-    command -v settings >/dev/null 2>&1 || return 1
-    settings put global mylove_a11y_clean "$(cfg_bool a11y_clean 0)" >/dev/null 2>&1
-    settings put global mylove_float_mark 1 >/dev/null 2>&1 || return 1
-    float_watcher_start
-    float_broadcast true
-    # v3.13 延迟修复：不再同步等按钮出现（旧版等满 8 秒才返回，
-    # 桥与串行队列被堵住，后续点击全排队）。按钮由应用异步显示，
-    # 状态里 float_running 按心跳如实反映。
-    return 0
-}
 float_stop() {
     command -v settings >/dev/null 2>&1 && \
         settings put global mylove_float_mark 0 >/dev/null 2>&1
-    float_broadcast false
-    wpid=$(float_watcher_pid)
-    [ -n "$wpid" ] && kill "$wpid" 2>/dev/null
-    rm -f "$DATA/float_watcher.pid" "$FLOAT_DIR/alive.txt" 2>/dev/null
-    # 广告清理也没开着：服务是悬浮单独拉起的，一并从名单移除
+    command -v am >/dev/null 2>&1 && am broadcast \
+        -a com.mylove.adclean.FLOAT_CHANGED --ez on false >/dev/null 2>&1
+    wpid=$(cat "$DATA/float_watcher.pid" 2>/dev/null | tr -d ' \r\n')
+    case "$wpid" in ''|*[!0-9]*|0|1) ;; *)
+        if [ -r "/proc/$wpid/cmdline" ]; then
+            case "$(tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null)" in
+                *float-watcher*) kill "$wpid" 2>/dev/null ;;
+            esac
+        fi ;;
+    esac
+    rm -f "$DATA/float_watcher.pid" "$FLOAT_DIR/alive.txt" \
+        "$FLOAT_DIR/req.txt" "$FLOAT_DIR/resp.txt" 2>/dev/null
     if [ "$(cfg_bool a11y_clean 0)" != "1" ]; then a11y_disable; fi
     return 0
 }
@@ -1797,12 +1723,12 @@ a11y_running() {
 a11y_install() {
     [ -f "$MODDIR/adclean.apk" ] || return 1
     command -v pm >/dev/null 2>&1 || return 1
-    # 已装且版本不旧才跳过（v3.13 悬浮窗在新版小应用里，
-    # 旧版装着不升级按钮永远出不来）
+    # 已装且版本不旧才跳过（v3.15 小应用已删悬浮加窗代码，
+    # 旧版装着不升级按钮残留还在）
     vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
         | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
     case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
-    [ "$vc" -ge 314 ] && return 0
+    [ "$vc" -ge 315 ] && return 0
     pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1
     pm path "$A11Y_PKG" >/dev/null 2>&1
 }
@@ -1838,7 +1764,7 @@ boot_ready_sec() { # 最近一次开机自启成功时刻（uptime 秒），无�
     v=$(grep '自启成功' "$DATA/service.log" 2>/dev/null | tail -n 1 | sed -n 's/.*up=\([0-9]*\)s.*/\1/p')
     case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
 }
-cmd_mark_capture() { # [window_seconds] 最近放行域名候选（可疑在前）
+cmd_mark_capture() { # [window_seconds] 最近连过域名候选（广告在前，含已拦截）
     ensure_defaults
     # v3.11: 日志没开自动打开（24h 自动关不变），不再抓空
     if [ "$(cfg_bool log 0)" != "1" ]; then
@@ -1864,12 +1790,12 @@ cmd_mark_capture() { # [window_seconds] 最近放行域名候选（可疑在前�
         else if (line ~ /^[a-z0-9]/) { d=line; sub(/^\|\|/,"",d); sub(/\^.*$/,"",d); sub(/\$.*$/,"",d); sub(/[[:space:]].*$/,"",d); black[d]=1 }
         next
       }
-      $2=="ALLOW" && $1 ~ /^[0-9]+$/ {
+      ($2=="ALLOW" || $2=="BLOCK") && $1 ~ /^[0-9]+$/ {
         ts=$1+0; if (now-ts > win || ts > now+60) next
         d=tolower($3); sub(/\.$/,"",d)
         if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) next
         uid=$4; sub(/^uid=/,"",uid); if (uid !~ /^[0-9]+$/) uid=0
-        n++; ets[n]=ts; edom[n]=d; euid[n]=uid
+        n++; ets[n]=ts; edom[n]=d; euid[n]=uid; eblk[n]=($2=="BLOCK")
       }
       END {
         printf "{\"ok\":true,\"log_on\":%s,\"window\":%s,\"candidates\":[", log_on, win
@@ -1877,13 +1803,15 @@ cmd_mark_capture() { # [window_seconds] 最近放行域名候选（可疑在前�
         m=0
         for (i=n;i>=1;i--) {
           d=edom[i]; if (d in seen) continue; seen[d]=1
-          # v3.14 三档标注（特征库判断，会误判所以只标可疑不标确定）：
-          # 广告=命中广告SDK/联盟特征；正常=已知内容CDN/大厂功能域名；
-          # 其余=可疑。正常特征优先，避免视频CDN被误标广告。
-          if (d ~ /(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|googleapis|gstatic|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|baidu\.com|bilibili|hdslb|zhihu|weibo|cloudflare|akamai|fastly|cdn|img|pic|video|live|pull-|push-)/) { sc=0; kind="normal" }
-          else if (d ~ /(^|[.-])(ad|ads|adx|adservice|track|tracking|analytics|pangolin|anythink|topon|sigmob|mintegral|gdt|union|promo|banner|splash|admob|doubleclick|googlesyndication|umeng|mobads|inmobi|applovin|vungle|chartboost|ironsource|adcolony|oceanengine|adsdk|adnetwork)([.-]|$)/) { sc=2; kind="ad" }
+          # v3.15 三档标注：广告特征优先（旧版正常优先会把
+          # gdt.qq.com 误标正常），补 snssdk/zijieapi/ksad 等；
+          # 正常=已知内容CDN/大厂功能域名；其余=可疑（会误判，
+          # 所以只标可疑不标确定）。
+          if (d ~ /(snssdk|zijieapi|pangolin|anythink|topon|sigmob|mintegral|gromore|oceanengine|ksad|mobads|umeng|tanx|alimama|mmstat|cnzz|talkingdata|growingio|sensorsdata|doubleclick|googlesyndication|googleadservices|admob|inmobi|applovin|vungle|chartboost|ironsource|adcolony|unityads|tapjoy|fyber|startapp|mobvista|smaato|pubmatic|openx|criteo|taboola|outbrain|mgid|adroll|scorecardresearch|doubleverify|moatads|adsafeprotected|tradplus|leadbolt|airpush|doh\.pub|dot\.pub)/) { sc=2; kind="ad" }
+          else if (d ~ /(^|[.-])(ad|ads|adx|adservice|adlog|adstat|adcdn|adimg|adpush|adclick|admaster|adview|adsdk|adnetwork|track|tracking|analytics|gdt|pgdt|union|promo|banner|splash|dsp|ssp|rtb|cpro|eclick)([.-]|$)/) { sc=2; kind="ad" }
+          else if (d ~ /(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|alipay|tenpay|unionpay|google\.com|googleapis|googleusercontent|gstatic|youtube|ytimg|ggpht|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|jd\.com|pinduoduo|meituan|amap|baidu\.com|bilibili|hdslb|zhihu|weibo|coolapk|miui|xiaomi|huawei|oppo|vivo|honor|netease|cloudflare|akamai|fastly|xtracloud|ntp|cdn|img|pic|video|live|pull-|push-)/) { sc=0; kind="normal" }
           else { sc=1; kind="suspect" }
-          m++; cdom[m]=d; cts[m]=ets[i]; cuid[m]=euid[i]; csc[m]=sc; ckind[m]=kind
+          m++; cdom[m]=d; cts[m]=ets[i]; cuid[m]=euid[i]; csc[m]=sc; ckind[m]=kind; cblk[m]=eblk[i]
         }
         for (a=1;a<=m;a++) for (b=a+1;b<=m;b++)
           if (csc[b]>csc[a] || (csc[b]==csc[a] && cts[b]>cts[a])) {
@@ -1891,15 +1819,17 @@ cmd_mark_capture() { # [window_seconds] 最近放行域名候选（可疑在前�
             t=cts[a];cts[a]=cts[b];cts[b]=t
             t=cuid[a];cuid[a]=cuid[b];cuid[b]=t
             t=csc[a];csc[a]=csc[b];csc[b]=t
-            t=ckind[a];ckind[a]=ckind[b];ckind[b]=t }
+            t=ckind[a];ckind[a]=ckind[b];ckind[b]=t
+            t=cblk[a];cblk[a]=cblk[b];cblk[b]=t }
         shown=0
         for (i=1;i<=m && shown<30;i++) {
           d=cdom[i]
           already=0; whitelisted=0; h=d
           while (1) { if (h in black) already=1; if (h in white) whitelisted=1
                       k=index(h,"."); if (!k) break; h=substr(h,k+1) }
-          printf "%s{\"domain\":\"%s\",\"ago_sec\":%d,\"uid\":%d,\"kind\":\"%s\",\"already\":%s,\"whitelisted\":%s}",
+          printf "%s{\"domain\":\"%s\",\"ago_sec\":%d,\"uid\":%d,\"kind\":\"%s\",\"blocked\":%s,\"already\":%s,\"whitelisted\":%s}",
             (shown?",":""), d, now-cts[i], cuid[i], ckind[i],
+            cblk[i]?"true":"false",
             already?"true":"false", whitelisted?"true":"false"
           shown++
         }
@@ -2119,7 +2049,7 @@ cmd_diag() {
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
         "$(tail_b64 "$DATA/meta.log")" \
-        "$( { cat "$DATA/floatmark.log" 2>/dev/null; echo "--- a11y_clicks（自动点跳过/关闭记录）---"; cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null; } | tail -c 4096 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
         "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)"
@@ -2286,7 +2216,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|float-watcher|get-a11y-apps|get-wallpaper) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -2429,7 +2359,6 @@ case "$1" in
         ;;
     check-domain) cmd_check_domain "$2" ;;
     mark-capture) cmd_mark_capture "$2" ;;
-    float-watcher) cmd_float_watcher ;;
     open-a11y-settings)
         ensure_defaults; a11y_install >/dev/null 2>&1
         if am start -a android.settings.ACCESSIBILITY_SETTINGS >/dev/null 2>&1; then
@@ -2461,18 +2390,9 @@ case "$1" in
     get-clean-hide) cmd_get_clean_hide ;;
     set-clean-hide) cmd_set_clean_hide "$2" ;;
     set-float-mark)
-        case "$2" in
-            1) ensure_defaults; cfg_set float_mark 1
-               # 抓域名靠流量日志：没开就一并打开（24h 自动关不变）
-               if [ "$(cfg_bool log 0)" != "1" ]; then
-                   cfg_set log 1; cfg_set log_since "$(date +%s)"
-                   reload_engine_only >/dev/null 2>&1
-               fi
-               if float_start; then echo '{"ok":true}'
-               else echo '{"ok":true,"saved":true,"warning":"已保存，但悬浮按钮没能启动（小应用安装或系统无障碍名单写入失败）；可到系统设置→无障碍里手动打开「My Love 广告清理」，或在设置页用「刚看到广告」一键抓取标记"}'; fi ;;
-            0) ensure_defaults; cfg_set float_mark 0; float_stop; echo '{"ok":true}' ;;
-            *) echo '{"ok":false}'; exit 1 ;;
-        esac
+        # v3.15 悬浮标记已取消：旧入口只做关闭清理，不再开启
+        ensure_defaults; cfg_set float_mark 0; float_stop
+        echo '{"ok":true,"removed":true}'
         ;;
     set-a11y)
         case "$2" in
@@ -2482,8 +2402,7 @@ case "$1" in
                else echo '{"ok":true,"saved":true,"warning":"已保存，但广告清理没能启用（小应用安装或系统无障碍名单写入失败）；可到系统设置→无障碍里手动打开「My Love 广告清理」"}'; fi ;;
             0) ensure_defaults; cfg_set a11y_clean 0
                command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_clean 0 >/dev/null 2>&1
-               # 悬浮标记还开着时服务不能撤（按钮靠它加窗），只停点广告
-               [ "$(cfg_bool float_mark 0)" = "1" ] || a11y_disable
+               a11y_disable
                echo '{"ok":true}' ;;
             *) echo '{"ok":false}'; exit 1 ;;
         esac
@@ -2627,8 +2546,8 @@ case "$1" in
     clear-wallpaper)
         ensure_defaults; rm -f "$DATA/wallpaper.jpg"; echo '{"ok":true}' ;;
     set-ui-wall)
-        # 壁纸/卡片/按键透明度 0-100，冒号分隔，严格校验
-        if echo "$2" | grep -Eq '^[0-9]{1,3}:[0-9]{1,3}:[0-9]{1,3}$'; then
+        # 壁纸/卡片/按键透明度 0-100[:填充0/1[:模糊0-20]]，严格校验
+        if echo "$2" | grep -Eq '^[0-9]{1,3}:[0-9]{1,3}:[0-9]{1,3}(:[01](:[0-9]{1,2})?)?$'; then
             ensure_defaults; cfg_set ui_wall "$2"; echo '{"ok":true}'
         else echo '{"ok":false}'; exit 1; fi
         ;;
@@ -2694,7 +2613,7 @@ case "$1" in
         # 带旧 rev 保存一律拒绝并明示，绝不静默覆盖已存规则。
         if [ -n "$3" ] && [ "$3" != "$(file_rev "$DATA/custom_rules.txt")" ]; then
             rm -f "$tmp"
-            printf '{"ok":false,"conflict":true,"rev":"%s","error":"自定义规则已被其它操作更新（如悬浮标记），已重新读取，请确认后再保存"}\n' "$(file_rev "$DATA/custom_rules.txt")"
+            printf '{"ok":false,"conflict":true,"rev":"%s","error":"自定义规则已被其它操作更新（如标记拦截），已重新读取，请确认后再保存"}\n' "$(file_rev "$DATA/custom_rules.txt")"
             exit 1
         fi
         # 白名单升 $important 后原子落盘（注释行保留，黑名单不加）

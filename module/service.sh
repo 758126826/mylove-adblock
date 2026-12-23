@@ -179,12 +179,11 @@ else
     done
     [ "$started" = "1" ] || slog "自启重试 5 次均失败，可在 WebUI 手动启动；原因见上与 engine.log"
 fi
-# v3.5 悬浮标记：用户开着就开机恢复悬浮按钮（boot_completed 后，
-# 失败不致命，设置页一键抓取可代替）。
+# v3.15 悬浮标记已取消：旧配置开着的开机清理残留按钮/watcher
 if [ "$(grep -E '^float_mark=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')" = "1" ] && \
    [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; then
-    sh "$MODDIR/ctl.sh" set-float-mark 1 >/dev/null 2>&1
-    slog "悬浮标记已按配置恢复（失败可在设置页一键抓取代替）"
+    sh "$MODDIR/ctl.sh" set-float-mark 0 >/dev/null 2>&1
+    slog "悬浮标记已取消，旧残留已清理（用一键抓取代替）"
 fi
 # v3.9 无障碍广告清理：用户开着就开机恢复（装小应用+写无障碍
 # 名单；默认关不跑，失败不致命，WebUI 可手动重开）。

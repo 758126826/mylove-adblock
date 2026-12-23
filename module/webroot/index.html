@@ -84,6 +84,14 @@ body.has-wall .btns button,body.has-wall .actions button,body.has-wall .pickbtn{
 .kind-normal{background:var(--green-soft);color:var(--green)}
 .kind-suspect{background:rgba(217,164,65,.16);color:var(--amber)}
 input[type=range]{width:100%;accent-color:var(--pink)}
+/* v3.15 壁纸弹窗（首页自定义规则旁入口，点击才弹出省空间） */
+#wallDialog{display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);
+  align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+#wallDialog .wall-box{width:100%;max-width:460px;max-height:88vh;overflow:auto;
+  border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);
+  box-shadow:0 18px 50px rgba(0,0,0,.35)}
+#wallPreview{display:none;width:100%;height:150px;object-fit:cover;border-radius:14px;margin:8px 0}
+.kind-blocked{background:rgba(120,120,120,.18);color:var(--muted)}
 .wrap{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:20px 16px 108px}
 .page{display:none}.page.active{display:block;animation:enter .18s ease}
 @keyframes enter{from{opacity:.3;transform:translateY(6px)}to{opacity:1}}
@@ -268,14 +276,40 @@ nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2))
    高光盖字+粉字压紫底=看不到字。改法：卡片近不透明（浅 .94/深 .90），
    镜面弧只留右上边缘点缀不进文字区，背景极光压暗衬字，
    正文/辅文对比度实测 ≥8.9（WCAG AAA），按钮爱心橙红保留。 */
-:root[data-style="glass"]{--press1:#bf360c;--press2:#c2185b;--bg:#f7eef7;--orb:#ffc9d9;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(250,240,250,.94);--text:#241536;--muted:#55406e;--line:rgba(109,40,217,.16);--pink:#c2185b;--pink2:#7c3aed;--pink-soft:rgba(194,24,91,.10);--shadow:0 14px 34px rgba(76,29,149,.16),inset 0 1px 0 rgba(255,255,255,.95);--radius:26px}
-:root[data-style="glass"][data-theme="dark"]{--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}
-@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.90);--card2:#2d1b47;--soft:rgba(45,27,71,.90);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}}
+:root[data-style="glass"]{--press1:#bf360c;--press2:#c2185b;--bg:#f7eef7;--orb:#ffc9d9;--card:rgba(255,255,255,.68);--card2:rgba(255,255,255,.82);--soft:rgba(255,255,255,.58);--text:#241536;--muted:#55406e;--line:rgba(109,40,217,.16);--pink:#c2185b;--pink2:#7c3aed;--pink-soft:rgba(194,24,91,.10);--shadow:0 14px 34px rgba(76,29,149,.16),inset 0 1px 0 rgba(255,255,255,.95);--radius:26px}
+:root[data-style="glass"][data-theme="dark"]{--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.62);--card2:rgba(45,27,71,.78);--soft:rgba(45,27,71,.55);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.62);--card2:rgba(45,27,71,.78);--soft:rgba(45,27,71,.55);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}}
 :root[data-style="glass"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,92,140,.55)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%) fixed}
 :root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}}
 /* 玻璃面：近不透明底 + 顶部 1px 亮边 + 右上边缘镜面弧（不盖文字） */
 :root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{position:relative;overflow:hidden;border-radius:26px;backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25)}
+/* v3.15 水晶玻璃：高透明+强模糊饱和+斜向反光带+棱镜双色边缘光 */
+:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{backdrop-filter:blur(20px) saturate(1.7) brightness(1.06);-webkit-backdrop-filter:blur(20px) saturate(1.7) brightness(1.06);border:1px solid rgba(255,255,255,.65);box-shadow:0 18px 42px rgba(76,29,149,.20),inset 0 1px 0 rgba(255,255,255,.95),inset 1px 0 0 rgba(103,232,249,.45),inset -1px 0 0 rgba(244,114,182,.40),inset 0 -14px 28px rgba(167,139,250,.14)}
+:root[data-style="glass"][data-theme="dark"] .hero,:root[data-style="glass"][data-theme="dark"] .card,:root[data-style="glass"][data-theme="dark"] .choice{border-color:rgba(255,255,255,.28);box-shadow:0 18px 42px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.45),inset 1px 0 0 rgba(103,232,249,.35),inset -1px 0 0 rgba(244,114,182,.32),inset 0 -14px 28px rgba(124,58,237,.22)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .hero,:root[data-style="glass"]:not([data-theme="light"]) .card,:root[data-style="glass"]:not([data-theme="light"]) .choice{border-color:rgba(255,255,255,.28);box-shadow:0 18px 42px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.45),inset 1px 0 0 rgba(103,232,249,.35),inset -1px 0 0 rgba(244,114,182,.32),inset 0 -14px 28px rgba(124,58,237,.22)}}
+:root[data-style="glass"] .hero:after,:root[data-style="glass"] .card:after,:root[data-style="glass"] .choice:not(.active):after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.38) 42%,rgba(186,240,253,.22) 48%,transparent 60%),linear-gradient(115deg,transparent 62%,rgba(255,255,255,.20) 72%,transparent 82%)}
+:root[data-style="glass"][data-theme="dark"] .hero:after,:root[data-style="glass"][data-theme="dark"] .card:after,:root[data-style="glass"][data-theme="dark"] .choice:not(.active):after{background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.20) 42%,rgba(186,240,253,.12) 48%,transparent 60%),linear-gradient(115deg,transparent 62%,rgba(255,255,255,.10) 72%,transparent 82%)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .hero:after,:root[data-style="glass"]:not([data-theme="light"]) .card:after,:root[data-style="glass"]:not([data-theme="light"]) .choice:not(.active):after{background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.20) 42%,rgba(186,240,253,.12) 48%,transparent 60%),linear-gradient(115deg,transparent 62%,rgba(255,255,255,.10) 72%,transparent 82%)}}
+:root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button,:root[data-style="glass"] .pickbtn{backdrop-filter:blur(14px) saturate(1.6);-webkit-backdrop-filter:blur(14px) saturate(1.6);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 -8px 16px rgba(167,139,250,.16),0 10px 24px rgba(76,29,149,.20)}
+:root[data-style="glass"] nav{backdrop-filter:blur(22px) saturate(1.8);-webkit-backdrop-filter:blur(22px) saturate(1.8);border:1px solid rgba(255,255,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 16px 36px rgba(76,29,149,.28)}
+:root[data-style="glass"] .metric{background:rgba(255,255,255,.45);backdrop-filter:blur(12px) saturate(1.5);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+:root[data-style="glass"][data-theme="dark"] .metric{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.25)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .metric{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.25)}}
+/* v3.15 水晶玻璃细节：切面底纹/顶部高光/流光/玻璃控件 */
+:root[data-style="glass"] body{background-image:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,92,140,.55)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),conic-gradient(from 210deg at 78% 8%,transparent 0deg,rgba(255,255,255,.20) 24deg,transparent 52deg,rgba(186,240,253,.16) 88deg,transparent 130deg),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%)}
+:root[data-style="glass"] .hero:before{background:radial-gradient(90% 60% at 18% -30%,rgba(255,255,255,.75),transparent 60%),linear-gradient(180deg,rgba(255,255,255,.35),transparent 26%)}
+@keyframes crystalSheen{0%{transform:translateX(-130%) skewX(-18deg)}55%,100%{transform:translateX(240%) skewX(-18deg)}}
+:root[data-style="glass"] .hero:after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),rgba(186,240,253,.30),transparent);width:45%;inset:0 auto 0 0;animation:crystalSheen 7s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){:root[data-style="glass"] .hero:after{animation:none}}
+:root[data-style="glass"] .chip{backdrop-filter:blur(10px) saturate(1.6);border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 6px 16px rgba(76,29,149,.20)}
+:root[data-style="glass"] input[type="text"],:root[data-style="glass"] textarea{background:rgba(255,255,255,.55);backdrop-filter:blur(12px) saturate(1.5);border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 2px 6px rgba(76,29,149,.10),inset 0 1px 0 rgba(255,255,255,.9)}
+:root[data-style="glass"][data-theme="dark"] input[type="text"],:root[data-style="glass"][data-theme="dark"] textarea{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.25)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) input[type="text"],:root[data-style="glass"]:not([data-theme="light"]) textarea{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.25)}}
+:root[data-style="glass"] .switch i{backdrop-filter:blur(10px) saturate(1.6);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 2px 6px rgba(76,29,149,.18),inset 0 1px 0 rgba(255,255,255,.9)}
+:root[data-style="glass"] .choice.active{box-shadow:0 18px 42px rgba(194,24,91,.28),inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 1.5px rgba(255,255,255,.55),inset 1px 0 0 rgba(103,232,249,.5),inset -1px 0 0 rgba(244,114,182,.45)}
+:root[data-style="glass"] ::selection{background:rgba(103,232,249,.45)}
+:root[data-style="glass"] button:focus-visible,:root[data-style="glass"] input:focus-visible{outline:2px solid rgba(34,211,238,.85);outline-offset:2px}
 :root[data-style="glass"] .hero:before,:root[data-style="glass"] .card:before,:root[data-style="glass"] .choice:before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.55) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.20),transparent 22%)}
 :root[data-style="glass"][data-theme="dark"] .hero:before,:root[data-style="glass"][data-theme="dark"] .card:before,:root[data-style="glass"][data-theme="dark"] .choice:before{background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.32) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.10),transparent 22%)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .hero:before,:root[data-style="glass"]:not([data-theme="light"]) .card:before,:root[data-style="glass"]:not([data-theme="light"]) .choice:before{background:radial-gradient(120% 90% at 96% -70%,transparent 58%,rgba(255,255,255,.32) 64%,transparent 72%),linear-gradient(180deg,rgba(255,255,255,.10),transparent 22%)}}
@@ -870,7 +904,8 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
 
     <div class="sec-head"><h2>规则强度</h2>
-      <button class="link" id="goCustom" aria-label="打开自定义规则设置">自定义规则</button></div>
+      <span><button class="link" id="goWall" aria-label="打开自定义壁纸设置">自定义壁纸</button>
+      <button class="link" id="goCustom" aria-label="打开自定义规则设置">自定义规则</button></span></div>
     <div class="choices">
       <button class="choice" id="profileLight" data-act aria-label="切换到轻量规则">
         <b>轻量规则</b><span>国内软件/弹窗广告，种子兜底，可云同步</span>
@@ -920,13 +955,11 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <button id="btnDeepRecommend" aria-label="一键勾选推荐深度净化应用">一键勾选推荐应用</button>
         </div></div>
         <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
-      <div class="row"><div><div class="t">悬浮标记（看到广告点一下）</div>
-        <div class="d" id="floatDesc">默认关。打开后屏幕边上出现一个小按钮「标记广告」：在任何应用里看到没拦住的广告，点它，就会把刚才几分钟偷偷连过的地址列出来，点哪个哪个以后就被拦住并记住。不用读屏、不往应用里塞东西。打开时会自动打开流量日志（只存本机，24 小时自动关）。按钮由广告清理小应用显示（不用开系统悬浮窗权限，要开它的无障碍，打开本开关时会自动处理）；按钮没出来多半是无障碍没打开，点下面按钮去确认，或用「刚看到广告」代替（会自动打开流量日志）。</div>
+      <div class="row"><div><div class="t">刚看到广告？点这里抓</div>
+        <div class="d">看到没拦住的广告，马上回来点下面按钮：会自动打开流量日志（只存本机，24 小时自动关），把最近 10 分钟连过的地址列出来，标「广告」的点「标记拦截」以后就被拦住并记住；标「正常」的别点；已拦住的也会列出来并注明「已拦截」。缓存的广告、同域名广告抓不到属正常。</div>
         <div class="btns" style="margin-top:8px">
           <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
-          <button id="btnFloatA11ySettings" aria-label="打开系统无障碍设置确认悬浮按钮">按钮没出来？打开无障碍设置</button>
-        </div></div>
-        <label class="switch"><input type="checkbox" id="swFloat" data-act aria-label="悬浮标记"><i></i></label></div>
+        </div></div></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
         <div class="d" id="a11yDesc">默认关。打开后，酷安、微信等名单应用里出现启动页广告会自动点「跳过」，信息流广告卡会自动点「关闭/不感兴趣」。这是手机的无障碍功能在帮你点按钮：不读聊天内容、不联网、不上传。第一次打开会先弹说明，确认后才开；关掉立刻停。提醒：已经缓存到手机里的启动页广告图，第一次还要清一次酷安缓存才会彻底没；没有关闭按钮的广告卡删不掉，只能断它的素材。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
@@ -1090,22 +1123,6 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           aria-label="选择按键颜色"><span class="cur" id="label-btn">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
       <div class="palette" id="palette-btn" role="radiogroup" aria-label="按键颜色色板"></div>
     </div>
-    <div class="card pad" id="wallCard">
-      <h2>自定义壁纸</h2>
-      <p>选一张相册图片当界面背景，像手机壁纸一样铺满。图片只存本机、不上传；会自动压缩，太糊可换一张。调下面三个滑杆：壁纸太抢眼就降壁纸不透明度，看不清字就升卡片不透明度，找不到按键就升按键不透明度。</p>
-      <input type="file" id="wallFile" accept="image/*" aria-label="选择相册壁纸" style="display:none">
-      <div class="btns">
-        <button id="btnWallPick" aria-label="从相册选择壁纸">选相册壁纸</button>
-        <button id="btnWallClear" aria-label="清除自定义壁纸">清除壁纸</button>
-      </div>
-      <div class="d" id="wallState" style="margin-top:6px">还没设置壁纸</div>
-      <label class="d">壁纸不透明度 <span id="wallOpVal">85%</span>
-        <input type="range" id="wallOpacity" min="10" max="100" value="85" aria-label="壁纸不透明度"></label>
-      <label class="d">卡片不透明度 <span id="cardOpVal">88%</span>
-        <input type="range" id="cardOpacity" min="30" max="100" value="88" aria-label="卡片不透明度"></label>
-      <label class="d">按键不透明度 <span id="btnOpVal">92%</span>
-        <input type="range" id="btnOpacity" min="40" max="100" value="92" aria-label="按键不透明度"></label>
-    </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
       <p>格式：名称|地址|类型。同步只更新当前档位，<b>点同步时合并生效</b>：
@@ -1182,13 +1199,11 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <p style="margin-top:8px"><b>实话：</b>这个开关不会往应用里塞东西，也不开 VPN、不装证书，被发现的可能性增加得很少；但只要手机刷了 root，任何办法都不能保证百分百不被发现，介意就不要开。</p>
     </div>
     <div class="card pad" id="floatMarkCard">
-      <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/></svg></span>悬浮标记：看到广告点一下，以后不再来</h2>
-      <p><b>怎么用（照着点）：</b>① 打开下面开关，屏幕边上会出现小按钮「标记广告」（可以拖到顺手的位置）；② 在任何应用里看到没拦住的广告，马上点那个小按钮；③ 它会列出刚才几分钟连过的地址，不认识的、像广告的点「标记拦截」，以后这个地址和它的子地址都会被拦住并记住。标错了去「自定义规则」删掉那一行就行。</p>
-      <p style="margin-top:8px">实话：它靠的是「刚才连过哪些地址」来猜哪个是广告，所以列表里会有正常地址，<b>别乱点认识的</b>（比如微信、支付的地址）。广告卡片本身如果是应用自己画的，标记后素材会被断掉，空位可能还在。悬浮按钮出不来时（系统拦了），用下面这个按钮代替：看到广告后马上回来点它，效果一样。</p>
-      <div class="row" style="margin-top:8px"><div class="grow"><div class="t">悬浮标记开关</div><div class="d" id="floatState">当前状态读取中</div></div>
-        <label class="switch"><input type="checkbox" id="swFloat2" data-act aria-label="悬浮标记就地开关"><i></i></label></div>
+      <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/></svg></span>刚看到广告，点这里抓</h2>
+      <p><b>怎么用（照着点）：</b>① 在任何应用里看到没拦住的广告，马上回来点下面按钮（会自动打开流量日志，只存本机、24 小时自动关）；② 它会列出最近 10 分钟连过的地址，广告排前面，标「广告」的点「标记拦截」，以后这个地址和它的子地址都会被拦住并记住；标「正常」的别点（比如微信、支付、视频的地址）；标「可疑」的不认识再点；标「已拦截」的是已经被规则拦住的，不用再点。标错了去「自定义规则」删掉那一行就行。</p>
+      <p style="margin-top:8px">实话：标注是按域名特征猜的，可能误判，所以只标「可疑」不标确定。广告卡片本身如果是应用自己画的，标记后素材会被断掉，空位可能还在。缓存的广告、同域名广告抓不到属正常。</p>
       <div class="btns">
-        <button id="btnMarkCapture" data-act aria-label="刚看到广告抓取最近三分钟域名">刚看到广告，点这里抓最近10分钟</button>
+        <button id="btnMarkCapture" data-act aria-label="刚看到广告抓取最近10分钟域名">刚看到广告，点这里抓最近10分钟</button>
       </div>
       <div id="floatMarkList" style="margin-top:10px">
         <p style="color:var(--muted);padding:8px 0">还没抓。看到广告后点上面按钮，刚才连过的地址会列在这里。</p>
@@ -1286,6 +1301,33 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
   </div>
 </div>
+<div id="wallDialog" role="dialog" aria-label="自定义壁纸设置"><div class="wall-box">
+<div id="wallCard">
+      <h3 style="margin:0 0 8px">自定义壁纸</h3>
+      <p>选一张相册图片当界面背景，像手机壁纸一样铺满。图片只存本机、不上传；会自动压缩，太糊可换一张。调下面三个滑杆：壁纸太抢眼就降壁纸不透明度，看不清字就升卡片不透明度，找不到按键就升按键不透明度。</p>
+      <input type="file" id="wallFile" accept="image/*" aria-label="选择相册壁纸" style="display:none">
+      <div class="btns">
+        <button id="btnWallPick" aria-label="从相册选择壁纸">选相册壁纸</button>
+        <button id="btnWallClear" aria-label="清除自定义壁纸">清除壁纸</button>
+        <button id="btnWallReset" aria-label="恢复默认透明度">恢复默认透明度</button>
+      </div>
+      <img id="wallPreview" alt="当前壁纸预览">
+      <div class="d" id="wallState" style="margin-top:6px">还没设置壁纸</div>
+      <div class="btns" style="margin:6px 0">
+        <button id="btnWallFit" aria-label="切换壁纸填充方式">填充方式：铺满裁剪</button>
+      </div>
+      <label class="d">壁纸不透明度 <span id="wallOpVal">85%</span>
+        <input type="range" id="wallOpacity" min="10" max="100" value="85" aria-label="壁纸不透明度"></label>
+      <label class="d">卡片不透明度 <span id="cardOpVal">88%</span>
+        <input type="range" id="cardOpacity" min="30" max="100" value="88" aria-label="卡片不透明度"></label>
+      <label class="d">按键不透明度 <span id="btnOpVal">92%</span>
+        <input type="range" id="btnOpacity" min="40" max="100" value="92" aria-label="按键不透明度"></label>
+      <label class="d">壁纸模糊 <span id="wallBlurVal">0px</span>
+        <input type="range" id="wallBlur" min="0" max="20" value="0" aria-label="壁纸模糊程度"></label>
+      <p class="d">小提示：壁纸太花看不清字，先降壁纸不透明度或加一点模糊，再升卡片不透明度；找不到按键就升按键不透明度。换图直接再点「选相册壁纸」。</p>
+      <div class="btns"><button id="btnWallClose" aria-label="关闭壁纸设置">关闭</button></div>
+    </div>
+</div></div>
 <div id="a11yConfirmDialog" role="dialog" aria-label="开启广告清理确认" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
   <div style="width:100%;max-width:440px;max-height:86vh;overflow:auto;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
     <h3 style="margin:0 0 10px">打开广告清理？先看清这几条</h3>
@@ -1631,7 +1673,7 @@ const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:0, whit
   queries:1024, blocked:317, scope:"global", block_quic:1, block_dot:0, block_doh:1, tcp_strict:0,
   log:0, response:"zero", updated:0, profile:"light", light_black:0,
   full_black:0, allow_count:0, block_count:0, update_network:"wifi", package_bytes:0,
-  deep_mode:0, float_mark:0, float_running:false, a11y_clean:0, a11y_running:false, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
+  deep_mode:0, a11y_clean:0, a11y_running:false, deep_count:0, deep_blocked:0, sni_blocked:0, cname_blocked:0, doh_ip_blocked:0,
   ipv4_active:true, ipv6_active:true, quic_dropped:128, forge_ok:true, load_error:"",
   top:[{domain:"ads.example.com",count:42},{domain:"tracker.example.net",count:17}]};
 
@@ -1646,7 +1688,7 @@ const PENDING_FIELDS = {toggle:["running","ready"], profile:["profile"],
   "set-dot":["block_dot"], "set-doh":["block_doh"],
   "set-tcp-strict":["tcp_strict"],
   "set-mp-ad":["mp_ad","tencent_ad","wechat_ad"],
-  "set-deep":["deep_mode"], "set-float-mark":["float_mark"], "set-a11y":["a11y_clean"], "set-log":["log"],
+  "set-deep":["deep_mode"], "set-a11y":["a11y_clean"], "set-log":["log"],
   "set-response":["response"]};
 function scheduleRefresh(){
   clearTimeout(refreshTimer);
@@ -1825,19 +1867,12 @@ function renderStatus(error){
   setSwitch("#swMpAd", "set-mp-ad", (state.mp_ad !== undefined ? state.mp_ad : (state.tencent_ad !== undefined ? state.tencent_ad : state.wechat_ad)) !== 0);
   setSwitch("#swDeep", "set-deep", !!state.deep_mode);
   setSwitch("#swDeep2", "set-deep", !!state.deep_mode);
-  setSwitch("#swFloat", "set-float-mark", !!state.float_mark);
-  setSwitch("#swFloat2", "set-float-mark", !!state.float_mark);
   setSwitch("#swA11y", "set-a11y", !!state.a11y_clean);
   const as = $("#a11yState");
   if (as) as.textContent = state.a11y_clean
     ? (state.a11y_running ? "已开启：名单应用里会自动点跳过/关闭"
        : "已保存但没启用成功：到系统设置→无障碍里手动打开「My Love 广告清理」")
     : "已关闭，点右边开关开启（会先弹说明）";
-  const fs = $("#floatState");
-  if (fs) fs.textContent = state.float_mark
-    ? (state.float_running ? "已开启，悬浮按钮应该在屏幕边上；看到广告点它"
-       : "已开启，悬浮按钮正在启动（几秒内出现在屏幕边上）；一直没出来就到系统设置→无障碍确认「My Love 广告清理」已打开，或用下面按钮代替")
-    : "已关闭，点右边开关开启（会自动打开流量日志，只存本机）";
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
     "当前已开启，只对深度名单勾选的应用生效；异常先关这里排查" :
@@ -2299,7 +2334,7 @@ function act(args, okMsg, opts){
   /* 优先通道（v3.7）：同步最长约 320 秒排在串行队列里，停止/
      关开关不能等它。同步下载不占主锁，后端可安全并行执行。 */
   const priority = opts.priority || args === "stop" ||
-    /^set-(quic|dot|doh|tcp-strict|mp-ad|log|response|autostart|deep|float-mark|a11y)\b/.test(args);
+    /^set-(quic|dot|doh|tcp-strict|mp-ad|log|response|autostart|deep|a11y)\b/.test(args);
   const queued = actQueue.find(j => j.key === key && !j.started && j.args);
   if (queued){
     /* 同操作还没开始执行又点了：只保留最新一份，不重复发 ctl */
@@ -2837,14 +2872,7 @@ $("#btnSaveApps").onclick = async () => {
     {key:"save-apps", btn:$("#btnSaveApps")});
 };
 
-/* v3.5 悬浮标记：开关 + 一键抓最近域名 + 点选标记记忆 */
-function floatToggle(e){
-  switchAct(e.target, "set-float-mark " + (e.target.checked?1:0),
-    e.target.checked ? "悬浮标记已开启，看到广告点屏幕边上的小按钮" : "悬浮标记已关闭",
-    v => { state.float_mark = v ? 1 : 0; renderStatus(""); });
-}
-$("#swFloat").onchange = floatToggle;
-$("#swFloat2").onchange = floatToggle;
+/* v3.15 悬浮标记已取消，只保留「刚看到广告，点这里抓」 */
 /* v3.9 广告清理：开启前先弹确认（误触/检测面），取消保持关闭 */
 function a11yToggle(e){
   if (!e.target.checked){
@@ -2875,12 +2903,20 @@ $("#btnA11yConfirm").onclick = () => {
 };
 /* v3.14 自定义壁纸：选相册图 -> 压缩 JPEG(<90KB) -> ctl 存本机；
    壁纸/卡片/按键不透明度滑杆即时生效，松手保存到 ctl 配置。 */
-let wallLoaded = false, wallPrefs = {wall:85, card:88, btn:92};
+let wallLoaded = false, wallPrefs = {wall:85, card:88, btn:92, fit:0, blur:0};
 function applyWallPrefs(){
   const r = document.documentElement.style;
   r.setProperty("--wall-opacity", wallPrefs.wall / 100);
   r.setProperty("--card-alpha", wallPrefs.card + "%");
   r.setProperty("--btn-alpha", wallPrefs.btn + "%");
+  const layer = $("#wallLayer");
+  if (layer){ layer.style.backgroundSize = wallPrefs.fit ? "contain" : "cover";
+    layer.style.backgroundRepeat = "no-repeat";
+    layer.style.filter = wallPrefs.blur ? "blur(" + wallPrefs.blur + "px)" : ""; }
+  const bf = $("#btnWallFit");
+  if (bf) bf.textContent = "填充方式：" + (wallPrefs.fit ? "完整显示" : "铺满裁剪");
+  const bl = $("#wallBlur"); if (bl) bl.value = wallPrefs.blur;
+  const bv = $("#wallBlurVal"); if (bv) bv.textContent = wallPrefs.blur + "px";
   const set = (id, v, lab) => { const el = $(id); if (el) el.value = v;
     const l = $(lab); if (l) l.textContent = v + "%"; };
   set("#wallOpacity", wallPrefs.wall, "#wallOpVal");
@@ -2889,6 +2925,9 @@ function applyWallPrefs(){
 }
 function applyWallImage(dataUrl){
   const layer = $("#wallLayer");
+  const prev = $("#wallPreview");
+  if (prev){ if (dataUrl){ prev.src = dataUrl; prev.style.display = "block"; }
+    else { prev.removeAttribute("src"); prev.style.display = "none"; } }
   if (dataUrl){ layer.style.backgroundImage = "url(" + dataUrl + ")";
     document.body.classList.add("has-wall");
     const st = $("#wallState"); if (st) st.textContent = "壁纸已设置，调滑杆到看得清字、找得到按键为止";
@@ -2900,8 +2939,9 @@ async function restoreWallpaper(fresh){
   if (wallLoaded) return;
   if (fresh && fresh.ui_wall){
     const parts = String(fresh.ui_wall).split(":").map(Number);
-    if (parts.length === 3 && parts.every(n => n >= 0 && n <= 100))
-      wallPrefs = {wall:parts[0], card:parts[1], btn:parts[2]};
+    if (parts.length >= 3 && parts.every(n => n >= 0 && n <= 100))
+      wallPrefs = {wall:parts[0], card:parts[1], btn:parts[2],
+        fit:parts[3] ? 1 : 0, blur:Math.min(20, parts[4] || 0)};
   }
   applyWallPrefs();
   if (!fresh || !fresh.wall_on){ wallLoaded = true; return; }
@@ -2912,7 +2952,8 @@ async function restoreWallpaper(fresh){
 function saveWallPrefs(){
   try { localStorage.setItem("ml-wall", JSON.stringify(wallPrefs)); } catch(e){}
   if (hasBridge()) ctl("set-ui-wall " + wallPrefs.wall + ":" +
-    wallPrefs.card + ":" + wallPrefs.btn).catch(() => {});
+    wallPrefs.card + ":" + wallPrefs.btn + ":" + (wallPrefs.fit ? 1 : 0) +
+    ":" + wallPrefs.blur).catch(() => {});
 }
 [["#wallOpacity","wall"],["#cardOpacity","card"],["#btnOpacity","btn"]]
 .forEach(([id, key]) => { const el = $(id); if (!el) return;
@@ -2927,6 +2968,8 @@ if (bwp && wf) bwp.onclick = () => wf.click();
 if (wf) wf.onchange = () => {
   const f = wf.files && wf.files[0]; wf.value = "";
   if (!f) return;
+  if (f.type && !/^image\//.test(f.type)){ toast("这不是图片，换一张试试"); return; }
+  if (f.size > 30 * 1024 * 1024){ toast("这张图太大了，换一张小一点的"); return; }
   const url = URL.createObjectURL(f);
   const img = new Image();
   img.onload = async () => {
@@ -2953,6 +2996,22 @@ if (wf) wf.onchange = () => {
   img.onerror = () => { URL.revokeObjectURL(url); toast("这张图读不出来，换一张试试"); };
   img.src = url;
 };
+/* v3.15 壁纸弹窗开关 + 填充/模糊/恢复默认 */
+const gw = $("#goWall"), wd = $("#wallDialog");
+if (gw && wd) gw.onclick = () => { wd.style.display = "flex"; };
+if (wd) wd.onclick = e => { if (e.target === wd) wd.style.display = "none"; };
+const bwc2 = $("#btnWallClose");
+if (bwc2 && wd) bwc2.onclick = () => { wd.style.display = "none"; };
+const bwf = $("#btnWallFit");
+if (bwf) bwf.onclick = () => { wallPrefs.fit = wallPrefs.fit ? 0 : 1;
+  applyWallPrefs(); saveWallPrefs(); };
+const wbl = $("#wallBlur");
+if (wbl){ wbl.addEventListener("input", () => {
+    wallPrefs.blur = Number(wbl.value); applyWallPrefs(); });
+  wbl.addEventListener("change", saveWallPrefs); }
+const bwr = $("#btnWallReset");
+if (bwr) bwr.onclick = () => { wallPrefs = {wall:85, card:88, btn:92, fit:0, blur:0};
+  applyWallPrefs(); saveWallPrefs(); toast("透明度已恢复默认"); };
 const bwc = $("#btnWallClear");
 if (bwc) bwc.onclick = async () => {
   applyWallImage("");
@@ -2964,8 +3023,11 @@ if (bwc) bwc.onclick = async () => {
    不标确定；正常特征优先，视频CDN不会被误标广告。 */
 function classifyDomain(d){
   d = String(d || "").toLowerCase();
-  if (/(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|googleapis|gstatic|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|baidu\.com|bilibili|hdslb|zhihu|weibo|cloudflare|akamai|fastly|cdn|img|pic|video|live|pull-|push-)/.test(d)) return "normal";
-  if (/(^|[.-])(ad|ads|adx|adservice|track|tracking|analytics|pangolin|anythink|topon|sigmob|mintegral|gdt|union|promo|banner|splash|admob|doubleclick|googlesyndication|umeng|mobads|inmobi|applovin|vungle|chartboost|ironsource|adcolony|oceanengine|adsdk|adnetwork)([.-]|$)/.test(d)) return "ad";
+  /* v3.15 广告特征优先（旧版正常优先，gdt.qq.com 会被 qq.com 误标正常）；
+     补字节 snssdk/zijieapi、快手 ksad、穿山甲 csj/gromore 等。 */
+  if (/(snssdk|zijieapi|pangolin|anythink|topon|sigmob|mintegral|gromore|oceanengine|ksad|mobads|umeng|tanx|alimama|mmstat|cnzz|talkingdata|growingio|sensorsdata|doubleclick|googlesyndication|googleadservices|admob|inmobi|applovin|vungle|chartboost|ironsource|adcolony|unityads|tapjoy|fyber|startapp|mobvista|smaato|pubmatic|openx|criteo|taboola|outbrain|mgid|adroll|scorecardresearch|doubleverify|moatads|adsafeprotected|tradplus|leadbolt|airpush|doh\.pub|dot\.pub)/.test(d)) return "ad";
+  if (/(^|[.-])(ad|ads|adx|adservice|adlog|adstat|adcdn|adimg|adpush|adclick|admaster|adview|adsdk|adnetwork|track|tracking|analytics|gdt|pgdt|union|promo|banner|splash|dsp|ssp|rtb|cpro|eclick)([.-]|$)/.test(d)) return "ad";
+  if (/(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|alipay|tenpay|unionpay|google\.com|googleapis|googleusercontent|gstatic|youtube|ytimg|ggpht|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|jd\.com|pinduoduo|meituan|amap|baidu\.com|bilibili|hdslb|zhihu|weibo|coolapk|miui|xiaomi|huawei|oppo|vivo|honor|netease|cloudflare|akamai|fastly|xtracloud|ntp|cdn|img|pic|video|live|pull-|push-)/.test(d)) return "normal";
   return "suspect";
 }
 function kindBadge(kind){
@@ -2983,19 +3045,23 @@ async function markCapture(btn){
     if (!cands.length){
       list.innerHTML = '<p style="color:var(--muted);padding:8px 0">' +
         (r && !r.log_on
-          ? '流量日志还没开，抓不到。先打开上面「悬浮标记」开关（会自动开日志），再去让广告出来一次，回来点这个按钮。'
+          ? '流量日志还没开，抓不到。再点一次这个按钮会自动打开日志，然后去让广告出来一次，回来再点。'
           : '最近10分钟没有新连过的地址。先去打开出广告的应用让广告出来，再马上回来点这个按钮。') + '</p>';
       return;
     }
-    list.innerHTML = '<p style="padding:4px 0">刚才连过的地址（广告排前面）。标「广告」的可以标记拦截；标「正常」的别点；标「可疑」的不认识再点。标注是按域名特征猜的，可能误判。缓存的广告、同域名广告抓不到属正常。</p>' +
-      cands.map(c => '<div class="app">' + kindBadge(c.kind || classifyDomain(c.domain)) + '<span class="meta"><span class="label">' + esc(c.domain) +
-        '</span><span class="pkg">' + (c.already ? "已记住，以后会被拦"
+    const blockedN = cands.filter(c => c.blocked).length;
+    list.innerHTML = '<p style="padding:4px 0">刚才连过的地址（广告排前面' + (blockedN ? '，其中 ' + blockedN + ' 个已拦截' : '') + '）。标「广告」的可以标记拦截；标「正常」的别点；标「可疑」的不认识再点；标「已拦截」的不用再点。标注是按域名特征猜的，可能误判。缓存的广告、同域名广告抓不到属正常。</p>' +
+      cands.map(c => '<div class="app">' + kindBadge(c.kind || classifyDomain(c.domain)) +
+        (c.blocked ? '<span class="kind kind-blocked">已拦截</span>' : '') +
+        '<span class="meta"><span class="label">' + esc(c.domain) +
+        '</span><span class="pkg">' + (c.blocked ? "已被规则拦住，不用再标记"
+          : c.already ? "已记住，以后会被拦"
           : c.whitelisted ? "在白名单里，要先去自定义规则删掉白名单行"
           : c.ago_sec + " 秒前连过" + (c.uid ? " · 应用 uid " + c.uid : "")) + '</span></span>' +
         '<button type="button" class="mini-del" data-floatmark="' + esc(c.domain) + '"' +
-        ((c.already || c.whitelisted) ? " disabled" : "") +
+        ((c.already || c.whitelisted || c.blocked) ? " disabled" : "") +
         ' aria-label="标记拦截 ' + esc(c.domain) + '">' +
-        (c.already ? "已记住" : "标记拦截") + '</button></div>').join("");
+        (c.blocked ? "已拦截" : c.already ? "已记住" : "标记拦截") + '</button></div>').join("");
     list.querySelectorAll("[data-floatmark]").forEach(b => b.onclick = async () => {
       b.disabled = true; b.textContent = "标记中…";
       try {
@@ -3012,8 +3078,6 @@ async function markCapture(btn){
 }
 const baa=$("#btnA11yApps");
 if(baa) baa.onclick=()=>{ appsListMode = "a11y"; renderAppsHead(); goPage("apps"); };
-const bfa=$("#btnFloatA11ySettings");
-if(bfa) bfa.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开，悬浮按钮就会出来":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
 const ba=$("#btnA11ySettings"); if(ba) ba.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
 const bdr = $("#btnDeepRecommend");
 if (bdr) bdr.onclick = async () => {
@@ -3031,7 +3095,10 @@ if (bdr) bdr.onclick = async () => {
   } catch(e){ toast("勾选失败：" + (e.message || e)); }
 };
 $("#btnMarkCapture").onclick = e => markCapture(e.currentTarget);
-$("#btnFloatCaptureHome").onclick = () => { goPage("settings"); markCapture($("#btnMarkCapture")); };
+$("#btnFloatCaptureHome").onclick = () => { goPage("settings");
+  const card = $("#floatMarkCard");
+  if (card) setTimeout(() => card.scrollIntoView({behavior:"smooth", block:"start"}), 60);
+  markCapture($("#btnMarkCapture")); };
 
 /* v3.5 净化浏览：ctl 抓页注入隐藏样式 -> iframe 显示；
    点选隐藏生成选择器存 clean_hide.txt，同站下次自动隐藏。 */
@@ -3626,7 +3693,7 @@ async function loadDiag(){
     lines.push(dec(d.service_log));
     lines.push("--- engine.log（引擎）---");
     lines.push(dec(d.engine_log));
-    lines.push("--- floatmark.log（悬浮标记）---");
+    lines.push("--- a11y_clicks（自动点跳过/关闭记录）---");
     lines.push(dec(d.float_log) || "（无）");
   } catch(e){
     lines.push("ctl diag 失败：" + (e.message || e));
