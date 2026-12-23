@@ -293,6 +293,116 @@ public class AdCleanService extends AccessibilityService {
         String ip = idPkgOf(vid);
         return ip.isEmpty() || ip.equals(pkg) || ip.equals("android");
     }
+    // v3.29 浏览器自身界面节点不点：地址栏/标签/菜单等原生
+    // 控件的 id 包名就是浏览器自己，网页节点 id 多为空或
+    // 网页侧命名。旧版只挡别包 id，浏览器原生控件（清除叉/
+    // 标签关闭/刷新菜单）被当广告候选，点地址栏就被误关。
+    static boolean isBrowserChromeId(String vid, String pkg) {
+        return isBrowser(pkg) && pkg != null
+                && pkg.equals(idPkgOf(vid));
+    }
+    // v3.29 浏览器工具栏区不靠单一位置认：有的浏览器地址栏
+    // 在顶部、有的工具栏在底部。识别靠三条叠加：节点 id 是
+    // 浏览器自身界面就不点（isBrowserChromeId，主判据）、
+    // 候选必须落在网页内容区内（WebView  bounds，见
+    // findWebViewRect）、顶部 15%/底部 10% 工具栏带兜底排除。
+    // 网页弹窗叉在内容区中下部，不受影响
+    static boolean inBrowserTopZone(Rect r, Rect root) {
+        return root.height() > 0
+                && r.centerY() < root.top + root.height() * 3 / 20;
+    }
+    static boolean inBrowserToolbarZone(Rect r, Rect root) {
+        if (root.height() <= 0) return false;
+        return r.centerY() < root.top + root.height() * 3 / 20
+                || r.centerY() > root.top + root.height() * 9 / 10;
+    }
+    // 网页内容区：原生层级浅层找 WebView 节点 bounds。
+    // 找不到返回 null（不拿它挡候选，靠 id/工具栏带判据）
+    private Rect findWebViewRect(AccessibilityNodeInfo root) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        Rect best = null;
+        while (!q.isEmpty() && seen < 300) {
+            AccessibilityNodeInfo n = q.poll(); seen++;
+            CharSequence cn = n.getClassName();
+            if (cn != null && cn.toString().contains("WebView")
+                    && n.isVisibleToUser()) {
+                Rect r = new Rect(); n.getBoundsInScreen(r);
+                if (r.width() > 0 && r.height() > 0
+                        && (best == null
+                            || r.width() * r.height()
+                                > best.width() * best.height()))
+                    best = r;
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+            if (n != root) {
+                try { n.recycle(); } catch (Throwable ignored) { }
+            }
+        }
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n != root) {
+                try { n.recycle(); } catch (Throwable ignored) { }
+            }
+        }
+        return best;
+    }
+    // 候选中心须在网页内容区内（边缘叉中心可略出界，
+    // 放宽一个叉身位）；无内容区信息时不挡
+    static boolean inWebContent(Rect r, Rect web, int slackPx) {
+        if (web == null) return true;
+        return r.centerX() >= web.left - slackPx
+                && r.centerX() <= web.right + slackPx
+                && r.centerY() >= web.top - slackPx
+                && r.centerY() <= web.bottom + slackPx;
+    }
+    // v3.29 非浏览器误点面排查：搜索框清除叉/输入框清除
+    // 按钮常是小叉或带关闭说明，同屏恰有广告标记时旧配对
+    // 可能误点它（清掉用户输入）。候选祖先链带 search/clear
+    // 标识或可编辑容器的一律不收；广告卡关闭叉不在搜索
+    // 容器里，不受影响
+    private boolean hasSearchAncestor(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo cur = n;
+        for (int d = 0; d < 5 && cur != null; d++) {
+            String vid = cur.getViewIdResourceName();
+            if (vid != null) {
+                String v = vid.toLowerCase();
+                if (v.contains("search") || v.contains("clear")
+                        || v.contains("edit_text")
+                        || v.contains("input"))
+                    return true;
+            }
+            if (cur.isEditable()) return true;
+            cur = cur.getParent();
+        }
+        return false;
+    }
+    // 应用顶部工具栏/搜索区（顶部 8%）无文字图标不作广告
+    // 叉候选：那是应用自身菜单/搜索图标，广告卡叉在内容区
+    static boolean inAppTopZone(Rect r, Rect root) {
+        return root.height() > 0
+                && r.centerY() < root.top + root.height() * 2 / 25;
+    }
+    // v3.29 地址栏/输入框聚焦编辑时暂停浏览器扫描：用户正
+    // 在输入网址/文字，此时任何自动点按都可能打断输入或
+    // 误关页面；失焦后补扫自动恢复，弹窗叉照常关
+    private boolean browserInputFocused(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo f = null;
+        try {
+            f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            return f != null && f.isEditable() && f.isVisibleToUser();
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (f != null) {
+                try { f.recycle(); } catch (Throwable ignored) { }
+            }
+        }
+    }
     private boolean windowContentOk(AccessibilityNodeInfo root,
             String pkg) {
         String rp = pkgOf(root);
@@ -527,6 +637,8 @@ public class AdCleanService extends AccessibilityService {
         // 目标应用整窗不扫（事件包名是目标、活动窗口是桌面
         // 时旧版把桌面树当目标树扫，点全打在桌面上）
         if (!windowContentOk(root, pkg)) return;
+        // v3.29 浏览器输入聚焦（点地址栏输网址）时整轮不扫不点
+        if (isBrowser(pkg) && browserInputFocused(root)) return;
         String scanRootPkg = lastRootPkg;
         String scanIdDist = lastIdDist;
         // BFS 收集节点（上限 1600 个：评论区长列表旧上限 900 会漏掉靠后的广告卡）
@@ -574,6 +686,7 @@ public class AdCleanService extends AccessibilityService {
         // v3.27 边缘叉 bounds 常伸出屏幕外（右边缘被裁），
         // 收集上限放宽到 64dp，点时只点可见部分内侧
         int webIconCollectMaxPx = Math.round(64 * density);
+        Rect webRect = isBrowser(pkg) ? findWebViewRect(root) : null;
         int seen = 0;
         // v3.25 无广告证据兜底的防误点画像：启动页通常无滚动
         // 列表、无输入框、有一块接近整屏的广告图/网页；正常
@@ -595,7 +708,9 @@ public class AdCleanService extends AccessibilityService {
             String label = !text.isEmpty() ? text : desc;
             // v3.28 候选 id 包名与目标不一致不收不点
             boolean idOk = idAllowedForPkg(
-                    n.getViewIdResourceName(), pkg);
+                    n.getViewIdResourceName(), pkg)
+                    && !isBrowserChromeId(
+                        n.getViewIdResourceName(), pkg);
             if (n.isScrollable()) scrollableCount++;
             if (n.isEditable()) editableCount++;
             if (n.isClickable() && n.isVisibleToUser()) clickableCount++;
@@ -621,7 +736,13 @@ public class AdCleanService extends AccessibilityService {
                     fullscreenNode = true;
             }
 
-            if (idOk && (isSkip(label) || isSkip(desc)) && skipNodes.size() < 6) {
+            boolean skipTopGuard = false;
+            if (isBrowser(pkg)) {
+                Rect sbr = new Rect(); n.getBoundsInScreen(sbr);
+                skipTopGuard = inBrowserTopZone(sbr, rootRect);
+            }
+            if (idOk && !skipTopGuard
+                    && (isSkip(label) || isSkip(desc)) && skipNodes.size() < 6) {
                 skipNodes.add(n);
                 if (skipNode == null) skipNode = n;
                 // v3.18 0 延迟：启动页时段一找到跳过就点，
@@ -670,7 +791,14 @@ public class AdCleanService extends AccessibilityService {
                 n.getBoundsInScreen(r);
                 // 关闭按钮通常很小；大块区域不点，防误触
                 if (r.width() > 0 && r.width() <= 220 && r.height() > 0
-                        && r.height() <= 220 && n.isVisibleToUser()) {
+                        && r.height() <= 220 && n.isVisibleToUser()
+                        && !hasSearchAncestor(n)
+                        && !hasSearchAncestor(n)
+                        && (isBrowser(pkg)
+                            ? !(inBrowserToolbarZone(r, rootRect)
+                                || !inWebContent(r, webRect,
+                                    webIconCollectMaxPx))
+                            : !inAppTopZone(r, rootRect))) {
                     closeNodes.add(n); closeRects.add(r);
                     // SDK 广告关闭 id 本身就是广告证据，无广告标记也可点
                     if (sdkId && sdkClose == null) sdkClose = n;
@@ -703,7 +831,9 @@ public class AdCleanService extends AccessibilityService {
                         && rootRect.width() > 0
                         && r.centerX() > rootRect.left + rootRect.width() * 7 / 8
                         && r.centerY() > rootRect.top + rootRect.height() * 2 / 5
-                        && r.centerY() < rootRect.top + rootRect.height() * 23 / 25) {
+                        && r.centerY() < rootRect.top + rootRect.height() * 23 / 25
+                        && inWebContent(r, webRect,
+                            webIconCollectMaxPx)) {
                     // v3.26 不再命中即点：无文字小节点也可能是广告
                     // 图标/素材角，扫到第一个就点会误点进广告；
                     // 先收集，整页扫完挑最像叉的（最小、近方形、
@@ -720,6 +850,7 @@ public class AdCleanService extends AccessibilityService {
                 n.getBoundsInScreen(r);
                 if (r.width() >= 24 && r.width() <= 560
                         && r.height() >= 24 && r.height() <= 300
+                        && !isBrowser(pkg)
                         && r.centerX() > rootRect.left + rootRect.width() * 3 / 4
                         && r.centerY() < rootRect.top + rootRect.height() / 4
                         && r.centerY() > rootRect.top) {
@@ -734,6 +865,10 @@ public class AdCleanService extends AccessibilityService {
                 if (r.width() >= 36 && r.width() <= 170
                         && r.height() >= 36 && r.height() <= 170
                         && rootRect.width() > 0
+                        && !(isBrowser(pkg)
+                            && (inBrowserToolbarZone(r, rootRect)
+                                || !inWebContent(r, webRect,
+                                    webIconCollectMaxPx)))
                         && r.centerX() > rootRect.left + rootRect.width() * 3 / 4) {
                     iconNodes.add(n); iconRects.add(r);
                 }
@@ -802,18 +937,21 @@ public class AdCleanService extends AccessibilityService {
         // v3.27 刚开启时段按应用切前台算，不按应用内窗口
         // 变化算：图片查看器/全屏视频在应用内打开时窗口也变、
         // 画像也像启动页，旧口径会盲点右上角误伤；切前台
-        // 超过 12 秒的无证据全屏页不坐标盲点（有广告证据
-        // 或认到跳过/角落节点时仍可点，那是真广告特征）
+        // 超过 6 秒的无证据全屏页不坐标盲点（有广告证据
+        // 或认到跳过/角落节点时仍可点，那是真广告特征；
+        // v3.29 窗口 12 秒收紧到 6 秒，启动页一般 3-5 秒，
+        // 误触面减半）
         long fgAgeMs = pkg.equals(foregroundSincePkg)
                 ? now - foregroundSinceMs : Long.MAX_VALUE;
-        boolean freshSplash = freshWindow && fgAgeMs < 12000;
+        boolean freshSplash = freshWindow && fgAgeMs < 6000;
         // 热启动晚出现的启动页：切前台 30 秒内画像强也兜底，
-        // 但无证据坐标盲点只限刚开启 12 秒内（见下方）
+        // 但无证据坐标盲点只限刚开启 6 秒内（见下方）
         boolean lateSplash = strongSplash && fgAgeMs < 30000;
         // v3.28 坐标/角落兜底前确认前台真是目标应用窗口：
         // 活动窗口是桌面/系统界面时不盲点，等下一轮
         boolean fgTarget = foregroundIsTarget(pkg);
-        boolean fallbackGate = fgTarget && (freshSplash || lateSplash)
+        boolean fallbackGate = fgTarget && !isBrowser(pkg)
+                && (freshSplash || lateSplash)
                 && (adEvidence || splashLike)
                 && (adEvidence ? seen < 1600 : seen < 1600)
                 && rootRect.width() > 0 && rootRect.height() > 0;
@@ -910,9 +1048,9 @@ public class AdCleanService extends AccessibilityService {
                         return;
                     }
                 }
-                if (!adEvidence && fgAgeMs >= 12000) {
+                if (!adEvidence && fgAgeMs >= 6000) {
                     // 应用内全屏页（图片查看器/全屏视频）防护：
-                    // 切前台已超 12 秒又无广告证据，不坐标盲点
+                    // 切前台已超 6 秒又无广告证据，不坐标盲点
                     // 右上角，防误点菜单/关闭；认到跳过或角落
                     // 节点时上面已点，那是真广告特征不受此限
                 } else if (!splashLike && seen >= 250) {
@@ -990,7 +1128,40 @@ public class AdCleanService extends AccessibilityService {
         }
         // 4) SDK 广告关闭控件（id 实锤是广告）无标记也可点
         if (sdkClose != null && clickNode(sdkClose, pkg, "关闭广告卡", now)) return;
+        // 4b) v3.29 应用内浮层叉（Young 方案）：先判定是不是
+        // 正常 UI（搜索/输入清除、顶部工具栏图标已在收集时
+        // 排除），不是正常 UI、且形态像浮层弹窗（整屏大块
+        // 覆盖+可见文字很少+叉在右侧中部）就点，不必死等
+        // 广告字样——黑屏/图片浮层广告常无广告标记。正常
+        // 页面文字一大片不触发，图片查看器叉多在顶部已排除
+        if (!isBrowser(pkg) && fullscreenNode && textCount <= 30
+                && rootRect.width() > 0 && rootRect.height() > 0) {
+            for (int i = 0; i < closeNodes.size(); i++) {
+                Rect r = closeRects.get(i);
+                if (r.centerX() > rootRect.left + rootRect.width() * 3 / 4
+                        && r.centerY() > rootRect.top
+                            + rootRect.height() * 3 / 20
+                        && r.centerY() < rootRect.top
+                            + rootRect.height() * 9 / 10
+                        && clickNode(closeNodes.get(i), pkg,
+                            "关闭弹窗广告", now)) return;
+            }
+            for (int i = 0; i < iconNodes.size(); i++) {
+                Rect r = iconRects.get(i);
+                if (r.centerX() > rootRect.left + rootRect.width() * 7 / 8
+                        && r.centerY() > rootRect.top
+                            + rootRect.height() * 3 / 20
+                        && r.centerY() < rootRect.top
+                            + rootRect.height() * 9 / 10
+                        && clickNode(iconNodes.get(i), pkg,
+                            "关闭弹窗广告", now)) return;
+            }
+        }
         // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
+        // v3.29 区分口径：浏览器网页浮层叉（黑屏弹窗常无
+        // 广告字样）靠形态+位置识别（右侧中下小叉/内容区内），
+        // 不要求广告标记；应用内关闭叉才要求广告标记配对
+        // 或广告控件 id 特征（上面 3/4 步），防误点应用自身按钮
         if (browserClose != null && clickWebClose(browserClose, pkg, now,
                 rootRect, density)) return;
         // 网页弹窗 × 常无文字：右侧中下部小叉兜底（避开顶部导航与底部工具栏）
