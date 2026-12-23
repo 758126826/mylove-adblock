@@ -1464,6 +1464,7 @@ printf '%s ALLOW float-safe.example.com uid=1\n' "$now" >> "$DATA/dns.log"
 out=$(timeout 10 sh "$MOD/ctl.sh" mark-capture 180) || fail mark-capture
 pycheck "$out" "d['ok']==True and [c['domain'] for c in d['candidates']]==['float-ads.example.com','float-safe.example.com','mp.weixin.qq.com']"
 pycheck "$out" "d['candidates'][1]['whitelisted']==True and d['candidates'][0]['already']==False"
+pycheck "$out" "[c['kind'] for c in d['candidates']]==['ad','suspect','normal']"
 out=$(timeout 10 sh "$MOD/ctl.sh" mark-block float-ads.example.com) || fail mark-block
 pycheck "$out" "d['ok']==True and d['already']==False"
 grep -qx 'float-ads.example.com' "$DATA/custom_rules.txt" || fail "mark-block not persisted"
@@ -1604,6 +1605,25 @@ echo "$out" | grep -q '"ok":true' || fail "set-float-mark 0 v3.13: $out"
 ok "v3.13 悬浮无障碍通道：watcher 抓取/屏蔽请求往返、开关即时返回"
 grep -q 'swA11y' "$ROOT/module/webroot/index.html" || fail "webui a11y switch"
 grep -q 'a11yConfirmDialog' "$ROOT/module/webroot/index.html" || fail "webui a11y confirm"
+# v3.14 壁纸存取 + 透明度配置 + 跳过选应用/勾选排前/三档标注文案
+jpg=$(python3 -c "import base64;print(base64.b64encode(b'\\xff\\xd8\\xff\\xe0'+b'x'*200).decode())")
+out=$(timeout 10 sh "$MOD/ctl.sh" set-wallpaper "$jpg") || fail set-wallpaper
+pycheck "$out" "d['ok']==True"
+out=$(timeout 10 sh "$MOD/ctl.sh" get-wallpaper)
+pycheck "$out" "d['img'].startswith('data:image/jpeg;base64,')"
+out=$(timeout 10 sh "$MOD/ctl.sh" set-ui-wall 70:80:90) || fail set-ui-wall
+out=$(timeout 10 sh "$MOD/ctl.sh" status)
+pycheck "$out" "d['ui_wall']=='70:80:90' and d['wall_on']==True"
+if timeout 10 sh "$MOD/ctl.sh" set-wallpaper "$(printf 'notajpeg' | base64 | tr -d '\n')" >/dev/null 2>&1; then
+  fail "set-wallpaper must refuse non-jpeg"
+fi
+out=$(timeout 10 sh "$MOD/ctl.sh" clear-wallpaper)
+pycheck "$out" "d['ok']==True"
+grep -q '选跳过应用' "$ROOT/module/webroot/index.html" || fail "webui a11y pick apps"
+grep -q '已勾选排最前面' "$ROOT/module/webroot/index.html" || fail "webui checked first"
+grep -q 'kindBadge' "$ROOT/module/webroot/index.html" || fail "webui kind badge"
+grep -q '选相册壁纸' "$ROOT/module/webroot/index.html" || fail "webui wallpaper pick"
+ok "v3.14 壁纸存取/透明度/跳过选应用/勾选排前/三档标注"
 ok "v3.9 广告清理开关：装应用、名单增删不误伤其它无障碍、状态字段"
 
 kill $HTTP_PID 2>/dev/null

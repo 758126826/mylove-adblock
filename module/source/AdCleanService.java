@@ -307,13 +307,17 @@ public class AdCleanService extends AccessibilityService {
                         return;
                     }
                     Matcher m = Pattern.compile(
-                            "\"domain\":\"([a-z0-9.-]+)\"").matcher(resp);
+                            "\"domain\":\"([a-z0-9.-]+)\"[^}]*\"kind\":\"(ad|normal|suspect)\"")
+                            .matcher(resp);
                     int count = 0;
                     while (m.find() && count < 30) {
                         final String domain = m.group(1);
+                        // v3.14 三档标注：广告可点、正常别点、可疑不认识再点
+                        final String kind = "ad".equals(m.group(2)) ? "【广告】"
+                                : "normal".equals(m.group(2)) ? "【正常】" : "【可疑】";
                         count++;
                         final Button b = new Button(AdCleanService.this);
-                        b.setText(domain);
+                        b.setText(kind + domain);
                         b.setTextSize(13);
                         b.setAllCaps(false);
                         b.setOnClickListener(new View.OnClickListener() {
@@ -325,7 +329,7 @@ public class AdCleanService extends AccessibilityService {
                                 pollResp(at, 0, new RespCb() {
                                     @Override public void onResp(String r) {
                                         boolean ok = r != null && r.contains("\"ok\":true");
-                                        b.setText(domain + (ok ? "  ✓已屏蔽" : "  ✗失败"));
+                                        b.setText(kind + domain + (ok ? "  ✓已屏蔽" : "  ✗失败"));
                                         status.setText(ok ? "已屏蔽 " + domain
                                                 : "屏蔽失败（可能在白名单里）");
                                     }
@@ -336,7 +340,7 @@ public class AdCleanService extends AccessibilityService {
                     }
                     status.setText(count == 0
                             ? "最近 10 分钟没抓到可疑域名。先打开带广告的页面再点。"
-                            : "点某个域名就把它加入屏蔽名单（共 " + count + " 个）");
+                            : "标【广告】的可以点，【正常】别点，【可疑】不认识再点（共 " + count + " 个）");
                 }
             });
         } catch (Throwable t) {

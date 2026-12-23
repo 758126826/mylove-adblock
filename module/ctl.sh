@@ -1254,7 +1254,7 @@ status_fields() {
             key = substr($0, 1, eq - 1); v = substr($0, eq + 1)
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
             if (FILENAME ~ /config\.conf$/) {
-                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|deep_mode|float_mark|a11y_clean|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|mp_ad|tencent_ad|wechat_ad|queue)$/)
+                if (key ~ /^(scope|block_quic|block_dot|block_doh|tcp_strict|deep_mode|float_mark|a11y_clean|log|log_since|response|profile|update_network|wifi_only|autostart|ui_style|ui_colors|ui_wall|mp_ad|tencent_ad|wechat_ad|queue)$/)
                     put("cfg_" key, v)
             } else if (FILENAME ~ /runtime\.state$/) {
                 if (key ~ /^(pid|black|white|queries|blocked|allowed|errors|enobufs|verdict_errors|forge_ok|forge4|forge6|load_error|top|queue|started|deep_mode|deep_blocked|sni_blocked|cname_blocked|doh_ip_blocked|reload_seq)$/)
@@ -1307,7 +1307,7 @@ cmd_status() {
     cfg_scope=""; cfg_block_quic=""; cfg_block_dot=""; cfg_block_doh=""
     cfg_tcp_strict=""; cfg_deep_mode=""; cfg_log=""; cfg_log_since=""; cfg_response=""
     cfg_profile=""; cfg_update_network=""; cfg_wifi_only=""; cfg_autostart=""
-    cfg_ui_style=""; cfg_ui_colors=""; cfg_mp_ad=""; cfg_tencent_ad=""
+    cfg_ui_style=""; cfg_ui_colors=""; cfg_ui_wall=""; cfg_mp_ad=""; cfg_tencent_ad=""
     cfg_wechat_ad=""; rt_black=""; rt_white=""; rt_queries=""; rt_blocked=""
     rt_allowed=""; rt_errors=""; rt_enobufs=""; rt_verdict_errors=""
     rt_forge_ok=""; rt_forge4=""; rt_forge6=""; rt_load_error=""; rt_top=""; rt_pid=""
@@ -1331,6 +1331,8 @@ cmd_status() {
         *) ui_style=bento ;;
     esac
     ui_colors=$(printf '%s' "$cfg_ui_colors" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)
+    ui_wall=$(printf '%s' "$cfg_ui_wall" | grep -E '^[0-9]{1,3}:[0-9]{1,3}:[0-9]{1,3}$' || true)
+    wall_on=false; [ -s "$DATA/wallpaper.jpg" ] && wall_on=true
     mp_ad_raw="$cfg_mp_ad"
     [ -n "$mp_ad_raw" ] || mp_ad_raw="$cfg_tencent_ad"
     [ -n "$mp_ad_raw" ] || mp_ad_raw="$cfg_wechat_ad"
@@ -1447,7 +1449,7 @@ cmd_status() {
     fi
     prev_avail=false; prev_available && prev_avail=true
     rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"boot_ready_sec":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"boot_ready_sec":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
@@ -1459,7 +1461,7 @@ cmd_status() {
         "$light_black" "$full_black" "$(num_or "$allow_count" 0)" "$(num_or "$block_count" 0)" \
         "$update_network" \
         "$([ "$update_network" = "wifi" ] && echo 1 || echo 0)" "$package_bytes" \
-        "$(bool_or "$cfg_autostart" 1)" "$ui_style" "$ui_colors" \
+        "$(bool_or "$cfg_autostart" 1)" "$ui_style" "$ui_colors" "$ui_wall" "$wall_on" \
         "$mp_ad" "$mp_ad" "$mp_ad" \
         "$(json_escape "$rules_version")" "$prev_avail" "$rolled_back" \
         "$sync_degraded" "$(json_escape "$(printf '%s' "$ss_reason" | head -c 200)")" \
@@ -1800,7 +1802,7 @@ a11y_install() {
     vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
         | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
     case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
-    [ "$vc" -ge 313 ] && return 0
+    [ "$vc" -ge 314 ] && return 0
     pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1
     pm path "$A11Y_PKG" >/dev/null 2>&1
 }
@@ -1875,26 +1877,29 @@ cmd_mark_capture() { # [window_seconds] 最近放行域名候选（可疑在前�
         m=0
         for (i=n;i>=1;i--) {
           d=edom[i]; if (d in seen) continue; seen[d]=1
-          sc=0
-          if (d ~ /(^|[.-])(ad|ads|adx|track|tracking|log|sdk|stat|analytics|pangolin|anythink|topon|sigmob|mintegral|gdt|union|promo|banner|splash)([.-]|$)/) sc=2
-          else if (d ~ /(cdn|img|pic|video|api|push|msg)/) sc=0
-          else sc=1
-          m++; cdom[m]=d; cts[m]=ets[i]; cuid[m]=euid[i]; csc[m]=sc
+          # v3.14 三档标注（特征库判断，会误判所以只标可疑不标确定）：
+          # 广告=命中广告SDK/联盟特征；正常=已知内容CDN/大厂功能域名；
+          # 其余=可疑。正常特征优先，避免视频CDN被误标广告。
+          if (d ~ /(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|googleapis|gstatic|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|baidu\.com|bilibili|hdslb|zhihu|weibo|cloudflare|akamai|fastly|cdn|img|pic|video|live|pull-|push-)/) { sc=0; kind="normal" }
+          else if (d ~ /(^|[.-])(ad|ads|adx|adservice|track|tracking|analytics|pangolin|anythink|topon|sigmob|mintegral|gdt|union|promo|banner|splash|admob|doubleclick|googlesyndication|umeng|mobads|inmobi|applovin|vungle|chartboost|ironsource|adcolony|oceanengine|adsdk|adnetwork)([.-]|$)/) { sc=2; kind="ad" }
+          else { sc=1; kind="suspect" }
+          m++; cdom[m]=d; cts[m]=ets[i]; cuid[m]=euid[i]; csc[m]=sc; ckind[m]=kind
         }
         for (a=1;a<=m;a++) for (b=a+1;b<=m;b++)
           if (csc[b]>csc[a] || (csc[b]==csc[a] && cts[b]>cts[a])) {
             t=cdom[a];cdom[a]=cdom[b];cdom[b]=t
             t=cts[a];cts[a]=cts[b];cts[b]=t
             t=cuid[a];cuid[a]=cuid[b];cuid[b]=t
-            t=csc[a];csc[a]=csc[b];csc[b]=t }
+            t=csc[a];csc[a]=csc[b];csc[b]=t
+            t=ckind[a];ckind[a]=ckind[b];ckind[b]=t }
         shown=0
         for (i=1;i<=m && shown<30;i++) {
           d=cdom[i]
           already=0; whitelisted=0; h=d
           while (1) { if (h in black) already=1; if (h in white) whitelisted=1
                       k=index(h,"."); if (!k) break; h=substr(h,k+1) }
-          printf "%s{\"domain\":\"%s\",\"ago_sec\":%d,\"uid\":%d,\"already\":%s,\"whitelisted\":%s}",
-            (shown?",":""), d, now-cts[i], cuid[i],
+          printf "%s{\"domain\":\"%s\",\"ago_sec\":%d,\"uid\":%d,\"kind\":\"%s\",\"already\":%s,\"whitelisted\":%s}",
+            (shown?",":""), d, now-cts[i], cuid[i], ckind[i],
             already?"true":"false", whitelisted?"true":"false"
           shown++
         }
@@ -2281,7 +2286,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|float-watcher|get-a11y-apps) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|float-watcher|get-a11y-apps|get-wallpaper) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -2596,6 +2601,36 @@ case "$1" in
                 ensure_defaults; cfg_set ui_style "$2"; echo '{"ok":true}' ;;
             *) echo '{"ok":false}'; exit 1 ;;
         esac
+        ;;
+    get-wallpaper)
+        ensure_defaults
+        if [ -s "$DATA/wallpaper.jpg" ]; then
+            printf '{"ok":true,"img":"data:image/jpeg;base64,%s"}\n' \
+                "$(base64 < "$DATA/wallpaper.jpg" | tr -d '\n')"
+        else echo '{"ok":true,"img":""}'; fi
+        ;;
+    set-wallpaper)
+        # v3.14 自定义壁纸：WebUI 选相册图压缩成 JPEG 后 b64 传来，
+        # 只认 JPEG 魔数、限 1.5MB，存本机数据目录不上传。
+        ensure_defaults
+        tmp="$DATA/wallpaper.tmp.$$"
+        decode_limited "$2" "$tmp"; rc=$?
+        if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"图片过大或解码失败"}'; exit 1; fi
+        sz=$(wc -c < "$tmp" | tr -d ' ')
+        magic=$(head -c 3 "$tmp" | od -An -tx1 | tr -d ' \n')
+        if [ "$sz" -lt 100 ] || [ "$sz" -gt 1572864 ] || [ "$magic" != "ffd8ff" ]; then
+            rm -f "$tmp"; echo '{"ok":false,"error":"只支持 JPG 图片且不超过 1.5MB"}'; exit 1
+        fi
+        mv -f "$tmp" "$DATA/wallpaper.jpg" || { echo '{"ok":false,"error":"保存壁纸失败"}'; exit 1; }
+        echo '{"ok":true}'
+        ;;
+    clear-wallpaper)
+        ensure_defaults; rm -f "$DATA/wallpaper.jpg"; echo '{"ok":true}' ;;
+    set-ui-wall)
+        # 壁纸/卡片/按键透明度 0-100，冒号分隔，严格校验
+        if echo "$2" | grep -Eq '^[0-9]{1,3}:[0-9]{1,3}:[0-9]{1,3}$'; then
+            ensure_defaults; cfg_set ui_wall "$2"; echo '{"ok":true}'
+        else echo '{"ok":false}'; exit 1; fi
         ;;
     set-ui-colors)
         # v2.0 界面颜色持久化：on/off/accent/ambient/btn=#rrggbb|default 逗号分隔，严格校验

@@ -71,6 +71,19 @@ body{margin:0;min-height:100vh;color:var(--text);
 body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
   background:radial-gradient(620px 420px at -8% -6%,var(--ambient-glow),transparent 68%),
              radial-gradient(560px 400px at 108% 104%,var(--ambient-glow),transparent 68%)}
+/* v3.14 自定义壁纸层 + 卡片/按键透明度（变量由 JS 按滑杆写） */
+#wallLayer{position:fixed;inset:0;z-index:0;pointer-events:none;background-size:cover;
+  background-position:center;opacity:var(--wall-opacity,.85);display:none}
+body.has-wall #wallLayer{display:block}
+body.has-wall .card,body.has-wall .hero,body.has-wall .choice{
+  background:color-mix(in srgb,var(--card) var(--card-alpha,88%),transparent)}
+body.has-wall .btns button,body.has-wall .actions button,body.has-wall .pickbtn{
+  background:color-mix(in srgb,var(--soft) var(--btn-alpha,92%),transparent)}
+.kind{flex:none;font-size:11px;font-weight:800;padding:3px 8px;border-radius:99px;margin-right:8px}
+.kind-ad{background:var(--red-soft);color:var(--red)}
+.kind-normal{background:var(--green-soft);color:var(--green)}
+.kind-suspect{background:rgba(217,164,65,.16);color:var(--amber)}
+input[type=range]{width:100%;accent-color:var(--pink)}
 .wrap{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:20px 16px 108px}
 .page{display:none}.page.active{display:block;animation:enter .18s ease}
 @keyframes enter{from{opacity:.3;transform:translateY(6px)}to{opacity:1}}
@@ -823,6 +836,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 </style>
 </head>
 <body>
+<div id="wallLayer" aria-hidden="true"></div>
 <div class="wrap">
   <div class="topbar">
     <div class="brand-icon"><img src="icon.png" alt=""></div>
@@ -907,20 +921,17 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         </div></div>
         <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
       <div class="row"><div><div class="t">悬浮标记（看到广告点一下）</div>
-        <div class="d" id="floatDesc">默认关。打开后屏幕边上出现一个小按钮「标记广告」：在任何应用里看到没拦住的广告，点它，就会把刚才几分钟偷偷连过的地址列出来，点哪个哪个以后就被拦住并记住。不用读屏、不往应用里塞东西。打开时会自动打开流量日志（只存本机，24 小时自动关）。按钮由广告清理小应用显示（要开它的无障碍，打开本开关时会自动处理）；按钮没出来时，可到设置页用「刚看到广告」按钮代替。</div>
+        <div class="d" id="floatDesc">默认关。打开后屏幕边上出现一个小按钮「标记广告」：在任何应用里看到没拦住的广告，点它，就会把刚才几分钟偷偷连过的地址列出来，点哪个哪个以后就被拦住并记住。不用读屏、不往应用里塞东西。打开时会自动打开流量日志（只存本机，24 小时自动关）。按钮由广告清理小应用显示（不用开系统悬浮窗权限，要开它的无障碍，打开本开关时会自动处理）；按钮没出来多半是无障碍没打开，点下面按钮去确认，或用「刚看到广告」代替（会自动打开流量日志）。</div>
         <div class="btns" style="margin-top:8px">
           <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
+          <button id="btnFloatA11ySettings" aria-label="打开系统无障碍设置确认悬浮按钮">按钮没出来？打开无障碍设置</button>
         </div></div>
         <label class="switch"><input type="checkbox" id="swFloat" data-act aria-label="悬浮标记"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
         <div class="d" id="a11yDesc">默认关。打开后，酷安、微信等名单应用里出现启动页广告会自动点「跳过」，信息流广告卡会自动点「关闭/不感兴趣」。这是手机的无障碍功能在帮你点按钮：不读聊天内容、不联网、不上传。第一次打开会先弹说明，确认后才开；关掉立刻停。提醒：已经缓存到手机里的启动页广告图，第一次还要清一次酷安缓存才会彻底没；没有关闭按钮的广告卡删不掉，只能断它的素材。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
-        <button id="btnA11yApps" aria-label="自定义自动跳过应用名单">自定义名单</button></div>
-        <div id="a11yAppsBox" style="display:none;margin-top:8px">
-          <div class="d">一行一个包名，保存后只对这些应用自动点跳过/关闭；清空保存恢复内置名单（酷安/微信/QQ/抖音等 16 个）。</div>
-          <textarea id="a11yAppsText" rows="6" style="width:100%" aria-label="自动跳过应用包名名单"></textarea>
-          <div class="btns" style="margin-top:6px"><button id="btnA11yAppsSave">保存名单</button></div>
-        </div></div>
+        <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button></div>
+        <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；没改过时用内置名单（酷安/微信/QQ/抖音等 16 个）。</div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
         <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
@@ -947,6 +958,8 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <b id="appsListScopeLabel">放行名单</b><span>按当前拦截范围勾选</span></button>
         <button class="choice" id="appsListDeep" aria-label="切换到深度净化名单">
           <b>深度净化名单</b><span>深度净化只处理勾选应用</span></button>
+        <button class="choice" id="appsListA11y" aria-label="切换到自动跳过名单">
+          <b>自动跳过名单</b><span>广告清理只点勾选应用</span></button>
       </div>
       <div class="warn"><b>归属限制：</b>Android 多数应用的 DNS 由系统（netd）代查，
         引擎看到的来源是系统而不是应用本身，所以按应用拦截/放行对这类应用
@@ -1076,6 +1089,22 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button type="button" class="pickbtn" data-color-pick="btn" aria-expanded="false"
           aria-label="选择按键颜色"><span class="cur" id="label-btn">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
       <div class="palette" id="palette-btn" role="radiogroup" aria-label="按键颜色色板"></div>
+    </div>
+    <div class="card pad" id="wallCard">
+      <h2>自定义壁纸</h2>
+      <p>选一张相册图片当界面背景，像手机壁纸一样铺满。图片只存本机、不上传；会自动压缩，太糊可换一张。调下面三个滑杆：壁纸太抢眼就降壁纸不透明度，看不清字就升卡片不透明度，找不到按键就升按键不透明度。</p>
+      <input type="file" id="wallFile" accept="image/*" aria-label="选择相册壁纸" style="display:none">
+      <div class="btns">
+        <button id="btnWallPick" aria-label="从相册选择壁纸">选相册壁纸</button>
+        <button id="btnWallClear" aria-label="清除自定义壁纸">清除壁纸</button>
+      </div>
+      <div class="d" id="wallState" style="margin-top:6px">还没设置壁纸</div>
+      <label class="d">壁纸不透明度 <span id="wallOpVal">85%</span>
+        <input type="range" id="wallOpacity" min="10" max="100" value="85" aria-label="壁纸不透明度"></label>
+      <label class="d">卡片不透明度 <span id="cardOpVal">88%</span>
+        <input type="range" id="cardOpacity" min="30" max="100" value="88" aria-label="卡片不透明度"></label>
+      <label class="d">按键不透明度 <span id="btnOpVal">92%</span>
+        <input type="range" id="btnOpacity" min="40" max="100" value="92" aria-label="按键不透明度"></label>
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
@@ -1306,7 +1335,14 @@ const hasBridge = () =>
   (typeof apatch !== "undefined" && !!apatch.exec);
 let state = {scope:"global", profile:"light"};
 let apps = [], appsLoaded = false, appRenderLimit = 100, busy = false, lastCheckDomain = "";
-let appsListMode = "scope"; /* scope=放行/拦截名单 deep=深度净化名单 */
+let appsListMode = "scope"; /* scope=放行/拦截 deep=深度 a11y=自动跳过 */
+/* v3.14 自动跳过内置名单（与 adclean 小应用一致）；没自定义过时
+   应用页按这份显示勾选，保存后以勾选为准。 */
+const BUILTIN_A11Y = ["com.coolapk.market","com.tencent.mm","com.tencent.mobileqq",
+  "com.zhihu.android","tv.danmaku.bili","com.qiyi.video","com.youku.phone",
+  "com.taobao.taobao","com.jingdong.app.mall","com.xunmeng.pinduoduo",
+  "com.ss.android.ugc.aweme","com.smile.gifmaker","com.netease.cloudmusic",
+  "com.baidu.searchbox","com.sina.weibo","com.xiaomi.market"];
 let settingsLoaded = {custom:false, sources:false};
 let customRev = "";  /* v3.7 版本冲突防覆盖 */
 let editorDirty = {custom:false, sources:false, custom2:false};
@@ -1654,6 +1690,7 @@ async function refreshInner(){
         applyStyle(fresh.ui_style, false);
         try { localStorage.setItem("ml-style", fresh.ui_style); } catch(e){}
       }
+      if (typeof restoreWallpaper === "function") restoreWallpaper(fresh);
       if (fresh.log_auto_off){
         toast("流量日志已开启满 24 小时，已自动关闭");
         log("流量日志开启满 24 小时，已自动关闭");
@@ -1918,8 +1955,15 @@ async function refreshApps(){
     const keepChecks = list => list.map(a => {
       const old = prev.get(a.pkg);
       return old ? Object.assign({}, a, {allow: old.allow, block: old.block,
-        deep: old.deep !== undefined ? old.deep : !!a.deep}) : a;
+        deep: old.deep !== undefined ? old.deep : !!a.deep,
+        a11y: old.a11y !== undefined ? old.a11y : !!a.a11y}) : a;
     });
+    let a11ySet = new Set(BUILTIN_A11Y);
+    try {
+      const ra = await ctl("get-a11y-apps");
+      const txt = ra && ra.apps ? unb64(ra.apps).trim() : "";
+      if (txt) a11ySet = new Set(txt.split(/\s+/).filter(Boolean));
+    } catch(e){}
     try {
       const fromApi = apiApps();
       if (fromApi && fromApi.length){
@@ -1929,7 +1973,7 @@ async function refreshApps(){
         const deep = new Set(lists.deep || []);
         apps = keepChecks(fromApi.map(a => Object.assign({}, a, {
           allow: allow.has(a.pkg), block: block.has(a.pkg),
-          deep: deep.has(a.pkg)})));
+          deep: deep.has(a.pkg), a11y: a11ySet.has(a.pkg)})));
         apps.sort((x, y) =>
           (x.system === y.system ? 0 : x.system ? 1 : -1) ||
           String(x.label || x.pkg).localeCompare(String(y.label || y.pkg), "zh"));
@@ -1940,7 +1984,8 @@ async function refreshApps(){
         log("官方应用 API 未取到（" + (apiDiag.error || "返回为空") +
             "），退回本地缓存");
         const r = await ctl("get-apps");
-        apps = keepChecks(r.apps || []);
+        apps = keepChecks((r.apps || []).map(a =>
+          Object.assign({}, a, {a11y: a11ySet.has(a.pkg)})));
         appsLoaded = true; appsCacheLoaded = true;
         if (r.meta_state === "generating"){
           $("#appCount").textContent = "正在生成应用名称与图标（首次约几秒）…";
@@ -1957,7 +2002,7 @@ async function refreshApps(){
       toast("应用列表读取失败，已禁止保存防误清空");
     }
   }
-  apps.forEach(a => { a.deep = !!a.deep; });
+  apps.forEach(a => { a.deep = !!a.deep; a.a11y = !!a.a11y; });
   if (appsLoaded){ appsLoadedAt = Date.now(); appsVersion++; }
   appRenderLimit = Math.max(appRenderLimit, 100);
   renderApps();
@@ -1971,6 +2016,7 @@ function appMatches(a, q){
 let lastAppRender = {q:null, key:null, shown:0};
 function appsKey(){
   return appsListMode === "deep" ? "deep"
+    : appsListMode === "a11y" ? "a11y"
     : (state.scope === "apps" ? "block" : "allow");
 }
 function renderAppsHead(){
@@ -1979,25 +2025,34 @@ function renderAppsHead(){
   renderAppsHead._sig = headSig;
   const appsMode = state.scope === "apps";
   const deep = appsListMode === "deep";
+  const a11y = appsListMode === "a11y";
   const scopeBtn = $("#appsListScope"), deepBtn = $("#appsListDeep");
-  if (scopeBtn) scopeBtn.classList.toggle("active", !deep);
+  const a11yBtn = $("#appsListA11y");
+  if (scopeBtn) scopeBtn.classList.toggle("active", !deep && !a11y);
   if (deepBtn) deepBtn.classList.toggle("active", deep);
+  if (a11yBtn) a11yBtn.classList.toggle("active", a11y);
   const scopeLabel = $("#appsListScopeLabel");
   if (scopeLabel) scopeLabel.textContent = appsMode ? "拦截名单" : "放行名单";
   $("#appsTitle").textContent = deep ? "深度净化名单"
+    : a11y ? "自动跳过名单"
     : (appsMode ? "拦截应用" : "放行应用");
   $("#appsDesc").textContent = deep
     ? "勾选的应用在开启首页「深度净化（模式二）」后被深度处理（SNI/DoH IP/CNAME）；没开深度净化时勾选不生效。保存后立即重载。"
+    : a11y
+      ? "勾选的应用在开启首页「广告清理」后会自动点跳过/关闭；已勾选的排在最前面方便取消。保存后立即生效。"
     : appsMode
       ? "勾选的应用进入拦截（仅直连 DNS 准，见下方归属限制）。"
       : "勾选的应用不拦截（仅直连 DNS 准，见下方归属限制）。";
   const saveBtn = $("#btnSaveApps");
-  if (saveBtn) saveBtn.textContent = deep ? "保存深度名单" : "保存名单";
+  if (saveBtn) saveBtn.textContent = deep ? "保存深度名单" : a11y ? "保存跳过名单" : "保存名单";
 }
 function renderApps(){
   const q = $("#appSearch").value.trim().toLowerCase();
   const key = appsKey();
-  const matched = apps.filter(a => appMatches(a, q));
+  /* v3.14 已勾选排最前面方便取消；勾选切换只更新计数不重排，
+     列表不会在手指下跳动，下次进页/切换名单才按新勾选排。 */
+  const matched = apps.filter(a => appMatches(a, q))
+    .sort((x, y) => (y[key] ? 1 : 0) - (x[key] ? 1 : 0));
   const shown = matched.slice(0, appRenderLimit);
   const selected = apps.filter(a => a[key]).length;
   $("#appCount").textContent = "共 " + fmt(apps.length) + " 个应用" +
@@ -2765,13 +2820,20 @@ $("#appsListDeep").onclick = () => {
   if (appsListMode === "deep") return;
   appsListMode = "deep"; renderAppsHead(); scheduleRenderApps();
 };
+const ala = $("#appsListA11y");
+if (ala) ala.onclick = () => {
+  if (appsListMode === "a11y") return;
+  appsListMode = "a11y"; renderAppsHead(); scheduleRenderApps();
+};
 $("#btnSaveApps").onclick = async () => {
   if (!appsLoaded){ toast("应用列表未成功读取，已禁止保存"); return; }
   const key = appsKey();
   const list = apps.filter(a => a[key]).map(a => a.pkg).join("\n") + "\n";
   toast("正在保存名单…");
-  act("set-apps " + key + " " + b64(list),
-    key === "deep" ? "深度净化名单已保存" : "名单已保存",
+  act(key === "a11y" ? "set-a11y-apps " + b64(list)
+                     : "set-apps " + key + " " + b64(list),
+    key === "deep" ? "深度净化名单已保存"
+      : key === "a11y" ? "自动跳过名单已保存" : "名单已保存",
     {key:"save-apps", btn:$("#btnSaveApps")});
 };
 
@@ -2811,6 +2873,105 @@ $("#btnA11yConfirm").onclick = () => {
   switchAct(sw, "set-a11y 1", "广告清理已开启，名单应用里会自动点跳过/关闭",
     v => { state.a11y_clean = v ? 1 : 0; renderStatus(""); });
 };
+/* v3.14 自定义壁纸：选相册图 -> 压缩 JPEG(<90KB) -> ctl 存本机；
+   壁纸/卡片/按键不透明度滑杆即时生效，松手保存到 ctl 配置。 */
+let wallLoaded = false, wallPrefs = {wall:85, card:88, btn:92};
+function applyWallPrefs(){
+  const r = document.documentElement.style;
+  r.setProperty("--wall-opacity", wallPrefs.wall / 100);
+  r.setProperty("--card-alpha", wallPrefs.card + "%");
+  r.setProperty("--btn-alpha", wallPrefs.btn + "%");
+  const set = (id, v, lab) => { const el = $(id); if (el) el.value = v;
+    const l = $(lab); if (l) l.textContent = v + "%"; };
+  set("#wallOpacity", wallPrefs.wall, "#wallOpVal");
+  set("#cardOpacity", wallPrefs.card, "#cardOpVal");
+  set("#btnOpacity", wallPrefs.btn, "#btnOpVal");
+}
+function applyWallImage(dataUrl){
+  const layer = $("#wallLayer");
+  if (dataUrl){ layer.style.backgroundImage = "url(" + dataUrl + ")";
+    document.body.classList.add("has-wall");
+    const st = $("#wallState"); if (st) st.textContent = "壁纸已设置，调滑杆到看得清字、找得到按键为止";
+  } else { layer.style.backgroundImage = "";
+    document.body.classList.remove("has-wall");
+    const st = $("#wallState"); if (st) st.textContent = "还没设置壁纸"; }
+}
+async function restoreWallpaper(fresh){
+  if (wallLoaded) return;
+  if (fresh && fresh.ui_wall){
+    const parts = String(fresh.ui_wall).split(":").map(Number);
+    if (parts.length === 3 && parts.every(n => n >= 0 && n <= 100))
+      wallPrefs = {wall:parts[0], card:parts[1], btn:parts[2]};
+  }
+  applyWallPrefs();
+  if (!fresh || !fresh.wall_on){ wallLoaded = true; return; }
+  wallLoaded = true;
+  try { const r = await ctl("get-wallpaper");
+    if (r && r.img) applyWallImage(r.img); } catch(e){}
+}
+function saveWallPrefs(){
+  try { localStorage.setItem("ml-wall", JSON.stringify(wallPrefs)); } catch(e){}
+  if (hasBridge()) ctl("set-ui-wall " + wallPrefs.wall + ":" +
+    wallPrefs.card + ":" + wallPrefs.btn).catch(() => {});
+}
+[["#wallOpacity","wall"],["#cardOpacity","card"],["#btnOpacity","btn"]]
+.forEach(([id, key]) => { const el = $(id); if (!el) return;
+  el.addEventListener("input", () => { wallPrefs[key] = Number(el.value);
+    applyWallPrefs(); });
+  el.addEventListener("change", saveWallPrefs); });
+try { const wp = JSON.parse(localStorage.getItem("ml-wall") || "null");
+  if (wp) wallPrefs = Object.assign(wallPrefs, wp); } catch(e){}
+applyWallPrefs();
+const bwp = $("#btnWallPick"), wf = $("#wallFile");
+if (bwp && wf) bwp.onclick = () => wf.click();
+if (wf) wf.onchange = () => {
+  const f = wf.files && wf.files[0]; wf.value = "";
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = async () => {
+    URL.revokeObjectURL(url);
+    /* 逐档缩小压缩到 90KB 内（桥参数上限），保证传得进去 */
+    let dataUrl = "";
+    for (const [dim, q] of [[1080,.82],[900,.78],[720,.72],[600,.66],[480,.6]]){
+      const scale = Math.min(1, dim / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(img.width * scale));
+      cv.height = Math.max(1, Math.round(img.height * scale));
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      dataUrl = cv.toDataURL("image/jpeg", q);
+      if (dataUrl.length < 122000) break;
+    }
+    applyWallImage(dataUrl); wallLoaded = true;
+    if (!hasBridge()){ toast("预览模式：壁纸只在本页显示"); return; }
+    toast("正在保存壁纸…");
+    try { const r = await ctl("set-wallpaper " + dataUrl.split(",")[1]);
+      toast(r && r.ok ? "壁纸已保存，调滑杆到看得清为止"
+                      : "保存失败：" + ((r && r.error) || "未知错误"));
+    } catch(e){ toast("保存失败：" + (e.message || e)); }
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast("这张图读不出来，换一张试试"); };
+  img.src = url;
+};
+const bwc = $("#btnWallClear");
+if (bwc) bwc.onclick = async () => {
+  applyWallImage("");
+  if (hasBridge()){ try { await ctl("clear-wallpaper"); } catch(e){} }
+  toast("壁纸已清除");
+};
+/* v3.14 域名三档标注：广告=命中广告SDK/联盟特征，正常=已知内容
+   CDN/大厂功能域名，其余=可疑。特征判断会误判，所以只标可疑
+   不标确定；正常特征优先，视频CDN不会被误标广告。 */
+function classifyDomain(d){
+  d = String(d || "").toLowerCase();
+  if (/(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|googleapis|gstatic|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|baidu\.com|bilibili|hdslb|zhihu|weibo|cloudflare|akamai|fastly|cdn|img|pic|video|live|pull-|push-)/.test(d)) return "normal";
+  if (/(^|[.-])(ad|ads|adx|adservice|track|tracking|analytics|pangolin|anythink|topon|sigmob|mintegral|gdt|union|promo|banner|splash|admob|doubleclick|googlesyndication|umeng|mobads|inmobi|applovin|vungle|chartboost|ironsource|adcolony|oceanengine|adsdk|adnetwork)([.-]|$)/.test(d)) return "ad";
+  return "suspect";
+}
+function kindBadge(kind){
+  const k = kind === "ad" ? ["ad","广告"] : kind === "normal" ? ["normal","正常"] : ["suspect","可疑"];
+  return '<span class="kind kind-' + k[0] + '">' + k[1] + '</span>';
+}
 async function markCapture(btn){
   const list = $("#floatMarkList");
   if (btn) setBtnBusy(btn, true);
@@ -2826,8 +2987,8 @@ async function markCapture(btn){
           : '最近10分钟没有新连过的地址。先去打开出广告的应用让广告出来，再马上回来点这个按钮。') + '</p>';
       return;
     }
-    list.innerHTML = '<p style="padding:4px 0">刚才连过的地址（像广告的排前面）。不认识的点「标记拦截」；认识的正常地址别点。缓存的广告、同域名广告抓不到属正常。</p>' +
-      cands.map(c => '<div class="app"><span class="meta"><span class="label">' + esc(c.domain) +
+    list.innerHTML = '<p style="padding:4px 0">刚才连过的地址（广告排前面）。标「广告」的可以标记拦截；标「正常」的别点；标「可疑」的不认识再点。标注是按域名特征猜的，可能误判。缓存的广告、同域名广告抓不到属正常。</p>' +
+      cands.map(c => '<div class="app">' + kindBadge(c.kind || classifyDomain(c.domain)) + '<span class="meta"><span class="label">' + esc(c.domain) +
         '</span><span class="pkg">' + (c.already ? "已记住，以后会被拦"
           : c.whitelisted ? "在白名单里，要先去自定义规则删掉白名单行"
           : c.ago_sec + " 秒前连过" + (c.uid ? " · 应用 uid " + c.uid : "")) + '</span></span>' +
@@ -2850,17 +3011,9 @@ async function markCapture(btn){
   } finally { if (btn) setBtnBusy(btn, false); }
 }
 const baa=$("#btnA11yApps");
-if(baa) baa.onclick=async()=>{ const box=$("#a11yAppsBox");
-  box.style.display = box.style.display==="none" ? "block" : "none";
-  if(box.style.display==="block" && hasBridge()){
-    try{ const r=await ctl("get-a11y-apps");
-      $("#a11yAppsText").value = r&&r.apps ? unb64(r.apps) : ""; }catch(e){}
-  } };
-const baas=$("#btnA11yAppsSave");
-if(baas) baas.onclick=async()=>{ try{
-  const r=await ctl("set-a11y-apps "+b64($("#a11yAppsText").value));
-  toast(r&&r.ok?"名单已保存":"保存失败："+((r&&r.error)||"未知错误"));
-}catch(e){ toast("保存失败："+(e.message||e)); } };
+if(baa) baa.onclick=()=>{ appsListMode = "a11y"; renderAppsHead(); goPage("apps"); };
+const bfa=$("#btnFloatA11ySettings");
+if(bfa) bfa.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开，悬浮按钮就会出来":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
 const ba=$("#btnA11ySettings"); if(ba) ba.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
 const bdr = $("#btnDeepRecommend");
 if (bdr) bdr.onclick = async () => {
@@ -3339,9 +3492,11 @@ function renderAllowMarks(text){
       '日志域名只存本机、不上传。</p>';
     return;
   }
+  const rank = {ad:0, suspect:1, normal:2};
+  domains.sort((x, y) => rank[classifyDomain(x)] - rank[classifyDomain(y)]);
   el.innerHTML = domains.map(d => {
     const done = markedDomains.has(d) || domainAlreadyBlocked(d);
-    return '<div class="app"><span class="meta"><span class="label">' + esc(d) + '</span>' +
+    return '<div class="app">' + kindBadge(classifyDomain(d)) + '<span class="meta"><span class="label">' + esc(d) + '</span>' +
       '<span class="pkg">' + (done
         ? "已记忆：以后同域名及子域名都会被拦（误标可在自定义规则删除）"
         : "最近放行，标记后以后同域名及子域名都被拦") + '</span></span>' +
