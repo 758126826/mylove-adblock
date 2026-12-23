@@ -65,14 +65,33 @@ public class AdCleanService extends AccessibilityService {
     private int clicksThisMinute = 0;
     private long minuteStartMs = 0;
 
+    // v3.17 服务存活心跳：每 2 分钟写一次时间戳，模块看护
+    // 发现心跳停了（服务假死/被系统杀）会自动关开一次恢复，
+    // 不用用户发现不工作再手动关开。
+    private final Runnable heartbeat = new Runnable() {
+        @Override public void run() {
+            try {
+                FileOutputStream o = new FileOutputStream(
+                        new File(floatDir(), "a11y_alive.txt"));
+                o.write(Long.toString(System.currentTimeMillis())
+                        .getBytes("UTF-8"));
+                o.close();
+            } catch (Throwable ignored) { }
+            ui.postDelayed(this, 120000);
+        }
+    };
+
     @Override
     public void onServiceConnected() {
         Log.i(TAG, "广告清理已启用（只处理用户勾选名单，原始为空）");
-        // v3.15 悬浮标记已取消，本应用只做自动点跳过/关闭
+        ui.removeCallbacks(heartbeat);
+        ui.post(heartbeat);
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
+        ui.removeCallbacks(heartbeat);
+        ui.removeCallbacks(browserPoll);
         return super.onUnbind(intent);
     }
 
@@ -118,8 +137,11 @@ public class AdCleanService extends AccessibilityService {
         } catch (Throwable t) { speedCache = 2; }
         return speedCache;
     }
-    private long throttleMs() { int v = speed(); return v == 0 ? 300 : v == 1 ? 120 : 50; }
-    private long repeatGuardMs() { int v = speed(); return v == 0 ? 2500 : v == 1 ? 1500 : 1000; }
+    private long throttleMs() { int v = speed(); return v == 0 ? 300 : v == 1 ? 100 : 30; }
+    // v3.17 重复点间隔缩短：旧极速档 1 秒内第二个广告被跳过没点
+    // （酷安评论区连着两张广告卡只关一张）；间隔只防同一按钮连点，
+    // 不同位置的广告互不影响，缩短后闪窗更短不会更明显。
+    private long repeatGuardMs() { int v = speed(); return v == 0 ? 1500 : v == 1 ? 700 : 350; }
     private int maxClicksPerMinute() { int v = speed(); return v == 0 ? 20 : v == 1 ? 30 : 40; }
     private boolean cleanEnabled() { return flag("mylove_a11y_clean", 1); }
 
@@ -141,11 +163,50 @@ public class AdCleanService extends AccessibilityService {
 
     public void onInterrupt() { }
 
+    // v3.17 浏览器弹窗不动不关根因：网页弹窗是 JS 注入的，
+    // 不发窗口变化事件，内容变化事件在 WebView 里也不可靠，
+    // 旧版只靠事件触发扫描，要等用户滑动才有新事件。
+    // 修：浏览器在前台时每 600ms 主动补扫（切走即停），
+    // 检测到弹窗关闭叉立刻点，尽量在人眼注意到之前关掉。
+    private String foregroundPkg = "";
+    private long lastWindowMs = 0;
+    private long now0() { return System.currentTimeMillis(); }
+    private final Runnable browserPoll = new Runnable() {
+        @Override public void run() {
+            if (!BROWSERS.contains(foregroundPkg)
+                    || !targets().contains(foregroundPkg) || !cleanEnabled())
+                return;
+            rescan(foregroundPkg);
+            ui.postDelayed(this, 600);
+        }
+    };
+    private void armBrowserPoll(String pkg) {
+        ui.removeCallbacks(browserPoll);
+        if (BROWSERS.contains(pkg)) ui.postDelayed(browserPoll, 400);
+    }
+    // 点掉一张后立刻补扫：连着的下一张广告不用等新事件
+    private Runnable pendingRescan;
+    private void scheduleRescans(final String pkg, long... delays) {
+        // 防抖省电：新补扫顶掉旧的未执行补扫，事件再密也只跑一轮
+        if (pendingRescan != null) ui.removeCallbacks(pendingRescan);
+        for (final long d : delays) {
+            pendingRescan = new Runnable() {
+                @Override public void run() { rescan(pkg); }
+            };
+            ui.postDelayed(pendingRescan, d);
+        }
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         try {
             if (event == null || event.getPackageName() == null) return;
             String pkg = event.getPackageName().toString();
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                foregroundPkg = pkg;
+                lastWindowMs = now0();
+                armBrowserPoll(pkg);
+            }
             if (!cleanEnabled()) return;
             if (!targets().contains(pkg)) return;
             long now = System.currentTimeMillis();
@@ -161,6 +222,10 @@ public class AdCleanService extends AccessibilityService {
                         @Override public void run() { rescan(p); }
                     }, d);
                 }
+            }
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                // 广告常在页面稳定后才插入且不再发事件：防抖补扫两轮
+                scheduleRescans(pkg, 350, 900);
             }
             if (now - lastScanMs < throttleMs()) return; // 节流，省电
             lastScanMs = now;
@@ -190,7 +255,7 @@ public class AdCleanService extends AccessibilityService {
     }
 
     private void scan(AccessibilityNodeInfo root, String pkg, long now) {
-        // BFS 收集节点（上限 900 个，防大页面耗电）
+        // BFS 收集节点（上限 1600 个：评论区长列表旧上限 900 会漏掉靠后的广告卡）
         ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
         q.add(root);
         AccessibilityNodeInfo skipNode = null;
@@ -200,10 +265,14 @@ public class AdCleanService extends AccessibilityService {
         java.util.List<Rect> closeRects = new java.util.ArrayList<>();
         AccessibilityNodeInfo sdkClose = null;
         AccessibilityNodeInfo browserClose = null;
+        // v3.17 无文字小叉：酷安广告卡右上角 × 常无文字/说明，
+        // 旧版只认带「关闭/×」字样的按钮，这类卡永远关不掉。
+        java.util.List<AccessibilityNodeInfo> iconNodes = new java.util.ArrayList<>();
+        java.util.List<Rect> iconRects = new java.util.ArrayList<>();
         Rect rootRect = new Rect();
         root.getBoundsInScreen(rootRect);
         int seen = 0;
-        while (!q.isEmpty() && seen < 900) {
+        while (!q.isEmpty() && seen < 1600) {
             AccessibilityNodeInfo n = q.poll();
             seen++;
             String text = str(n.getText());
@@ -244,29 +313,89 @@ public class AdCleanService extends AccessibilityService {
                     }
                 }
             }
+            if (label.isEmpty() && n.isClickable() && n.isVisibleToUser()) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (r.width() >= 36 && r.width() <= 170
+                        && r.height() >= 36 && r.height() <= 170
+                        && rootRect.width() > 0
+                        && r.centerX() > rootRect.left + rootRect.width() * 3 / 4) {
+                    iconNodes.add(n); iconRects.add(r);
+                }
+            }
             for (int i = 0; i < n.getChildCount(); i++) {
                 AccessibilityNodeInfo c = n.getChild(i);
                 if (c != null) q.add(c);
             }
         }
 
-        // 1) 启动页广告：点跳过（最优先）
-        if (skipNode != null && clickNode(skipNode, pkg, "跳过", now)) return;
+        // 1) 启动页广告：点跳过。更正口径：跳过文字只在应用刚开启/
+        // 切窗口 15 秒内（启动页广告时段）或同屏有广告标记（广告
+        // 嫌疑）时才点，平时页面里的「跳过」不碰，防误点正常功能。
+        boolean freshWindow = now - lastWindowMs < 15000;
+        if (skipNode != null && (freshWindow || !adLabels.isEmpty())
+                && clickNode(skipNode, pkg, "跳过", now)) return;
         // 2) 关广告菜单已弹出：点不感兴趣
         if (dislikeNode != null && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
         // 3) 广告卡：有「广告」标记且附近有小关闭按钮才点关闭，
         //    没有广告标记绝不乱点页面上的关闭按钮。
         // v3.11: 多张广告卡取离广告标记最近的关闭按钮
+        // v3.17 配对放宽：酷安广告卡「推广」标记在卡片底部、× 在
+        // 卡片顶部，高卡两者相距常超旧上限 900px 被误判不配对。
+        // 右侧小按钮（卡片右上角 × 的典型位置）放宽到整屏高度，
+        // 非右侧仍限 900px 防乱点页面其它关闭按钮。
         AccessibilityNodeInfo best = null; int bestDy = Integer.MAX_VALUE;
         for (Rect lab : adLabels) for (int i = 0; i < closeNodes.size(); i++) {
             int dy = Math.abs(closeRects.get(i).centerY() - lab.centerY());
-            if (dy < bestDy) { bestDy = dy; best = closeNodes.get(i); }
+            boolean rightSide = rootRect.width() > 0 && closeRects.get(i).centerX()
+                    > rootRect.left + rootRect.width() * 3 / 4;
+            int limit = rightSide ? Math.max(900, rootRect.height()) : 900;
+            if (dy <= limit && dy < bestDy) { bestDy = dy; best = closeNodes.get(i); }
         }
-        if (best != null && bestDy <= 900) { clickNode(best, pkg, "关闭广告卡", now); return; }
+        if (best != null) { clickNode(best, pkg, "关闭广告卡", now); return; }
+        // 无文字小叉：有广告标记才点，取标记上方最近的右侧小叉
+        if (!adLabels.isEmpty()) {
+            AccessibilityNodeInfo iconBest = null; int iconDy = Integer.MAX_VALUE;
+            for (Rect lab : adLabels) for (int i = 0; i < iconNodes.size(); i++) {
+                int dy = lab.centerY() - iconRects.get(i).centerY();
+                if (dy >= -200 && dy <= Math.max(900, rootRect.height())
+                        && Math.abs(dy) < iconDy) {
+                    iconDy = Math.abs(dy); iconBest = iconNodes.get(i);
+                }
+            }
+            if (iconBest != null && clickNode(iconBest, pkg, "关闭广告卡", now)) return;
+        }
         // 4) SDK 广告关闭控件（id 实锤是广告）无标记也可点
         if (sdkClose != null && clickNode(sdkClose, pkg, "关闭广告卡", now)) return;
         // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
-        if (browserClose != null) clickNode(browserClose, pkg, "关闭弹窗广告", now);
+        if (browserClose != null && clickNode(browserClose, pkg, "关闭弹窗广告", now)) return;
+        // 网页弹窗 × 常无文字：右侧中下部小叉兜底（避开顶部导航与底部工具栏）
+        if (BROWSERS.contains(pkg) && rootRect.height() > 0) {
+            for (int i = 0; i < iconNodes.size(); i++) {
+                Rect r = iconRects.get(i);
+                if (r.width() <= 140 && r.height() <= 140
+                        && r.centerX() > rootRect.left + rootRect.width() * 7 / 8
+                        && r.centerY() > rootRect.top + rootRect.height() * 2 / 5
+                        && r.centerY() < rootRect.top + rootRect.height() * 23 / 25) {
+                    clickNode(iconNodes.get(i), pkg, "关闭弹窗广告", now);
+                    return;
+                }
+            }
+        }
+    }
+
+    // v3.17 点击失败重试：按钮刚出现还没可点/动画中点失败时，
+    // 400ms 后补扫重试，同一位置最多重试 3 次防死循环。
+    private String failSig = "";
+    private int failCount = 0;
+    private long failMs = 0;
+    private void retryLater(String pkg, String sig) {
+        long now = System.currentTimeMillis();
+        if (!sig.equals(failSig) || now - failMs > 10000) {
+            failSig = sig; failCount = 0;
+        }
+        failMs = now;
+        if (++failCount <= 3) scheduleRescans(pkg, 400);
     }
 
     private boolean clickNode(AccessibilityNodeInfo n, String pkg,
@@ -284,17 +413,35 @@ public class AdCleanService extends AccessibilityService {
         }
         if (clicksThisMinute >= maxClicksPerMinute()) return false;
 
+        // v3.17 定位校验防点偏进广告：点之前复核按钮仍可见、
+        // 位置没漂移；祖先可点区域若是整张广告卡（大块）绝不点它
+        // （点了就进广告），只点小按钮本身或精确手势点中心。
+        if (!n.isVisibleToUser()) { retryLater(pkg, sig); return false; }
+        Rect fresh = new Rect();
+        n.getBoundsInScreen(fresh);
+        if (Math.abs(fresh.centerX() - r.centerX()) > 24
+                || Math.abs(fresh.centerY() - r.centerY()) > 24) {
+            retryLater(pkg, sig); return false; // 位置漂移，等稳定再点
+        }
+        r = fresh;
         AccessibilityNodeInfo cur = n;
         for (int depth = 0; depth < 5 && cur != null; depth++) {
-            if (cur.isClickable() && cur.isEnabled() && cur.isVisibleToUser()) {
+            Rect cr = new Rect();
+            cur.getBoundsInScreen(cr);
+            boolean smallTarget = cr.width() <= 320 && cr.height() <= 320
+                    && cr.contains(r.centerX(), r.centerY());
+            if (smallTarget && cur.isClickable() && cur.isEnabled()
+                    && cur.isVisibleToUser()) {
                 boolean ok = cur.performAction(
                         AccessibilityNodeInfo.ACTION_CLICK);
                 if (!ok) ok = tapAt(r.centerX(), r.centerY());
+                if (!ok) { retryLater(pkg, sig); return false; }
                 if (ok) {
                     lastSig = sig;
                     lastClickMs = now;
                     clicksThisMinute++;
                     Log.i(TAG, "已点" + what + "（" + pkg + "）"); recordClick(what, pkg);
+                    scheduleRescans(pkg, 250, 700);
                     return true;
                 }
                 return false;
@@ -302,9 +449,11 @@ public class AdCleanService extends AccessibilityService {
             cur = cur.getParent();
         }
         // 祖先都不可点（穿山甲等 SDK 常见）：手势点中心兜底
-        if (tapAt(r.centerX(), r.centerY())) {
+        if (!tapAt(r.centerX(), r.centerY())) { retryLater(pkg, sig); return false; }
+        if (true) {
             lastSig = sig; lastClickMs = now; clicksThisMinute++;
             Log.i(TAG, "已手势点" + what + "（" + pkg + "）"); recordClick(what, pkg);
+            scheduleRescans(pkg, 250, 700);
             return true;
         }
         return false;
@@ -338,14 +487,27 @@ public class AdCleanService extends AccessibilityService {
         return false;
     }
 
-    // 跳过：文字必须就是跳过类，带倒计时数字也算，如「跳过 3」
+    // v3.17 文字识别跳过（轻校验）：先归一化（全角转半角、去标点
+    // 空格），再认跳过类文案变体；带倒计时/括号都算，如
+    // 「跳过 3」「(3)跳过」「点击跳过广告」「Skip Ad」。
+    // 轻校验：长度上限 + 绝不点字样过滤，防把正文里的跳过误点。
+    static String norm(String s) {
+        StringBuilder b = new StringBuilder();
+        for (char c : s.toCharArray()) {
+            if (c >= '！' && c <= '～') c = (char) (c - 0xFEE0);
+            if (c == '　') c = ' ';
+            b.append(c);
+        }
+        return b.toString().replaceAll("[\\s\\[\\]【】()（）·|/\\-—_]", "");
+    }
     static boolean isSkip(String s) {
-        if (s.isEmpty() || s.length() > 10 || never(s)) return false;
-        String t = s.replaceAll("[0-9０-９\\s秒|sS]", "");
+        if (s.isEmpty() || s.length() > 14 || never(s)) return false;
+        String t = norm(s).replaceAll("[0-9秒sS]", "");
+        String low = norm(s).toLowerCase();
         return t.equals("跳过") || t.equals("跳过广告") || t.equals("点击跳过")
-                || s.equalsIgnoreCase("skip")
-                || s.equalsIgnoreCase("skip ad")
-                || s.equalsIgnoreCase("skip ads");
+                || t.equals("点击跳过广告") || t.equals("跳过此广告")
+                || low.equals("skip") || low.equals("skipad")
+                || low.equals("skipads") || low.matches("skip[0-9]*");
     }
 
     // 不感兴趣菜单项
@@ -358,10 +520,12 @@ public class AdCleanService extends AccessibilityService {
 
     // 广告标记：卡片上的小「广告/推广」字样
     static boolean isAdLabel(String s) {
-        return s.equals("广告") || s.equals("推广") || s.startsWith("广告·")
-                || s.startsWith("推广·") || s.equals("广告信息")
-                || s.equals("广告·") || s.equals("·广告")
-                || s.equalsIgnoreCase("ad") || s.equals("赞助");
+        String t = norm(s);
+        return t.equals("广告") || t.equals("推广") || t.equals("广告信息")
+                || t.equals("推广信息") || t.equals("广告推荐")
+                || t.equals("赞助") || t.equals("赞助内容")
+                || t.equalsIgnoreCase("ad") || t.equalsIgnoreCase("sponsored")
+                || t.equalsIgnoreCase("promoted");
     }
 
     // 关闭按钮：文字/说明就是关闭类或叉号

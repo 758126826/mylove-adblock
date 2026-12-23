@@ -318,6 +318,7 @@ cmd_watchdog() {
 # 防崩溃循环耗电，超限留痕停拉（手动启动不受限）。
 cmd_watchdog_check() {
     ensure_defaults
+    a11y_selfheal
     if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
         echo '{"ok":true,"watchdog":"skipped-disabled"}'; return 0
     fi
@@ -1451,7 +1452,7 @@ cmd_status() {
     fi
     prev_avail=false; prev_available && prev_avail=true
     rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"boot_ready_sec":%s}\n' \
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"a11y_health":"%s","boot_ready_sec":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
@@ -1474,7 +1475,7 @@ cmd_status() {
         "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)" \
         0 false \
         "$(bool_or "$cfg_a11y_clean" 0)" "$(a11y_running)" "$(num_or "$a11y_count" 0)" \
-        "$(case "$cfg_a11y_speed" in 0|1|2) echo "$cfg_a11y_speed" ;; *) echo 2 ;; esac)" "$(boot_ready_sec)"
+        "$(case "$cfg_a11y_speed" in 0|1|2) echo "$cfg_a11y_speed" ;; *) echo 2 ;; esac)" "$(a11y_health)" "$(boot_ready_sec)"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -1726,12 +1727,12 @@ a11y_running() {
 a11y_install() {
     [ -f "$MODDIR/adclean.apk" ] || return 1
     command -v pm >/dev/null 2>&1 || return 1
-    # 已装且版本不旧才跳过（# v3.16 小应用名单默认空/速度档/浏览器弹窗，
+    # 已装且版本不旧才跳过（# v3.17 小应用漏关修复/浏览器主动补扫，
     # 旧版装着不升级按钮残留还在）
     vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
         | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
     case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
-    [ "$vc" -ge 316 ] && return 0
+    [ "$vc" -ge 317 ] && return 0
     pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1
     pm path "$A11Y_PKG" >/dev/null 2>&1
 }
@@ -1746,6 +1747,30 @@ a11y_enable() {
     esac
     settings put secure accessibility_enabled 1 >/dev/null 2>&1
     [ "$(a11y_running)" = "true" ]
+}
+# v3.17 服务存活自检：名单里有但心跳停了=假死；不在名单=被系统撤了
+a11y_health() { # ok|missing|stale|off
+    [ "$(cfg_bool a11y_clean 0)" = "1" ] || { echo off; return; }
+    [ "$(a11y_running)" = "true" ] || { echo missing; return; }
+    alive=$(cat "$FLOAT_DIR/a11y_alive.txt" 2>/dev/null | tr -d ' \r\n')
+    case "$alive" in ''|*[!0-9]*) echo ok; return ;; esac # 还没写过心跳不误判
+    now_ms=$(( $(date +%s) * 1000 ))
+    if [ $((now_ms - alive)) -gt 420000 ]; then echo stale; else echo ok; fi
+}
+a11y_selfheal() { # 看护调用：异常自动恢复，每小时最多关开一次防循环
+    case "$(a11y_health)" in
+        missing) elog "广告清理不在无障碍名单，自动重新启用"; a11y_enable >/dev/null 2>&1 ;;
+        stale)
+            stamp="$DATA/.a11y_heal_ts"; last=$(cat "$stamp" 2>/dev/null | tr -d ' \r\n')
+            case "$last" in ''|*[!0-9]*) last=0 ;; esac
+            now=$(date +%s)
+            if [ $((now - last)) -ge 3600 ]; then
+                printf '%s\n' "$now" > "$stamp" 2>/dev/null
+                elog "广告清理心跳停了（假死），自动关开一次恢复"
+                a11y_disable; sleep 1; a11y_enable >/dev/null 2>&1
+            fi ;;
+    esac
+    return 0
 }
 a11y_disable() {
     command -v settings >/dev/null 2>&1 || return 0

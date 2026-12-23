@@ -895,9 +895,10 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 #page-settings .card{content-visibility:auto;contain-intrinsic-size:auto 480px}
 #page-home .card{content-visibility:auto;contain-intrinsic-size:auto 420px}
 #logView{content-visibility:auto;contain-intrinsic-size:auto 260px}
-.seg{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
-.seg button{flex:1;min-width:76px}
-.seg button.on{outline:2.5px solid var(--pink);outline-offset:1px;font-weight:800}
+/* v3.17 速度选项圆润胶囊：容器与按键同圆角、跟随各风格配色变量，不突兀 */
+.seg{display:flex;gap:4px;margin-top:8px;padding:4px;border-radius:99px;background:var(--soft);border:1px solid var(--line)}
+.seg button{flex:1;min-width:64px;padding:9px 6px;border-radius:99px;background:transparent;color:var(--muted);font-weight:700;transition:background .12s,color .12s,box-shadow .12s}
+.seg button.on{background:linear-gradient(135deg,var(--press1,var(--pink)) 0%,var(--press2,var(--pink)) 100%);color:#fff;font-weight:800;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 12px rgba(0,0,0,.18)}
 #a11yClicks{margin-top:8px;font-size:12.5px;color:var(--muted);white-space:pre-wrap;word-break:break-all}
 </style>
 </head>
@@ -992,7 +993,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <button id="btnFloatCaptureHome" aria-label="刚看到广告抓取最近域名">刚看到广告，点这里抓</button>
         </div></div></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
-        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
+        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
         <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button></div>
@@ -1913,12 +1914,15 @@ function renderStatus(error){
   setSwitch("#swDeep2", "set-deep", !!state.deep_mode);
   setSwitch("#swA11y", "set-a11y", !!state.a11y_clean);
   const as = $("#a11yState");
-  if (as) as.textContent = state.a11y_clean
-    ? (state.a11y_running
-       ? (state.a11y_count ? "已开启：已选 " + fmt(state.a11y_count) + " 个应用，会自动点跳过/关闭"
-                            : "已开启但名单是空的：先点「选跳过应用」勾选并保存")
-       : "已保存但没启用成功：到系统设置→无障碍里手动打开「My Love 广告清理」")
-    : "已关闭，点右边开关开启（会先弹说明）";
+  if (as) as.textContent = !state.a11y_clean
+    ? "已关闭，点右边开关开启（会先弹说明）"
+    : state.a11y_health === "stale"
+      ? "服务好像假死了：看护会自动关开恢复；还不行就到系统设置→无障碍把「My Love 广告清理」关掉再打开一次"
+      : !state.a11y_running
+        ? "已保存但没启用成功：看护会尝试自动恢复；还不行就到系统设置→无障碍里手动打开「My Love 广告清理」"
+        : state.a11y_count
+          ? "健康：已选 " + fmt(state.a11y_count) + " 个应用，会自动点跳过/关闭"
+          : "已开启但名单是空的（不会清理任何应用）：先点「选跳过应用」勾选并保存";
   document.querySelectorAll("#a11ySpeedSeg button").forEach(b =>
     b.classList.toggle("on", Number(b.dataset.speed) === (state.a11y_speed == null ? 2 : Number(state.a11y_speed))));
   const dgs = $("#deepGuideState");
