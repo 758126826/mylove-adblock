@@ -2215,7 +2215,7 @@ static const char *TENCENT_AD_DOMAINS[] = {
 static void rules_add_mp_ad(Rules *r) {
     for (size_t i = 0; i < sizeof(TENCENT_AD_DOMAINS)/sizeof(*TENCENT_AD_DOMAINS); i++) {
         char line[300];
-        snprintf(line, sizeof(line), "%s\n", TENCENT_AD_DOMAINS[i]);
+        snprintf(line, sizeof(line), "||%s^$important\n", TENCENT_AD_DOMAINS[i]);
         rules_add_line(r, line, NULL);
     }
 }
@@ -2518,7 +2518,7 @@ static void daemon_log(Daemon *d, const char *domain, int blocked, uint32_t uid)
                     (long long)time(NULL),
                     blocked ? "BLOCK" : "ALLOW", safe, uid);
     if (n > 0) d->log_bytes += n;
-    /* v3.11: 逐行落盘，刚连的域名立刻能被抓取读到（日志默认关，
+    /* v3.12: 逐行落盘，刚连的域名立刻能被抓取读到（日志默认关，
      * 开着时每行一次 write，量小可接受） */
     fflush(d->logf);
 }
@@ -2818,7 +2818,7 @@ static int forge_response(Daemon *d, const PacketInfo *pi,
     if (!n) return -1;
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
-    /* v3.11 forge6 EINVAL 真根因：IPv6 raw socket 的 sin6_port
+    /* v3.12 forge6 EINVAL 真根因：IPv6 raw socket 的 sin6_port
      * 必须为 0，非零内核直接 EINVAL（raw(7) 明示）。v3.10 把
      * 应用端口填进去，每次必失败。端口在自建 UDP 头里。 */
     dst.sin6_port = 0;
@@ -2862,7 +2862,7 @@ static int forge_tcp_rst(Daemon *d, const PacketInfo *pi,
     memcpy(pkt + 40, seg, 20);
     struct sockaddr_in6 dst; memset(&dst, 0, sizeof(dst));
     dst.sin6_family = AF_INET6; dst.sin6_addr = pi->src6;
-    dst.sin6_port = 0; /* v3.11: raw6 sin6_port 非零必 EINVAL */
+    dst.sin6_port = 0; /* v3.12: raw6 sin6_port 非零必 EINVAL */
     dst.sin6_scope_id = scope_ifindex;
     return sendto(d->raw6tcp, pkt, sizeof(pkt), 0,
                   (struct sockaddr *)&dst, sizeof(dst)) < 0 ? -1 : 0;

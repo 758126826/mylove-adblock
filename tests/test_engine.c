@@ -736,6 +736,9 @@ int main(void) {
     /* ---- v1.6: 公众号去广告加强域名 + 文章域名不误杀 ---- */
     {
         Rules wr; rules_init(&wr);
+        /* v3.12: cloud/custom plain whitelist must not override mp-ad */
+        rules_add_line(&wr, "@@weixin.qq.com\n", NULL);
+        rules_add_line(&wr, "@@qq.com\n", NULL);
         rules_add_mp_ad(&wr);
         CHECK(rules_is_blocked(&wr, "gdt.qq.com"));
         CHECK(rules_is_blocked(&wr, "pgdt.gtimg.cn"));
