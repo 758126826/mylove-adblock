@@ -14,3 +14,6 @@ __pycache__/
 # 注意：data/seed_source.txt 与 module/seed_rules.txt 是种子规则源/产物，必须入仓，
 # 不要把 data/ 或 *.txt 整体忽略。
 *.idsig
+
+# 管理器内更新包走 CDN 从仓库分发，必须入仓（v3.20 起）
+!server/mylove-hosts/mylove-adblock-*.zip
