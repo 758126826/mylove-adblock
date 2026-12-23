@@ -37,8 +37,13 @@ cp data/functional_whitelist.txt module/source/functional_whitelist.txt
 cp data/pcdn_blacklist.txt module/source/pcdn_blacklist.txt
 cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
 # v3.24 包内小应用版本门槛与源码清单同步生成，防写死旧数字
-grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' > module/adclean.version
-[ -s module/adclean.version ] || { echo "错误：读不到 adclean versionCode" >&2; exit 1; }
+adclean_vc_gen=$(grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' | head -n 1)
+case "$adclean_vc_gen" in ''|*[!0-9]*)
+    echo "错误：读不到 adclean versionCode，拒绝出包" >&2; exit 1 ;;
+esac
+printf '%s\n' "$adclean_vc_gen" > module/adclean.version
+[ "$(tr -d ' \r\n' < module/adclean.version)" = "$adclean_vc_gen" ] || {
+    echo "错误：adclean.version 与清单 versionCode 不一致，拒绝出包" >&2; exit 1; }
 
 python3 - "$OUT" <<'PYEOF'
 import os, sys, zipfile

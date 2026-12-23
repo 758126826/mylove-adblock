@@ -44,8 +44,30 @@ public class AdCleanService extends AccessibilityService {
             "com.opera.browser","com.brave.browser","com.kiwibrowser.browser","mark.via",
             "com.UCMobile","com.tencent.mtt","com.baidu.browser.apps","com.quark.browser",
             "com.vivo.browser","com.heytap.browser","com.mi.globalbrowser",
-            "com.sec.android.app.sbrowser","com.huawei.browser","com.sogou.activity.src"};
+            "com.sec.android.app.sbrowser","com.sec.android.app.sbrowser.beta","com.huawei.browser","com.sogou.activity.src"};
         for (String x : b) BROWSERS.add(x);
+    }
+
+    // v3.25 浏览器特征识别兜底：不再只靠硬编码包名（新浏览器/
+    // beta/dev 变体如三星浏览器 beta 旧版认不出，网页弹窗
+    // 关闭逻辑不触发）。硬编码名单保留，另认：已知包名的
+    // 变体后缀（.beta/.dev/.canary 等或子包名）、包名带
+    // browser/chrome/firefox 等浏览器特征。只影响已勾选
+    // 名单应用的网页关闭逻辑/补扫速度，误认危害低。
+    static boolean isBrowser(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (BROWSERS.contains(pkg)) return true;
+        String p = pkg.toLowerCase().replace('_', '.');
+        for (String b : BROWSERS) {
+            String bl = b.toLowerCase();
+            if (p.startsWith(bl + ".")) return true;
+        }
+        return p.contains("browser") || p.contains("chrome")
+                || p.contains("firefox") || p.contains("vivaldi")
+                || p.contains("duckduckgo") || p.contains("ecosia")
+                || p.contains("torbrowser") || p.contains("yandex")
+                || p.contains("sogou.activity") || p.contains("quark")
+                || p.contains("ucmobile") || p.contains("kiwi");
     }
 
     // 绝不点的字样：防误触支付/授权/下载等。
@@ -195,7 +217,7 @@ public class AdCleanService extends AccessibilityService {
                 if (!tg.isEmpty() && cleanEnabled()) {
                     String hit = pollScanOnce(tg);
                     delay = hit == null ? 2000
-                            : BROWSERS.contains(hit)
+                            : isBrowser(hit)
                                 ? (speed() == 2 ? 250 : speed() == 1 ? 400 : 800)
                                 : (speed() == 2 ? 600 : speed() == 1 ? 900 : 1500);
                 }
@@ -231,8 +253,8 @@ public class AdCleanService extends AccessibilityService {
                 String p = rp == null ? "" : rp.toString();
                 if (tg.contains(p)
                         && (bestPkg == null
-                            || (BROWSERS.contains(p)
-                                && !BROWSERS.contains(bestPkg)))) {
+                            || (isBrowser(p)
+                                && !isBrowser(bestPkg)))) {
                     bestRoot = r; bestPkg = p;
                 }
             } catch (Throwable ignored) { }
@@ -293,7 +315,7 @@ public class AdCleanService extends AccessibilityService {
             }
             boolean fresh = now - lastWindowMs < 15000;
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-                if (BROWSERS.contains(pkg) && speed() == 2) {
+                if (isBrowser(pkg) && speed() == 2) {
                     postFreshScan(pkg);
                     scheduleRescans(pkg, 150, 400);
                 } else if (fresh && speed() == 2) {
@@ -388,7 +410,7 @@ public class AdCleanService extends AccessibilityService {
         boolean triedEarlySkip = false;
         // v3.24 浏览器网页节点远多于应用界面，BFS 上限放大到
         // 4000 防弹窗叉排在后面被截掉；非浏览器保持 1600 防耗电
-        int bfsCap = BROWSERS.contains(pkg) ? 4000 : 1600;
+        int bfsCap = isBrowser(pkg) ? 4000 : 1600;
         // v3.24 无文字小叉尺寸门限按 dp 换算（旧版 24~140px
         // 写死，高密度屏上真叉可能超上限被漏、低密度误收大图标）
         float density = 2.0f;
@@ -399,12 +421,29 @@ public class AdCleanService extends AccessibilityService {
         int webIconMinPx = Math.max(16, Math.round(8 * density));
         int webIconMaxPx = Math.round(48 * density);
         int seen = 0;
+        // v3.25 无广告证据兜底的防误点画像：启动页通常无滚动
+        // 列表、无输入框、有一块接近整屏的广告图/网页；正常
+        // 首页/引导列表页多有滚动或输入框，据此区分防误点
+        int scrollableCount = 0;
+        int editableCount = 0;
+        int clickableCount = 0;
+        boolean fullscreenNode = false;
         while (!q.isEmpty() && seen < bfsCap) {
             AccessibilityNodeInfo n = q.poll();
             seen++;
             String text = str(n.getText());
             String desc = str(n.getContentDescription());
             String label = !text.isEmpty() ? text : desc;
+            if (n.isScrollable()) scrollableCount++;
+            if (n.isEditable()) editableCount++;
+            if (n.isClickable() && n.isVisibleToUser()) clickableCount++;
+            if (!fullscreenNode && rootRect.width() > 0
+                    && rootRect.height() > 0 && n != root) {
+                Rect nr = new Rect(); n.getBoundsInScreen(nr);
+                if (nr.width() >= rootRect.width() * 9 / 10
+                        && nr.height() >= rootRect.height() * 7 / 10)
+                    fullscreenNode = true;
+            }
 
             if ((isSkip(label) || isSkip(desc)) && skipNodes.size() < 6) {
                 skipNodes.add(n);
@@ -461,9 +500,10 @@ public class AdCleanService extends AccessibilityService {
                     if (sdkId && sdkClose == null) sdkClose = n;
                     // 浏览器弹窗广告：小叉在屏幕右侧中下部（弹窗右上角），
                     // 居中正常弹窗/顶部导航关闭不碰，防误点正常弹窗
-                    if (browserClose == null && BROWSERS.contains(pkg)
+                    if (browserClose == null && isBrowser(pkg)
                             && (isClose(text) || isClose(desc))
-                            && r.width() <= 140 && r.height() <= 140
+                            && r.width() <= webIconMaxPx
+                            && r.height() <= webIconMaxPx
                             && rootRect.width() > 0
                             && r.centerX() > rootRect.left + rootRect.width() * 3 / 4
                             && r.centerY() > rootRect.top + rootRect.height() * 2 / 5) {
@@ -476,7 +516,7 @@ public class AdCleanService extends AccessibilityService {
                     }
                 }
             }
-            if (label.isEmpty() && BROWSERS.contains(pkg) && n.isVisibleToUser()) {
+            if (label.isEmpty() && isBrowser(pkg) && n.isVisibleToUser()) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (r.width() >= webIconMinPx && r.width() <= webIconMaxPx
@@ -547,19 +587,31 @@ public class AdCleanService extends AccessibilityService {
                 if (sn.isVisibleToUser()
                         && clickNode(sn, pkg, "跳过", now)) return;
         }
-        // v3.22 启动页根治兜底；v3.24 放宽过严条件堵漏：
-        // 旧版要求「没认到跳过节点」才兜底，认到了但不可见/
-        // 点不掉时兜底被挡死；节点数上限 250 对自绘/WebView
-        // 启动页太严。现：刚开启 10 秒内 +（有广告标记或已认到
-        // 跳过节点）+ 节点数 <900（仍排除信息流长页）就兜底。
-        // 先手势点已认到但点不掉的跳过节点中心，再点右上角
-        // 小节点，最后坐标点右上角典型跳过位置；坐标兜底
-        // 同一窗口最多 3 次、间隔 700ms，防误点边界保留。
-        if (freshWindow && now - lastWindowMs < 10000
-                && (!adLabels.isEmpty() || !skipNodes.isEmpty())
-                && seen < 900
+        // v3.22 启动页根治兜底；v3.24 放宽过严条件堵漏；
+        // v3.25 根治（真机实锤：小应用已升级、服务活着、
+        // 名单含该应用，但点击记录零条跳过）：自绘启动页
+        // 广告标记与跳过文字/id 都不暴露时，旧条件要求广告
+        // 证据、兜底永不触发，只能等倒计时播完。现不再
+        // 要求广告证据，改看页面画像：无输入框、可点节点
+        // 很少（启动页只有广告+跳过，正常首页/列表页可点
+        // 节点一大片）、有接近整屏大块或节点很少。自绘
+        // 网页广告常自报可滚动，不拿可滚动一票否决。
+        // 时机：刚开启 10 秒内；画像很强（整屏+可点极少+
+        // 节点少）时热启动晚出现的启动页也兜底。右上角有
+        // 小节点先点它、连小节点都没有坐标兜底（无证据且
+        // 节点多时坐标不点，防文章页误点右上角菜单）。
+        // 坐标兜底同一窗口最多 3 次、间隔 700ms。
+        boolean adEvidence = !adLabels.isEmpty() || !skipNodes.isEmpty();
+        boolean splashLike = editableCount == 0 && clickableCount <= 12
+                && (fullscreenNode || seen < 150);
+        boolean strongSplash = splashLike && fullscreenNode
+                && clickableCount <= 10 && seen < 400;
+        if (((freshWindow && now - lastWindowMs < 10000) || strongSplash)
+                && (adEvidence || splashLike)
+                && (adEvidence ? seen < 900 : seen < 1600)
                 && rootRect.width() > 0 && rootRect.height() > 0) {
-            String fbSig = pkg + "|" + lastWindowMs;
+            String fbSig = pkg + "|" + root.getWindowId()
+                    + "|" + lastWindowMs;
             if (!fbSig.equals(splashFallbackSig)) {
                 splashFallbackSig = fbSig;
                 splashFallbackCount = 0;
@@ -586,7 +638,7 @@ public class AdCleanService extends AccessibilityService {
                             lastClickMs = now;
                             Log.i(TAG, "已手势兜底点跳过节点");
                             if (splashFallbackCount == 1)
-                                recordClick("跳过", pkg);
+                                verifyFallback(pkg, lastWindowMs);
                             scheduleRescans(pkg, 300, 800);
                             return;
                         }
@@ -607,8 +659,27 @@ public class AdCleanService extends AccessibilityService {
                         }
                     }
                 }
-                if (cornerBest != null
-                        && clickNode(cornerBest, pkg, "跳过", now)) return;
+                // v3.25 右上角小节点兜底改手势点中心+窗口验证
+                // 记记录（旧 clickNode 验证认跳过文字消失，
+                // 无文字节点永远「消失」会记假成功）
+                if (cornerBest != null) {
+                    Rect cr = new Rect();
+                    cornerBest.getBoundsInScreen(cr);
+                    if (tapAt(cr.centerX(), cr.centerY())) {
+                        splashFallbackCount++;
+                        splashFallbackMs = now;
+                        lastClickMs = now;
+                        Log.i(TAG, "已兜底点右上角小节点");
+                        if (splashFallbackCount == 1)
+                            verifyFallback(pkg, lastWindowMs);
+                        scheduleRescans(pkg, 300, 800);
+                        return;
+                    }
+                }
+                if (!adEvidence && seen >= 250) {
+                    // 无证据又节点多：右上角小节点已试过，
+                    // 坐标盲点误点风险高，不点
+                } else {
                 int tx = rootRect.left + rootRect.width() * 93 / 100;
                 int ty = rootRect.top + rootRect.height() / 10;
                 if (tapAt(tx, ty)) {
@@ -617,9 +688,10 @@ public class AdCleanService extends AccessibilityService {
                     lastClickMs = now;
                     Log.i(TAG, "已坐标兜底点跳过");
                     if (splashFallbackCount == 1)
-                        recordClick("跳过", pkg);
+                        verifyFallback(pkg, lastWindowMs);
                     scheduleRescans(pkg, 300, 800);
                     return;
+                }
                 }
             }
         }
@@ -664,7 +736,7 @@ public class AdCleanService extends AccessibilityService {
         // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
         if (browserClose != null && clickNode(browserClose, pkg, "关闭弹窗广告", now)) return;
         // 网页弹窗 × 常无文字：右侧中下部小叉兜底（避开顶部导航与底部工具栏）
-        if (BROWSERS.contains(pkg) && rootRect.height() > 0) {
+        if (isBrowser(pkg) && rootRect.height() > 0) {
             for (int i = 0; i < iconNodes.size(); i++) {
                 Rect r = iconRects.get(i);
                 if (r.width() <= webIconMaxPx && r.height() <= webIconMaxPx
@@ -788,14 +860,32 @@ public class AdCleanService extends AccessibilityService {
                     if (stage == 0) {
                         verifyClick(pkg, what, cx, cy, 1);
                     } else {
-                        recordClick(what, pkg);
+                        // v3.25 手势后目标还在=没生效，不记点击
+                        // 记录（旧版照记假成功，自动判定会拿它
+                        // 误拦正常域名）；只补扫等下一轮再试
+                        Log.i(TAG, "点击仍未生效，不记记录：" + what);
                         scheduleRescans(pkg, 300, 800);
                     }
                 } catch (Throwable ignored) {
-                    recordClick(what, pkg);
+                    // 验证过程异常=生效与否未知，同样不记假成功
                 }
             }
         }, 300);
+    }
+    // v3.25 兜底点按的记录验证：坐标/节点兜底没有明确目标
+    // 可验消失，只认窗口真换了（广告页跳走）才记点击记录；
+    // 窗口没换不记，防无广告时误点也记成功去误拦域名。
+    private void verifyFallback(final String pkg, final long tapWindowMs) {
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (lastWindowMs != tapWindowMs
+                        || !pkg.equals(foregroundPkg)) {
+                    recordClick("跳过", pkg);
+                } else {
+                    Log.i(TAG, "兜底点后窗口未换，不记记录");
+                }
+            }
+        }, 500);
     }
     private boolean stillPresent(String pkg, String what, int cx, int cy) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -806,7 +896,7 @@ public class AdCleanService extends AccessibilityService {
             ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
             q.add(root);
             int seen = 0;
-            int bfsCap = BROWSERS.contains(pkg) ? 4000 : 1600;
+            int bfsCap = isBrowser(pkg) ? 4000 : 1600;
             while (!q.isEmpty() && seen < bfsCap) {
                 AccessibilityNodeInfo n = q.poll();
                 seen++;
@@ -936,10 +1026,16 @@ public class AdCleanService extends AccessibilityService {
 
     // 关闭按钮：文字/说明就是关闭类或叉号
     static boolean isClose(String s) {
-        if (s.isEmpty() || s.length() > 8 || never(s)) return false;
+        // v3.25 补长句关闭文案（旧版长度上限 8 且没收
+        // 「关闭弹窗广告」等，带文字的叉认不出）；上限放宽
+        // 到 12 仍是精确匹配，整句正文不会误认
+        if (s.isEmpty() || s.length() > 12 || never(s)) return false;
         return s.equals("关闭") || s.equals("关闭广告")
                 || s.equals("关闭弹窗") || s.equals("关闭广告弹窗")
+                || s.equals("关闭弹窗广告") || s.equals("关闭此广告弹窗")
                 || s.equals("关闭此弹窗") || s.equals("关闭浮层")
+                || s.equals("关闭浮层广告") || s.equals("关闭横幅广告")
+                || s.equals("关闭插屏广告") || s.equals("关闭开屏广告")
                 || s.equals("×") || s.equals("✕") || s.equals("✖")
                 || s.equals("╳") || s.equals("✗") || s.equals("关闭按钮") || s.equals("关闭此广告")
                 || s.equals("不再显示")

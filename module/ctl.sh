@@ -1723,6 +1723,15 @@ a11y_list() { # 当前已启用无障碍服务列表（冒号分隔），读不�
     v=$(settings get secure enabled_accessibility_services 2>/dev/null)
     case "$v" in null|"") echo "" ;; *) echo "$v" ;; esac
 }
+# v3.25 区分「名单为空」与「读取失败」：失败回 __FAIL__，
+# 写名单前先查，读不到绝不写/删（旧版读失败当空名单，
+# disable 会删掉整个名单连累 TalkBack 等其他无障碍服务）
+a11y_list_raw() {
+    command -v settings >/dev/null 2>&1 || { echo "__FAIL__"; return; }
+    v=$(settings get secure enabled_accessibility_services 2>/dev/null) || {
+        echo "__FAIL__"; return; }
+    case "$v" in null) echo "" ;; *) echo "$v" ;; esac
+}
 a11y_running() {
     case ":$(a11y_list):" in *":$A11Y_COMP:"*) echo true ;; *) echo false ;; esac
 }
@@ -1754,7 +1763,8 @@ a11y_install() {
 a11y_enable() {
     a11y_install || return 1
     command -v settings >/dev/null 2>&1 || return 1
-    cur=$(a11y_list)
+    cur=$(a11y_list_raw)
+    [ "$cur" = "__FAIL__" ] && return 1 # 读不到名单不写，防冲掉其他服务
     case ":$cur:" in
         *":$A11Y_COMP:"*) ;;
         *) if [ -n "$cur" ]; then cur="$cur:$A11Y_COMP"; else cur="$A11Y_COMP"; fi
@@ -1789,7 +1799,12 @@ a11y_selfheal() { # 看护调用：异常自动恢复，每小时最多关开一
 }
 a11y_disable() {
     command -v settings >/dev/null 2>&1 || return 0
-    cur=$(a11y_list); new=""
+    cur=$(a11y_list_raw)
+    # v3.25 读失败/名单为空/名单里没有我们：什么都不写不删
+    [ "$cur" = "__FAIL__" ] && return 0
+    [ -n "$cur" ] || return 0
+    case ":$cur:" in *":$A11Y_COMP:"*) ;; *) return 0 ;; esac
+    new=""
     oldifs=$IFS; IFS=:
     for item in $cur; do
         [ -n "$item" ] && [ "$item" != "$A11Y_COMP" ] && new="${new:+$new:}$item"
@@ -2213,10 +2228,20 @@ cmd_diag() {
     version=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')
     version=$(trim "$version")
     echo "$version" | grep -Eq '^v[0-9]+(\.[0-9]+)*$' || version="unknown"
+    # v3.25 诊断带广告清理小应用已装版本与包内应装版本对比，
+    # 真机一眼分清小应用到底升级了没有
+    adclean_vc=0; adclean_want=0
+    if command -v pm >/dev/null 2>&1; then
+        adclean_vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
+            | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
+        case "$adclean_vc" in ''|*[!0-9]*) adclean_vc=0 ;; esac
+    fi
+    adclean_want=$(cat "$MODDIR/adclean.version" 2>/dev/null | tr -d ' \r\n')
+    case "$adclean_want" in ''|*[!0-9]*) adclean_want=0 ;; esac
     wpid_now=$(watchdog_pid)
     restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
     case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2231,7 +2256,8 @@ cmd_diag() {
         "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
         "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
-        "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)"
+        "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)" \
+        "$adclean_vc" "$adclean_want" "$(a11y_running)"
 }
 
 cmd_upload_issue() {

@@ -166,7 +166,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.24' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.25' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -621,7 +621,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.24' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.25' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -851,14 +851,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.24' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=47' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.25' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=48' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.24/versionCode 47、签名注释、无原作者标识"
+ok "v3.25/versionCode 48、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -867,8 +867,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.24' and d['versionCode']==47, d
-assert d['zipUrl'].startswith('https://') and 'v3.24' in d['zipUrl'], d
+assert d['version']=='v3.25' and d['versionCode']==48, d
+assert d['zipUrl'].startswith('https://') and 'v3.25' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -880,7 +880,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.24 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.25 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 # v3.20 管理器内更新失败根因：zipUrl 指向 GitHub Releases，国内连不上
 # （真机连点三次失败、Release 下载次数 0）。zipUrl 必须走国内可达 CDN，
 # 且仓库内必须有对应 zip、sha256 与 update.json 一致，防指向不存在的文件。
@@ -888,13 +888,13 @@ python3 - "$ROOT/server/mylove-hosts/update.json" "$ROOT" <<'PYEOF' || fail "zip
 import json,sys,hashlib,os
 d=json.load(open(sys.argv[1])); root=sys.argv[2]
 assert 'github.com' not in d['zipUrl'] and 'githubusercontent.com' not in d['zipUrl'], d['zipUrl']
-assert d['zipUrl'].startswith('https://testingcf.jsdelivr.net/gh/758126826/mylove-adblock@v3.24/'), d['zipUrl']
-local=os.path.join(root,'server/mylove-hosts/mylove-adblock-v3.24.zip')
+assert d['zipUrl'].startswith('https://testingcf.jsdelivr.net/gh/758126826/mylove-adblock@v3.25/'), d['zipUrl']
+local=os.path.join(root,'server/mylove-hosts/mylove-adblock-v3.25.zip')
 assert os.path.isfile(local), local
 h=hashlib.sha256(open(local,'rb').read()).hexdigest()
 assert h==d['sha256'], (h,d['sha256'])
 PYEOF
-ok "v3.24 zipUrl 走国内 CDN 且仓库 zip 与 sha256 一致"
+ok "v3.25 zipUrl 走国内 CDN 且仓库 zip 与 sha256 一致"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -977,7 +977,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.24' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.25' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -1580,7 +1580,7 @@ cat > "$T/bin/pm" <<'PMEOF'
 case "$1" in
   path) [ -f "$ML_T/pm_installed" ] && echo "package:/data/app/adclean.apk" && exit 0; exit 1 ;;
   list) if [ -f "$ML_T/pm_vc" ]; then echo "package:com.mylove.adclean versionCode:$(cat "$ML_T/pm_vc")"; fi; exit 0 ;;
-  install) : > "$ML_T/pm_installed"; : > "$ML_T/pm_install_called"; echo 324 > "$ML_T/pm_vc"; echo Success; exit 0 ;;
+  install) : > "$ML_T/pm_installed"; : > "$ML_T/pm_install_called"; echo 325 > "$ML_T/pm_vc"; echo Success; exit 0 ;;
   uninstall) rm -f "$ML_T/pm_installed"; echo Success; exit 0 ;;
 esac
 exit 0
@@ -1590,6 +1590,7 @@ cat > "$T/bin/settings" <<'STEOF'
 f="$ML_T/a11y_list"
 case "$1 $2 $3" in
   "get secure enabled_accessibility_services")
+    if [ -f "$ML_T/settings_fail" ]; then exit 1; fi
     if [ -f "$f" ]; then cat "$f"; else echo null; fi ;;
   "put secure enabled_accessibility_services") printf '%s' "$4" > "$f" ;;
   "delete secure enabled_accessibility_services") rm -f "$f" ;;
@@ -1655,9 +1656,9 @@ ok "v3.16 壁纸独留/等大流光/防卡/名单空/一键大部分/极速默�
 grep -q 'repeatGuardMs() { int v = speed(); return v == 0 ? 1500 : v == 1 ? 700 : 350; }' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean repeat guard"
 grep -q 'foregroundPoll' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean foreground poll"
 grep -q 'iconNodes' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean icon close"
-grep -q 'BROWSERS.contains(pkg) ? 4000 : 1600' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean bfs cap"
+grep -q 'isBrowser(pkg) ? 4000 : 1600' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean bfs cap"
 grep -q 'notificationTimeout="0"' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean notif timeout"
-grep -q 'versionCode="324"' "$ROOT/src/adclean/AndroidManifest.xml" || fail "adclean vc 324"
+grep -q 'versionCode="325"' "$ROOT/src/adclean/AndroidManifest.xml" || fail "adclean vc 325"
 grep -q 'a11ySpeedSeg' "$ROOT/module/webroot/index.html" || fail "webui speed seg"
 grep -q '.seg button.on{background:linear-gradient' "$ROOT/module/webroot/index.html" || fail "webui seg rounded on"
 grep -q '关掉再打开一次' "$ROOT/module/webroot/index.html" || fail "webui a11y reopen hint"
@@ -1695,7 +1696,7 @@ grep -q 'adclean.version' "$MOD/ctl.sh" || fail "ctl a11y install must read pack
 if grep -qE '"\$vc" -ge [0-9]' "$MOD/ctl.sh"; then fail "ctl a11y install threshold hardcoded"; fi
 manifest_vc=$(grep -o 'android:versionCode="[0-9]*"' "$ROOT/src/adclean/AndroidManifest.xml" | grep -o '[0-9]*')
 packaged_vc=$(tr -d ' \r\n' < "$ROOT/module/adclean.version")
-[ "$manifest_vc" = "324" ] && [ "$packaged_vc" = "$manifest_vc" ] || fail "adclean vc sync manifest=$manifest_vc packaged=$packaged_vc"
+[ "$manifest_vc" = "325" ] && [ "$packaged_vc" = "$manifest_vc" ] || fail "adclean vc sync manifest=$manifest_vc packaged=$packaged_vc"
 grep -q 'verifyClick' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean click verify v3.24"
 grep -q 'stillPresent' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean still present v3.24"
 grep -q 'splashFallbackCount < 3' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean fallback retry v3.24"
@@ -1706,14 +1707,14 @@ grep -q 'webIconMaxPx' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService
 grep -q 'flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean flags unchanged v3.24"
 if [ -x "$ROOT/tools/android-14/aapt2" ]; then
   "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file res/xml/adclean_config.xml 2>/dev/null | grep -q 'canPerformGestures.*=true' || fail "adclean apk gestures in apk v3.24"
-  "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file AndroidManifest.xml 2>/dev/null | grep -q 'versionCode.*=324' || fail "adclean apk vc in apk v3.24"
+  "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file AndroidManifest.xml 2>/dev/null | grep -q 'versionCode.*=325' || fail "adclean apk vc in apk v3.24"
 fi
 printf '318\n' > "$T/pm_vc"; : > "$T/pm_installed"; rm -f "$T/pm_install_called"
 printf 'com.other.app/com.other.app.Svc:com.mylove.adclean/com.mylove.adclean.AdCleanService' > "$T/a11y_list"
 out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 1)
 echo "$out" | grep -q '"ok":true' || fail "set-a11y upgrade: $out"
 [ -f "$T/pm_install_called" ] || fail "old adclean 318 not upgraded"
-[ "$(cat "$T/pm_vc")" = "324" ] || fail "adclean vc after upgrade"
+[ "$(cat "$T/pm_vc")" = "325" ] || fail "adclean vc after upgrade"
 grep -q 'com.mylove.adclean/com.mylove.adclean.AdCleanService' "$T/a11y_list" || fail "a11y service not restored after upgrade"
 grep -q 'com.other.app' "$T/a11y_list" || fail "a11y other service clobbered on upgrade"
 rm -f "$T/pm_install_called"
@@ -1722,6 +1723,37 @@ out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y
 out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 0)
 echo "$out" | grep -q '"ok":true' || fail "set-a11y 0 after upgrade: $out"
 ok "v3.24 小应用门槛同步/旧版覆盖升级/服务自动恢复/点击验证/兜底重试"
+# v3.25 兜底无广告证据触发/不记假成功/名单读失败不清空/诊断版本对比
+grep -q 'splashLike' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean splash-like fallback v3.25"
+grep -q 'adEvidence || splashLike' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean fallback no-evidence v3.25"
+if grep -q '(!adLabels.isEmpty() || !skipNodes.isEmpty())' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java"; then fail "adclean fallback still requires evidence v3.25"; fi
+grep -q 'verifyFallback' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean fallback verify v3.25"
+grep -q '点击仍未生效，不记记录' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean no fake record v3.25"
+grep -q '关闭弹窗广告' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean isClose long v3.25"
+if grep -q 'r.width() <= 140' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java"; then fail "adclean browser close 140px hardcoded v3.25"; fi
+grep -q 'com.huawei.browser' "$ROOT/module/webroot/index.html" || fail "webui browsers huawei v3.25"
+grep -q 'com.sogou.activity.src' "$ROOT/module/webroot/index.html" || fail "webui browsers sogou v3.25"
+grep -q 'com.sec.android.app.sbrowser.beta' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean sbrowser beta v3.25"
+grep -q 'com.sec.android.app.sbrowser.beta' "$ROOT/module/webroot/index.html" || fail "webui sbrowser beta v3.25"
+grep -q 'strongSplash' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean strong splash v3.25"
+grep -q 'static boolean isBrowser' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean browser feature v3.25"
+grep -q 'a11yIsBrowser' "$ROOT/module/webroot/index.html" || fail "webui browser feature v3.25"
+grep -q 'a11y_list_raw' "$MOD/ctl.sh" || fail "ctl a11y list raw v3.25"
+grep -q 'adclean_vc' "$MOD/ctl.sh" || fail "ctl diag adclean vc v3.25"
+grep -q '拒绝继续' "$ROOT/build.sh" || fail "build adclean version guard v3.25"
+grep -q '拒绝出包' "$ROOT/pack.sh" || fail "pack adclean version guard v3.25"
+# 名单读取失败：disable/enable 都不许写删，其他服务必须原样保留
+printf 'com.other.app/com.other.app.Svc:com.mylove.adclean/com.mylove.adclean.AdCleanService' > "$T/a11y_list"
+: > "$T/settings_fail"
+out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 0)
+grep -qx 'com.other.app/com.other.app.Svc:com.mylove.adclean/com.mylove.adclean.AdCleanService' "$T/a11y_list" || fail "a11y disable clobbered list on read failure v3.25"
+rm -f "$T/settings_fail"
+out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" diag)
+pycheck "$out" "d['adclean_vc']==325 and d['adclean_want']==325 and d['a11y_running']==True"
+out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 0)
+grep -q 'com.other.app' "$T/a11y_list" || fail "a11y other service removed v3.25"
+if grep -q 'com.mylove.adclean' "$T/a11y_list"; then fail "a11y comp not removed v3.25"; fi
+ok "v3.25 兜底无证据触发/不记假成功/名单读失败不清空/诊断版本对比/长句关闭/浏览器名单补齐"
 # v3.18 点关闭自动判定拦截+恢复：模拟点击记录+dns.log+packages.list
 mkdir -p "$T/float"
 printf 'com.coolapk.market 10321 0 /data/x coolapk\n' > "$T/packages_ab.list"

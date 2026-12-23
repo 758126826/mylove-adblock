@@ -83,7 +83,13 @@ elif [ -f module/adclean.apk ]; then
 else
     echo "错误：缺 module/adclean.apk 且无完整工具链" >&2; exit 1
 fi
-grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' > module/adclean.version
+# v3.25 生成失败直接报错退出：空值会让运行时门槛异常
+# （偏高每次重装、偏低永不升级），绝不静默写空文件
+adclean_vc_gen=$(grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' | head -n 1)
+case "$adclean_vc_gen" in ''|*[!0-9]*)
+    echo "错误：读不到 adclean versionCode（src/adclean/AndroidManifest.xml），拒绝继续" >&2; exit 1 ;;
+esac
+printf '%s\n' "$adclean_vc_gen" > module/adclean.version
 cp src/vendor/* module/source/vendor/ 2>/dev/null || true
 cp LICENSE NOTICE module/ 2>/dev/null || true
 ML_VER="$(grep -E '^version=' module/module.prop | cut -d= -f2 | sed 's/^v//')"

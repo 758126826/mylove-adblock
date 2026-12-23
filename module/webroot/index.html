@@ -3159,11 +3159,22 @@ if(baa) baa.onclick=()=>{ appsListMode = "a11y"; renderAppsHead(); goPage("apps"
 const A11Y_BROWSERS = new Set(["com.android.chrome","org.mozilla.firefox","com.microsoft.emmx",
   "com.opera.browser","com.brave.browser","com.kiwibrowser.browser","mark.via",
   "com.UCMobile","com.tencent.mtt","com.baidu.browser.apps","com.quark.browser",
-  "com.vivo.browser","com.heytap.browser","com.mi.globalbrowser","com.sec.android.app.sbrowser"]);
+  "com.vivo.browser","com.heytap.browser","com.mi.globalbrowser","com.sec.android.app.sbrowser","com.sec.android.app.sbrowser.beta",
+  "com.huawei.browser","com.sogou.activity.src"]);
+/* v3.25 浏览器特征识别兜底（与小应用同口径）：硬编码名单+
+   变体后缀+包名浏览器特征，新浏览器/beta 版自动认 */
+function a11yIsBrowser(pkg){
+  pkg = String(pkg || "");
+  if (A11Y_BROWSERS.has(pkg)) return true;
+  const p = pkg.toLowerCase().replace(/_/g, ".");
+  for (const b of A11Y_BROWSERS)
+    if (p.startsWith(b.toLowerCase() + ".")) return true;
+  return /(browser|chrome|firefox|vivaldi|duckduckgo|ecosia|torbrowser|yandex|quark|ucmobile|kiwi)/.test(p);
+}
 function a11yRisky(a){
   const pkg = String(a.pkg || ""), label = String(a.label || "");
   if (pkg === "com.mylove.adclean") return true;
-  if (A11Y_BROWSERS.has(pkg)) return false;
+  if (a11yIsBrowser(pkg)) return false;
   if (a.system) return true;
   if (/^(android|com\.android\.|com\.google\.android\.(gms|gsf|packageinstaller|permissioncontroller)|com\.samsung\.android\.(incallui|dialer|messaging))/.test(pkg)) return true;
   if (/(bank|pay|wallet|alipay|unionpay|securities|stock|fund|insurance|loan|credit|authenticator|password|vpn|proxy)/i.test(pkg)) return true;
@@ -3839,6 +3850,12 @@ async function loadDiag(){
     const dec = s => s ? unb64Loose(s) : "（空）";
     lines.push("模块版本: " + d.version + "，引擎运行: " + d.running +
       "，pid=" + d.pid + "，ready=" + d.ready);
+    if (d.adclean_vc !== undefined)
+      lines.push("广告清理小应用: 已装版本=" + d.adclean_vc +
+        "，包内应装=" + d.adclean_want +
+        (d.adclean_vc >= d.adclean_want && d.adclean_want > 0
+          ? "（已是新版）" : "（未升级到包内版本）") +
+        "，无障碍在名单=" + d.a11y_running);
     lines.push("开机自启: " + (d.autostart ? "开" : "关") +
       "，关闭标记: " + (d.autostart_off_marker ? "有" : "无") +
       "，boot_completed=" + d.boot_completed);
