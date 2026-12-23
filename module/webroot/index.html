@@ -991,10 +991,10 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
       <div class="row"><div><div class="t">公众号去广告加强</div>
-        <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名 mp.weixin.qq.com 不拦、阅读不受影响；广告位可能空白。订阅列表广告卡若由微信长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
+        <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名 mp.weixin.qq.com 不拦、阅读不受影响；广告位可能空白。订阅列表广告卡若由聊天应用长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
         <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
-        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选酷安清酷安、选浏览器点浏览器弹窗的关闭叉、选微信清微信），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
+        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选哪个清哪个、选浏览器点浏览器弹窗的关闭叉），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
         <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button></div>
@@ -1007,9 +1007,9 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div id="a11yClicks" style="display:none"></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">深度净化（模式二）</div>
-        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 深度净化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。同域名下发的广告卡（如微信长连接同域广告）仍删不掉，只能断其素材请求。某个应用异常时先关这个排查。</div>
+        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 度化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。同域名下发的广告卡（如聊天应用长连接同域广告）仍删不掉，只能断其素材请求。某个应用异常时先关这个排查。</div>
         <div class="d" id="deepStats" style="display:none"></div>
-        <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页深度名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用 uBlock Origin 元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
+        <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页度化名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用去广告小工具的元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
         <div class="btns" style="margin-top:8px">
           <button id="btnPickDeepApps" aria-label="去应用页选择深度净化应用">选深度应用</button>
           <button id="btnDeepRecommend" aria-label="一键勾选推荐深度净化应用">一键勾选推荐应用</button>
@@ -1042,11 +1042,11 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <p id="appsDesc">勾选的应用不拦截。</p>
       <div class="choices" id="appsListToggle" style="margin:12px 0">
         <button class="choice active" id="appsListScope" aria-label="切换到放行或拦截名单">
-          <b id="appsListScopeLabel">放行名单</b><span>按当前拦截范围勾选</span></button>
-        <button class="choice" id="appsListDeep" aria-label="切换到深度净化名单">
-          <b>深度净化名单</b><span>深度净化只处理勾选应用</span></button>
-        <button class="choice" id="appsListA11y" aria-label="切换到自动跳过名单">
-          <b>自动跳过名单</b><span>广告清理只点勾选应用</span></button>
+          <b id="appsListScopeLabel">放行名单</b><span id="appsListScopeSub">放行名单是按当前拦截范围勾选</span></button>
+        <button class="choice" id="appsListDeep" aria-label="切换到度化名单">
+          <b>度化名单</b><span>深度净化名单只处理勾选应用</span></button>
+        <button class="choice" id="appsListA11y" aria-label="切换到跳过名单">
+          <b>跳过名单</b><span>自动跳过名单是勾选含启动页及顽疾弹窗广告等应用</span></button>
       </div>
       <div class="warn"><b>归属限制：</b>Android 多数应用的 DNS 由系统（netd）代查，
         引擎看到的来源是系统而不是应用本身，所以按应用拦截/放行对这类应用
@@ -1054,7 +1054,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         共享 UID 的应用（多个包名共用一个 UID）会一损俱损：勾一个等于勾同组全部。</div>
       <div class="btns" id="a11yBulkRow" style="display:none;margin-bottom:10px">
         <button id="btnA11yBulk" aria-label="一键勾选大部分应用并排除有风险应用">一键勾选大部分应用</button>
-        <button id="btnA11yClear" aria-label="清空自动跳过名单勾选">清空勾选</button>
+        <button id="btnA11yClear" aria-label="清空跳过名单勾选">清空勾选</button>
       </div>
       <p class="d" id="a11yBulkNote" style="display:none;margin-bottom:10px">一键勾选会自动排除：系统应用、银行/支付/钱包/证券、密码/验证器、电话/短信/相机/闹钟/日历/地图/邮箱等正常弹窗多的应用；浏览器会勾上（点弹窗广告关闭叉）。勾完记得点「保存跳过名单」。</p>
       <input type="search" id="appSearch" placeholder="搜索应用名称或包名…" aria-label="搜索应用包名">
@@ -1259,7 +1259,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
     <div class="card pad" id="floatMarkCard">
       <h2><span class="chip" data-tone="pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/></svg></span>点击抓取刚看到的广告</h2>
-      <p><b>怎么用（照着点）：</b>① 在任何应用里看到没拦住的广告，马上回来点下面按钮（会自动打开流量日志，只存本机、24 小时自动关）；② 它会列出最近 10 分钟连过的地址，广告排前面，标「广告」的点「标记拦截」，以后这个地址和它的子地址都会被拦住并记住；标「正常」的别点（比如微信、支付、视频的地址）；标「可疑」的不认识再点；标「已拦截」的是已经被规则拦住的，不用再点。标错了去「自定义规则」删掉那一行就行。</p>
+      <p><b>怎么用（照着点）：</b>① 在任何应用里看到没拦住的广告，马上回来点下面按钮（会自动打开流量日志，只存本机、24 小时自动关）；② 它会列出最近 10 分钟连过的地址，广告排前面，标「广告」的点「标记拦截」，以后这个地址和它的子地址都会被拦住并记住；标「正常」的别点（比如聊天、支付、视频的地址）；标「可疑」的不认识再点；标「已拦截」的是已经被规则拦住的，不用再点。标错了去「自定义规则」删掉那一行就行。</p>
       <p style="margin-top:8px">实话：标注是按域名特征猜的，可能误判，所以只标「可疑」不标确定。广告卡片本身如果是应用自己画的，标记后素材会被断掉，空位可能还在。缓存的广告、同域名广告抓不到属正常。</p>
       <div class="btns">
         <button id="btnMarkCapture" data-act aria-label="点击抓取刚看到的广告最近10分钟域名">点击抓取刚看到的广告（最近10分钟）</button>
@@ -1271,7 +1271,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     <div class="card pad" id="cleanBrowseCard">
       <h2><span class="chip" data-tone="teal" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>净化浏览：在这里打开网页，弹窗自动没</h2>
       <p>把网址粘到下面，点「打开净化浏览」，网页就在这里打开：弹窗、悬浮小窗、点空白处乱跳会被自动挡掉，常见广告位自动隐藏。还有个别广告没没掉：点「点选隐藏广告」打开点选，再点一下那个广告，它立刻消失并记住，以后这个网站再打开也不出现。</p>
-      <p style="margin-top:8px">实话：这里打开的网页没有你浏览器里的登录状态，要登录的网站、看视频的网站可能不完整；那种情况用下面一节的浏览器小工具。微信里面打开的页面这里管不到。</p>
+      <p style="margin-top:8px">实话：这里打开的网页没有你浏览器里的登录状态，要登录的网站、看视频的网站可能不完整；那种情况用下面一节的浏览器小工具。聊天应用里面打开的页面这里管不到。</p>
       <input type="text" id="cleanUrl" placeholder="粘贴网址，例：https://example.com" aria-label="净化浏览网址" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;margin-top:10px">
       <div class="btns">
         <button id="btnCleanOpen" data-act aria-label="打开净化浏览">打开净化浏览</button>
@@ -1284,10 +1284,10 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
     <div class="card pad" id="browserGuideCard">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></span>浏览器里还有弹窗广告？照着点就行</h2>
-      <p>有些广告是网页自己画在页面上的（弹窗、悬浮小窗、点空白处乱跳），本模块拦不住这种。要在浏览器里装一个免费的去广告小工具，叫 <b>uBlock Origin</b>（红色盾牌图标），装好后它会自动把这些弹窗删掉。</p>
-      <p style="margin-top:10px"><b>第 1 步：装小工具。</b>先确认手机里有 Firefox（橙色狐狸图标）或 Kiwi Browser，没有就先在应用商店装一个。然后点下面第一个按钮，会打开安装页，点页面上的「添加到 Firefox / 安装」。</p>
+      <p>有些广告是网页自己画在页面上的（弹窗、悬浮小窗、点空白处乱跳），本模块拦不住这种。要在浏览器里装一个免费的去广告小工具（红色盾牌图标），装好后它会自动把这些弹窗删掉。</p>
+      <p style="margin-top:10px"><b>第 1 步：装小工具。</b>先确认手机里有支持扩展的浏览器（橙色狐狸图标那种），没有就先在应用商店装一个。然后点下面第一个按钮，会打开安装页，点页面上的「添加 / 安装」。</p>
       <p style="margin-top:8px"><b>第 2 步：复制名单。</b>点下面第二个按钮，两个名单地址就复制好了，不用自己打字。</p>
-      <p style="margin-top:8px"><b>第 3 步：把名单粘进去。</b>打开 Firefox，点右下角「⋮」三个点 →「扩展程序」→ 点红色盾牌 uBlock Origin →「设置」→ 上面一排找「过滤列表」→ 滑到最下面「自定义」→ 点「导入」，长按空白处粘贴，再点右上角「应用更改」。以后打开网页弹窗就少了。</p>
+      <p style="margin-top:8px"><b>第 3 步：把名单粘进去。</b>打开那个浏览器，点右下角「⋮」三个点 →「扩展程序」→ 点红色盾牌小工具 →「设置」→ 上面一排找「过滤列表」→ 滑到最下面「自定义」→ 点「导入」，长按空白处粘贴，再点右上角「应用更改」。以后打开网页弹窗就少了。</p>
       <svg viewBox="0 0 340 56" style="width:100%;max-width:360px;display:block;margin:10px auto" role="img" aria-label="三步图示：装小工具、复制名单、粘贴导入">
         <circle cx="55" cy="18" r="11" fill="#c2185b"/><text x="55" y="22" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">1</text>
         <text x="55" y="46" text-anchor="middle" fill="currentColor" font-size="11">装小工具</text>
@@ -1299,15 +1299,15 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <text x="285" y="46" text-anchor="middle" fill="currentColor" font-size="11">粘贴导入</text>
       </svg>
       <div class="btns">
-        <button id="btnBrowserStep1" aria-label="第一步打开 uBlock Origin 安装页">① 打开安装页（装小工具）</button>
+        <button id="btnBrowserStep1" aria-label="第一步打开去广告小工具安装页">① 打开安装页（装小工具）</button>
         <button id="btnBrowserStep2" aria-label="第二步一键复制两个过滤清单地址">② 一键复制名单</button>
         <button id="btnBrowserStep3" aria-label="第三步复制后打开安装页">③ 复制名单并打开安装页</button>
       </div>
-      <p style="margin-top:10px"><b>还有个别广告没删掉怎么办？</b>在那个网页里，点浏览器右下角「⋮」→「扩展程序」→ 红色盾牌 uBlock Origin，会弹出一个小面板。面板下面有一排小图标，找到像<b>吸管/滴管</b>的那个（就是取色吸管的样子），点它，然后点一下页面上那个广告，它会变色，再点「创建」，这个广告以后在这个网站就不再出现。</p>
-      <p style="margin-top:8px">实话：这个小工具只管 Firefox/Kiwi 里打开的网页。<b>微信里面打开的页面（公众号、小程序）它管不到</b>，其它应用里面的网页也管不到。弹窗特别多时，再去浏览器设置里把「弹窗与重定向」关掉，网站问「允许通知吗」一律点拒绝。</p>
+      <p style="margin-top:10px"><b>还有个别广告没删掉怎么办？</b>在那个网页里，点浏览器右下角「⋮」→「扩展程序」→ 红色盾牌小工具，会弹出一个小面板。面板下面有一排小图标，找到像<b>吸管/滴管</b>的那个（就是取色吸管的样子），点它，然后点一下页面上那个广告，它会变色，再点「创建」，这个广告以后在这个网站就不再出现。</p>
+      <p style="margin-top:8px">实话：这个小工具只管支持扩展的浏览器里打开的网页。<b>聊天应用里面打开的页面（文章、小程序）它管不到</b>，其它应用里面的网页也管不到。弹窗特别多时，再去浏览器设置里把「弹窗与重定向」关掉，网站问「允许通知吗」一律点拒绝。</p>
       <div class="btns">
         <button id="btnCopyBrowserFilters" aria-label="复制 My Love 浏览器过滤清单地址">只复制本模块名单</button>
-        <button id="btnCopyEasylistChina" aria-label="复制 EasyList China 过滤清单地址">只复制中文名单</button>
+        <button id="btnCopyEasylistChina" aria-label="复制中文过滤清单地址">只复制中文名单</button>
       </div>
     </div>
     <div class="card pad">
@@ -1337,7 +1337,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 </div>
 <nav aria-label="主导航">
   <button type="button" data-page="home" class="active" aria-label="打开首页">首页</button>
-  <button type="button" data-page="apps" aria-label="打开应用名单页">放行应用</button>
+  <button type="button" data-page="apps" id="navApps" aria-label="打开应用名单页">放行名单</button>
   <button type="button" data-page="custom" aria-label="打开手动添加规则页">添加规则</button>
   <button type="button" data-page="settings" aria-label="打开设置页">设置</button>
 </nav>
@@ -1351,7 +1351,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     <p style="margin:0 0 10px"><b>可能出现的问题</b><br>
       · 误杀：个别应用直连域名被误判可能联网异常/变慢，异常先关本开关排查，关掉即完全恢复；<br>
       · DoH IP 封锁会影响走这些 IP 的服务（如把 8.8.8.8/1.1.1.1 当普通服务器用的应用）；<br>
-      · 名单为空不生效：开启后还要到应用页「深度净化名单」勾选应用并保存。</p>
+      · 名单为空不生效：开启后还要到应用页「度化名单」勾选应用并保存。</p>
     <p style="margin:0 0 6px"><b>检测面如实说明</b><br>
       不注入、不开 VPN、不装证书，新增检测面极小；但手机已有 root/模块/iptables 痕迹，任何方案都不能保证绝对不被检测到 root。介意者不要开。</p>
     <div class="btns" style="margin-top:14px">
@@ -1391,7 +1391,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   <div style="width:100%;max-width:440px;max-height:86vh;overflow:auto;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
     <h3 style="margin:0 0 10px">打开广告清理？先看清这几条</h3>
     <p style="margin:0 0 10px"><b>它做什么</b><br>
-      · 名单默认是空的，你选哪个应用就只清哪个（选酷安清酷安、选浏览器点弹窗关闭叉、选微信清微信），没选的应用绝不碰；<br>
+      · 名单默认是空的，你选哪个应用就只清哪个（选哪个清哪个、选浏览器点弹窗关闭叉），没选的应用绝不碰；<br>
       · 启动页广告自动点「跳过」，广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉；<br>
       · 不读聊天内容、不联网、不上传任何数据。打开后先去「选跳过应用」勾选并保存，名单为空时什么都不会点。</p>
     <p style="margin:0 0 10px"><b>可能出现的问题（误触）</b><br>
@@ -1400,7 +1400,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       · 没有关闭按钮的广告卡删不掉，只能靠去广告规则断素材；<br>
       · 已经缓存的启动页广告图，要清一次应用缓存才会彻底消失。</p>
     <p style="margin:0 0 6px"><b>检测面如实说明</b><br>
-      打开后手机里会多一个叫「My Love 广告清理」的小应用，系统无障碍名单里能看到它，个别应用能检测到无障碍服务在运行，可能报异常（微信/QQ 对注入敏感，无障碍不是注入，但不能保证绝对不被检测）。介意就不要开，关掉开关立刻停并从名单移除。</p>
+      打开后手机里会多一个叫「My Love 广告清理」的小应用，系统无障碍名单里能看到它，个别应用能检测到无障碍服务在运行，可能报异常（聊天应用对注入敏感，无障碍不是注入，但不能保证绝对不被检测）。介意就不要开，关掉开关立刻停并从名单移除。</p>
     <div class="btns" style="margin-top:14px">
       <button id="btnA11yConfirm" aria-label="确认打开广告清理">确认打开</button>
       <button id="btnA11yCancel" aria-label="取消打开广告清理">取消</button>
@@ -1419,7 +1419,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <option value="误拦正常功能">误拦正常功能</option>
       <option value="其它">其它</option>
     </select>
-    <textarea id="issueDesc" rows="4" maxlength="500" placeholder="请说明存在的问题（如：酷安开屏广告还在、重启后没自启）" aria-label="问题说明" style="width:100%;box-sizing:border-box"></textarea>
+    <textarea id="issueDesc" rows="4" maxlength="500" placeholder="请说明存在的问题（如：开屏广告还在、重启后没自启）" aria-label="问题说明" style="width:100%;box-sizing:border-box"></textarea>
     <div class="btns" style="margin-top:12px">
       <button id="btnIssueSend" aria-label="发送问题">发送</button>
       <button id="btnIssueCopyOnly" aria-label="不上传只复制诊断">不上传，只复制诊断</button>
@@ -1942,20 +1942,20 @@ function renderStatus(error){
     b.classList.toggle("on", Number(b.dataset.speed) === (state.a11y_speed == null ? 2 : Number(state.a11y_speed))));
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
-    "当前已开启，只对深度名单勾选的应用生效；异常先关这里排查" :
+    "当前已开启，只对度化名单勾选的应用生效；异常先关这里排查" :
     "当前已关闭，点右边开关开启（会先弹确认说明）";
   const deepStats = $("#deepStats");
   if (deepStats){
     if (state.deep_count !== undefined || state.deep_blocked !== undefined){
       deepStats.style.display = "";
-      deepStats.textContent = "深度名单 " + fmt(state.deep_count) + " 个应用 · 已深度拦截 " +
+      deepStats.textContent = "度化名单 " + fmt(state.deep_count) + " 个应用 · 已深度拦截 " +
         fmt(state.deep_blocked) + " 次" +
         ((state.sni_blocked !== undefined || state.cname_blocked !== undefined ||
           state.doh_ip_blocked !== undefined)
           ? "（SNI " + fmt(state.sni_blocked) + " · CNAME " + fmt(state.cname_blocked) +
             " · DoH IP " + fmt(state.doh_ip_blocked) + "）" : "") +
         (state.deep_mode && !state.deep_count
-          ? "。名单为空，请到应用页切换「深度净化名单」勾选应用" : "");
+          ? "。名单为空，请到应用页切换「度化名单」勾选应用" : "");
     } else deepStats.style.display = "none";
   }
   setSwitch("#swNx", "set-response", state.response === "nxdomain");
@@ -2135,9 +2135,17 @@ function renderAppsHead(){
   if (a11yBtn) a11yBtn.classList.toggle("active", a11y);
   const scopeLabel = $("#appsListScopeLabel");
   if (scopeLabel) scopeLabel.textContent = appsMode ? "拦截名单" : "放行名单";
-  $("#appsTitle").textContent = deep ? "深度净化名单"
-    : a11y ? "自动跳过名单"
-    : (appsMode ? "拦截应用" : "放行应用");
+  const listName = deep ? "度化名单"
+    : a11y ? "跳过名单"
+    : (appsMode ? "拦截名单" : "放行名单");
+  $("#appsTitle").textContent = listName;
+  /* v3.30 底部导航与上方选中卡片同名 */
+  const navApps = $("#navApps");
+  if (navApps) navApps.textContent = listName;
+  const scopeSub = $("#appsListScopeSub");
+  if (scopeSub) scopeSub.textContent = appsMode
+    ? "拦截名单是按当前拦截范围勾选"
+    : "放行名单是按当前拦截范围勾选";
   $("#appsDesc").textContent = deep
     ? "勾选的应用在开启首页「深度净化（模式二）」后被深度处理（SNI/DoH IP/CNAME）；没开深度净化时勾选不生效。保存后立即重载。"
     : a11y
@@ -2944,8 +2952,8 @@ $("#btnSaveApps").onclick = async () => {
   toast("正在保存名单…");
   act(key === "a11y" ? "set-a11y-apps " + b64(list)
                      : "set-apps " + key + " " + b64(list),
-    key === "deep" ? "深度净化名单已保存"
-      : key === "a11y" ? "自动跳过名单已保存" : "名单已保存",
+    key === "deep" ? "度化名单已保存"
+       : key === "a11y" ? "跳过名单已保存" : "名单已保存",
     {key:"save-apps", btn:$("#btnSaveApps")});
 };
 
@@ -3101,7 +3109,7 @@ if (bwc) bwc.onclick = async () => {
 function classifyDomain(d){
   d = String(d || "").toLowerCase();
   /* v3.15 广告特征优先（旧版正常优先，gdt.qq.com 会被 qq.com 误标正常）；
-     补字节 snssdk/zijieapi、快手 ksad、穿山甲 csj/gromore 等。 */
+     补字节 snssdk/zijieapi、ksad、穿山甲 csj/gromore 等。 */
   if (/(snssdk|zijieapi|pangolin|anythink|topon|sigmob|mintegral|gromore|oceanengine|ksad|mobads|umeng|tanx|alimama|mmstat|cnzz|talkingdata|growingio|sensorsdata|doubleclick|googlesyndication|googleadservices|admob|inmobi|applovin|vungle|chartboost|ironsource|adcolony|unityads|tapjoy|fyber|startapp|mobvista|smaato|pubmatic|openx|criteo|taboola|outbrain|mgid|adroll|scorecardresearch|doubleverify|moatads|adsafeprotected|tradplus|leadbolt|airpush|doh\.pub|dot\.pub)/.test(d)) return "ad";
   if (/(^|[.-])(ad|ads|adx|adservice|adlog|adstat|adcdn|adimg|adpush|adclick|admaster|adview|adsdk|adnetwork|track|tracking|analytics|gdt|pgdt|union|promo|banner|splash|dsp|ssp|rtb|cpro|eclick)([.-]|$)/.test(d)) return "ad";
   if (/(douyincdn|douyinstatic|douyinpic|douyinvod|byteimg|pstatp|bytetos|bytescm|amemv|ixigua|kspkg|qq\.com|weixin|wechatpay|alipay|tenpay|unionpay|google\.com|googleapis|googleusercontent|gstatic|youtube|ytimg|ggpht|samsung|apple\.com|icloud|microsoft|aliyuncs|alicdn|taobao|tmall|jd\.com|pinduoduo|meituan|amap|baidu\.com|bilibili|hdslb|zhihu|weibo|coolapk|miui|xiaomi|huawei|oppo|vivo|honor|netease|cloudflare|akamai|fastly|xtracloud|ntp|cdn|img|pic|video|live|pull-|push-)/.test(d)) return "normal";
@@ -3258,7 +3266,7 @@ if (bdr) bdr.onclick = async () => {
     const cur = await ctl("get-app-lists");
     const merged = Array.from(new Set([...(cur.deep || []), ...rec]));
     const r = await ctl("set-apps deep " + b64(merged.join("\n") + "\n"));
-    toast(r && r.ok ? "已勾选推荐应用（深度名单共 " + merged.length + " 个），打开深度净化开关生效"
+    toast(r && r.ok ? "已勾选推荐应用（度化名单共 " + merged.length + " 个），打开深度净化开关生效"
                     : "勾选失败");
     scheduleRefresh();
   } catch(e){ toast("勾选失败：" + (e.message || e)); }
@@ -3389,28 +3397,28 @@ const BROWSER_FILTERS_URL = "https://raw.githubusercontent.com/758126826/mylove-
 const EASYLIST_CHINA_URL = "https://easylist-downloads.adblockplus.org/easylistchina+easylist.txt";
 async function copyGuideUrl(url, name){
   const ok = await copyText(url);
-  toast(ok ? name + "地址已复制，粘贴到 uBlock Origin 自定义过滤列表导入"
+  toast(ok ? name + "地址已复制，粘贴到小工具自定义过滤列表导入"
            : "复制失败，请长按手动复制：" + url);
   log((ok ? "已复制" : "复制失败") + name + "地址");
 }
 $("#btnCopyBrowserFilters").onclick = () =>
   copyGuideUrl(BROWSER_FILTERS_URL, "本模块过滤清单");
 $("#btnCopyEasylistChina").onclick = () =>
-  copyGuideUrl(EASYLIST_CHINA_URL, "EasyList China");
+  copyGuideUrl(EASYLIST_CHINA_URL, "中文名单");
 async function openGuidePage(){
   if (!hasBridge()){ toast("预览模式，未连接引擎"); return false; }
   try {
     const r = await ctl("open-url ublock");
-    if (r && r.ok){ toast("已打开 uBlock Origin 安装页"); return true; }
+    if (r && r.ok){ toast("已打开小工具安装页"); return true; }
     toast("打开失败：" + ((r && r.error) || "未知错误") +
-      "，请手动在 Firefox/Kiwi 扩展商店搜 uBlock Origin");
-  } catch(e){ toast("打开失败，请手动搜 uBlock Origin"); }
+      "，请手动在浏览器扩展商店搜红色盾牌去广告小工具");
+  } catch(e){ toast("打开失败，请手动搜红色盾牌去广告小工具"); }
   return false;
 }
 $("#btnBrowserStep1").onclick = () => openGuidePage();
 $("#btnBrowserStep2").onclick = async () => {
   const ok = await copyText(BROWSER_FILTERS_URL + "\n" + EASYLIST_CHINA_URL);
-  toast(ok ? "两个清单地址已复制，去 uBlock Origin 自定义过滤列表粘贴导入"
+  toast(ok ? "两个清单地址已复制，去小工具自定义过滤列表粘贴导入"
            : "复制失败，请用下面两个按钮分别复制");
 };
 $("#btnBrowserStep3").onclick = async () => {
