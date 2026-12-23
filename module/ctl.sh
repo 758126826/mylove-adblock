@@ -1896,13 +1896,13 @@ a11y_autoblock_process() {
     while read -r ts what pkg; do
         case "$ts" in ''|*[!0-9]*) continue ;; esac
         [ "$ts" -le "$wm" ] && continue
-        case "$what" in 跳过|关闭广告卡|关闭弹窗广告|不感兴趣) ;; *)
+        case "$what" in 跳过|关闭广告卡|关闭弹窗广告|关闭网页弹窗|关闭应用浮层|不感兴趣) ;; *)
             [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue ;; esac
         case "$pkg" in *[!A-Za-z0-9_.]*|'')
             [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue ;; esac
         uid=$(a11y_pkg_uid "$pkg")
         case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
-        minsc=1; [ "$what" = "关闭弹窗广告" ] && minsc=2
+        minsc=1; case "$what" in 关闭弹窗广告|关闭网页弹窗) minsc=2 ;; esac
         doms=$(a11y_autoblock_candidates $((ts / 1000)) "$uid" "$minsc")
         if [ -z "$doms" ]; then
             # v3.19 水位不越过未处理点击：日志还没落盘/刚开日志时
@@ -2238,10 +2238,20 @@ cmd_diag() {
     fi
     adclean_want=$(cat "$MODDIR/adclean.version" 2>/dev/null | tr -d ' \r\n')
     case "$adclean_want" in ''|*[!0-9]*) adclean_want=0 ;; esac
+    # v3.31 诊断补广告清理状态：开关/速度/名单是否含浏览器/
+    # 上次浏览器扫描 seen 与候选数（browser_tree 头行）
+    diag_a11y_clean=$(cfg_bool a11y_clean 0)
+    diag_a11y_speed=$(cfg_get a11y_speed 2 2>/dev/null)
+    case "$diag_a11y_speed" in 0|1|2) ;; *) diag_a11y_speed=2 ;; esac
+    diag_a11y_browser=false
+    if [ -f "$DATA/a11y_apps.txt" ] && grep -qiE 'browser|chrome|firefox|sbrowser|quark|ucmobile|kiwi|vivaldi|duckduckgo|ecosia|yandex|sogou' "$DATA/a11y_apps.txt" 2>/dev/null; then
+        diag_a11y_browser=true
+    fi
+    diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r')
     wpid_now=$(watchdog_pid)
     restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
     case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"splash_tree":"%s"}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"splash_tree":"%s","a11y_clean":%s,"a11y_speed":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree":"%s"}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2258,7 +2268,10 @@ cmd_diag() {
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)" \
         "$adclean_vc" "$adclean_want" "$(a11y_running)" \
-        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')"
+        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
+        "$diag_a11y_clean" "$diag_a11y_speed" "$diag_a11y_browser" \
+        "$(json_escape "$diag_browser_scan")" \
+        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')"
 }
 
 cmd_upload_issue() {
@@ -2583,7 +2596,7 @@ case "$1" in
         ensure_defaults
         a11y_autoblock_process
         clicks_b64=""; auto_b64=""
-        [ -f "$FLOAT_DIR/a11y_clicks.txt" ] && clicks_b64=$(tail -c 4096 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')
+        [ -f "$FLOAT_DIR/a11y_clicks.txt" ] && clicks_b64=$(tail -c 16384 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')
         [ -f "$DATA/a11y_autoblock.txt" ] && auto_b64=$(tail -c 4096 "$DATA/a11y_autoblock.txt" 2>/dev/null | base64 | tr -d '\n')
         printf '{"ok":true,"clicks":"%s","autoblock":"%s"}\n' "$clicks_b64" "$auto_b64"
         ;;

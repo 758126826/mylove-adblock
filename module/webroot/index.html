@@ -3222,19 +3222,19 @@ if (bck) bck.onclick = async () => {
     const txt = r && r.clicks ? unb64(r.clicks).trim() : "";
     const auto = r && r.autoblock ? unb64(r.autoblock).trim() : "";
     if (!txt && !auto){ box.textContent = "还没有自动点击记录（名单为空或还没遇到广告时是空的）。"; return; }
-    box.textContent = (txt ? txt.split("\n").slice(-20).map(l => {
+    box.textContent = (txt ? txt.split("\n").map(l => {
       const m = l.match(/^(\d+)\s+(\S+)\s+(\S+)$/);
       if (!m) return l;
       const d = new Date(Number(m[1]));
       const hh = String(d.getHours()).padStart(2,"0"), mm = String(d.getMinutes()).padStart(2,"0"), ss = String(d.getSeconds()).padStart(2,"0");
-      return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」";
+      return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」" + m[3];
     }).join("\n") : "");
     if (auto){
       const head = document.createElement("div");
       head.style.marginTop = "10px"; head.style.fontWeight = "800";
       head.textContent = "已加入自定义规则（来源：自动点跳过/关闭判定广告拦截，拦错点恢复）：";
       box.appendChild(head);
-      auto.split("\n").slice(-20).forEach(l => {
+      auto.split("\n").forEach(l => {
         const parts = l.split("|"); if (!parts[0]) return;
         const row = document.createElement("div");
         row.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:6px";
@@ -3884,13 +3884,21 @@ async function loadDiag(){
     lines.push(dec(d.service_log));
     lines.push("--- engine.log（引擎）---");
     lines.push(dec(d.engine_log));
+    if (d.a11y_clean !== undefined)
+      lines.push("广告清理: 开关=" + d.a11y_clean +
+        "，速度档=" + d.a11y_speed +
+        "，名单含浏览器=" + d.a11y_browser_listed +
+        "，上次浏览器扫描: " + (d.browser_scan || "（无）"));
     if (d.splash_tree) {
       lines.push("--- splash_tree（启动页节点树摘要，脱敏）---");
       lines.push(dec(d.splash_tree));
     }
+    if (d.browser_tree) {
+      lines.push("--- browser_tree（浏览器节点树摘要，脱敏）---");
+      lines.push(dec(d.browser_tree));
+    }
     lines.push("--- a11y_clicks（自动点跳过/关闭记录）---");
-    lines.push((dec(d.float_log) || "（无）").split("\n").map(l =>
-      l.replace(/^(\d+\s+\S+)\s+\S+$/, "$1")).join("\n"));
+    lines.push(dec(d.float_log) || "（无）");
   } catch(e){
     lines.push("ctl diag 失败：" + (e.message || e));
   }
