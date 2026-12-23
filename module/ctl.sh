@@ -316,10 +316,62 @@ cmd_watchdog() {
 # root 反复杀、desired=on）后无机制恢复=广告全放行。只在
 # desired=on、模块未禁用、引擎确实不在时拉起；每小时最多 6 次
 # 防崩溃循环耗电，超限留痕停拉（手动启动不受限）。
+# v3.34 浏览器无障碍扫描退避（纯后台，不改 APK、不改用户配置）：
+# 浏览器前台被反复扫描但节点树摘要连续多轮完全不变（页面静止/没在刷广告）时，
+# 把运行时 mylove_a11y_speed 降一档（极速2→快1→稳0）省电与 CPU；
+# 节点树一变（页面有变化）、用户改了清理速度、超过 2 小时，立即恢复配置速度重探。
+# 只写 Settings.Global 运行时值，config.conf 里用户选的 a11y_speed 永不改；
+# 状态在 $DATA/.a11y_backoff，state 变了/清掉即恢复（自愈）。
+a11y_scan_backoff() {
+    st="$DATA/.a11y_backoff"
+    if [ "$(cfg_bool a11y_clean 0)" != "1" ]; then
+        if [ -f "$st" ]; then
+            command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$(cfg_enum a11y_speed 2 0 1 2)" >/dev/null 2>&1
+            rm -f "$st"
+        fi
+        return 0
+    fi
+    [ "$(a11y_running)" = "true" ] || return 0
+    cfgsp=$(cfg_enum a11y_speed 2 0 1 2)
+    now="${ML_NOW:-$(date +%s)}"; case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+    sig=""
+    [ -f "$FLOAT_DIR/browser_tree.txt" ] && sig=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r' | cut -c1-200)
+    bo_lvl=0; bo_cfg=""; bo_since=0; bo_sig=""; bo_same=0
+    if [ -f "$st" ]; then
+        while IFS='=' read -r k v; do
+            case "$k" in lvl) bo_lvl=$v ;; cfg) bo_cfg=$v ;; since) bo_since=$v ;; sig) bo_sig=$v ;; same) bo_same=$v ;; esac
+        done < "$st"
+    fi
+    case "$bo_lvl" in ''|*[!0-9]*) bo_lvl=0 ;; esac
+    case "$bo_since" in ''|*[!0-9]*) bo_since=0 ;; esac
+    case "$bo_same" in ''|*[!0-9]*) bo_same=0 ;; esac
+    if [ "$bo_lvl" -gt 0 ]; then
+        if [ "$bo_cfg" != "$cfgsp" ] || [ $((now - bo_since)) -gt 7200 ] || \
+           { [ -n "$sig" ] && [ "$sig" != "$bo_sig" ]; }; then
+            command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$cfgsp" >/dev/null 2>&1
+            rm -f "$st"
+            [ "$bo_cfg" = "$cfgsp" ] && elog "浏览器扫描退避结束，清理速度恢复 $cfgsp"
+        fi
+        return 0
+    fi
+    [ -n "$sig" ] || { [ -f "$st" ] && rm -f "$st"; return 0; }
+    [ "$cfgsp" = "0" ] && return 0
+    if [ -n "$bo_sig" ] && [ "$sig" = "$bo_sig" ]; then bo_same=$((bo_same + 1)); else bo_same=0; fi
+    if [ "$bo_same" -ge 2 ]; then
+        new=$((cfgsp - 1))
+        command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$new" >/dev/null 2>&1
+        printf 'lvl=%s\ncfg=%s\nsince=%s\nsig=%s\nsame=0\n' "$(( 2 - new ))" "$cfgsp" "$now" "$sig" > "$st.tmp.$$" 2>/dev/null && mv -f "$st.tmp.$$" "$st" 2>/dev/null
+        elog "浏览器节点树连续无变化，无障碍扫描暂时降档 $cfgsp→$new（页面变化/改速度/2小时后恢复）"
+        return 0
+    fi
+    printf 'lvl=0\ncfg=%s\nsince=0\nsig=%s\nsame=%s\n' "$cfgsp" "$sig" "$bo_same" > "$st.tmp.$$" 2>/dev/null && mv -f "$st.tmp.$$" "$st" 2>/dev/null
+    return 0
+}
 cmd_watchdog_check() {
     ensure_defaults
     a11y_autoblock_process
     a11y_selfheal
+    a11y_scan_backoff
     if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
         echo '{"ok":true,"watchdog":"skipped-disabled"}'; return 0
     fi
@@ -829,6 +881,12 @@ ensure_defaults_inner() {
     # v2.2 迁移：旧 sources.conf 缺轻量云源则补一行（不覆盖用户改动）
     if [ -f "$DATA/sources.conf" ] && ! grep -q '|manifest-light' "$DATA/sources.conf" 2>/dev/null; then
         echo 'ecs-light|http://121.43.61.114/mylove-hosts/manifest-light.json|manifest-light' >> "$DATA/sources.conf" 2>/dev/null
+    fi
+    # v3.34 迁移：旧 sources.conf 缺全量档公共补充源(full-extra)则补上默认那几行
+    # （只补缺、不覆盖用户已有内容；只挂全量档，轻量档永不读取）
+    if [ -f "$DATA/sources.conf" ] && ! grep -q '|full-extra' "$DATA/sources.conf" 2>/dev/null && \
+       [ -f "$MODDIR/sources.conf" ]; then
+        grep '|full-extra' "$MODDIR/sources.conf" >> "$DATA/sources.conf" 2>/dev/null
     fi
 }
 ensure_defaults() {
@@ -1735,6 +1793,25 @@ a11y_list_raw() {
 a11y_running() {
     case ":$(a11y_list):" in *":$A11Y_COMP:"*) echo true ;; *) echo false ;; esac
 }
+# v3.31 诊断：清理名单是否含浏览器（与 AdCleanService.isBrowser 同口径）
+a11y_apps_has_browser() {
+    _abf="$DATA/a11y_apps.txt"
+    [ -f "$_abf" ] || { echo false; return; }
+    while IFS= read -r _abp; do
+        _abp=$(printf '%s' "$_abp" | tr -d ' \r\n')
+        case "$_abp" in ''|'#'*) continue ;; esac
+        _ablp=$(printf '%s' "$_abp" | tr 'A-Z' 'a-z' | tr '_' '.')
+        case "$_ablp" in
+            com.microsoft.emmx|mark.via|com.tencent.mtt)
+                echo true; return ;;
+        esac
+        case "$_ablp" in
+            *browser*|*chrome*|*firefox*|*vivaldi*|*duckduckgo*|*ecosia*|*torbrowser*|*yandex*|*sogou.activity*|*quark*|*ucmobile*|*kiwi*)
+                echo true; return ;;
+        esac
+    done < "$_abf"
+    echo false
+}
 a11y_install() {
     [ -f "$MODDIR/adclean.apk" ] || return 1
     command -v pm >/dev/null 2>&1 || return 1
@@ -1751,7 +1828,18 @@ a11y_install() {
     case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
     [ "$vc" -ge "$want" ] && return 0
     was_running=$(a11y_running)
-    pm install -r --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1 || return 1
+    _inst_ok=1
+    _inst_out=$(pm install -r --user 0 "$MODDIR/adclean.apk" 2>&1) || _inst_ok=0
+    if [ "$_inst_ok" != "1" ]; then
+        # v3.31 签名轮换兼容：旧版签名不同导致覆盖装失败时，
+        # 保留应用数据卸载重装（-k 保住名单/点击记录/位置记忆）
+        case "$_inst_out" in
+            *UPDATE_INCOMPATIBLE*|*update\ incompatible*|*"signatures do not match"*|*"签名"*)
+                pm uninstall -k --user 0 "$A11Y_PKG" >/dev/null 2>&1 || true
+                pm install --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1 || return 1 ;;
+            *) return 1 ;;
+        esac
+    fi
     pm path "$A11Y_PKG" >/dev/null 2>&1 || return 1
     # 升级后服务自动恢复：覆盖装会让已启用的无障碍服务停掉，
     # 原本开着就关开一次重新拉起，不用用户手动折腾
@@ -2239,20 +2327,75 @@ cmd_diag() {
     fi
     adclean_want=$(cat "$MODDIR/adclean.version" 2>/dev/null | tr -d ' \r\n')
     case "$adclean_want" in ''|*[!0-9]*) adclean_want=0 ;; esac
-    # v3.31 诊断补广告清理状态：开关/速度/名单是否含浏览器/
-    # 上次浏览器扫描 seen 与候选数（browser_tree 头行）
-    diag_a11y_clean=$(cfg_bool a11y_clean 0)
-    diag_a11y_speed=$(cfg_get a11y_speed 2 2>/dev/null)
-    case "$diag_a11y_speed" in 0|1|2) ;; *) diag_a11y_speed=2 ;; esac
-    diag_a11y_browser=false
-    if [ -f "$DATA/a11y_apps.txt" ] && grep -qiE 'browser|chrome|firefox|sbrowser|quark|ucmobile|kiwi|vivaldi|duckduckgo|ecosia|yandex|sogou' "$DATA/a11y_apps.txt" 2>/dev/null; then
-        diag_a11y_browser=true
-    fi
-    diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r')
     wpid_now=$(watchdog_pid)
     restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
     case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"splash_tree":"%s","a11y_clean":%s,"a11y_speed":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree":"%s","browser_windows":"%s"}\n' \
+    a11y_clean_now=$(cfg_bool a11y_clean 0)
+    a11y_speed_now=$(cfg_enum a11y_speed 2 0 1 2)
+    a11y_has_browser_now=$(a11y_apps_has_browser)
+    # v3.33 修订：诊断补浏览器节点树/多窗口落盘摘要（browser_tree.txt /
+    # browser_windows.txt 由小应用落盘），页面与诊断导出可见
+    diag_browser_listed=false
+    if [ -f "$DATA/a11y_apps.txt" ] && grep -qiE 'browser|chrome|firefox|sbrowser|quark|ucmobile|kiwi|vivaldi|duckduckgo|ecosia|yandex|sogou' "$DATA/a11y_apps.txt" 2>/dev/null; then
+        diag_browser_listed=true
+    fi
+    diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r')
+    diag_browser_tree_ok=false; [ -f "$FLOAT_DIR/browser_tree.txt" ] && diag_browser_tree_ok=true
+    diag_browser_windows_ok=false; [ -f "$FLOAT_DIR/browser_windows.txt" ] && diag_browser_windows_ok=true
+    # v3.34 诊断折进：被拦域名 Top8（流量日志开着时按最近 256KB 日志统计，
+    # 日志关着时用引擎 runtime.state 的 top5）与漏网候选（日志里 ALLOW 过、
+    # 但域名带广告特征又不在自定义黑白名单的域名，最多 8 个）。
+    # 纯本地统计，不外传；上传问题时下面会剥离这两个字段。
+    diag_block_top=""; diag_leak=""
+    if [ -f "$DATA/dns.log" ] && [ "$(cfg_bool log 0)" = "1" ]; then
+        diag_block_top=$(tail -c 262144 "$DATA/dns.log" 2>/dev/null | awk '
+            $2=="BLOCK" && $1 ~ /^[0-9]+$/ {
+                d=tolower($3); sub(/\.$/,"",d)
+                if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) next
+                c[d]++
+            }
+            END { n=0; for (d in c) { n++; dd[n]=d; cc[n]=c[d] }
+                  for (i=1;i<=n;i++) for (j=i+1;j<=n;j++)
+                    if (cc[j]>cc[i] || (cc[j]==cc[i] && dd[j]<dd[i])) {
+                      t=dd[i]; dd[i]=dd[j]; dd[j]=t; t=cc[i]; cc[i]=cc[j]; cc[j]=t }
+                  out=""; for (i=1;i<=n && i<=8;i++) out=out (i>1?",":"") dd[i] ":" cc[i]
+                  print out }')
+        leak_cr="$DATA/custom_rules.txt"; [ -f "$leak_cr" ] || leak_cr="/dev/null"
+        diag_leak=$(tail -c 262144 "$DATA/dns.log" 2>/dev/null | awk '
+            FILENAME==ARGV[1] {
+                line=tolower($0); sub(/^[[:space:]]+/,"",line)
+                if (line ~ /^@@/) { d=line; sub(/^@@(\|\|)?/,"",d); sub(/\^.*$/,"",d); sub(/\$.*$/,"",d); white[d]=1 }
+                else if (line ~ /^(\|\|)?[a-z0-9]/) { d=line; sub(/^\|\|/,"",d); sub(/\^.*$/,"",d); sub(/\$.*$/,"",d); sub(/[[:space:]].*$/,"",d); black[d]=1 }
+                next
+            }
+            $2=="ALLOW" && $1 ~ /^[0-9]+$/ {
+                d=tolower($3); sub(/\.$/,"",d)
+                if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) next
+                s=d; skip=0
+                while (1) {
+                    if ((s in white) || (s in black)) { skip=1; break }
+                    pos=index(s,"."); if (!pos) break; s=substr(s,pos+1)
+                }
+                if (skip) next
+                if (d ~ /(snssdk|zijieapi|pangolin|anythink|topon|sigmob|mintegral|gromore|oceanengine|ksad|mobads|umeng|tanx|alimama|mmstat|cnzz|talkingdata|growingio|sensorsdata|doubleclick|googlesyndication|googleadservices|admob|applovin|unityads|vungle|chartboost|pangle|reklam|adcolony|inmobi|mtgglobals|dsp|ssp|rtb)/ || d ~ /(^|[.-])(ad|ads|adx|adservice|adlog|adstat|adcdn|adimg|adpush|adclick|adview|adsdk|adnetwork|track|tracking|analytics|gdt|promo|banner|splash|cpro|eclick)([.-]|$)/) {
+                    c[d]++
+                }
+            }
+            END { n=0; for (d in c) { n++; dd[n]=d; cc[n]=c[d] }
+                  for (i=1;i<=n;i++) for (j=i+1;j<=n;j++)
+                    if (cc[j]>cc[i] || (cc[j]==cc[i] && dd[j]<dd[i])) {
+                      t=dd[i]; dd[i]=dd[j]; dd[j]=t; t=cc[i]; cc[i]=cc[j]; cc[j]=t }
+                  out=""; for (i=1;i<=n && i<=8;i++) out=out (i>1?",":"") dd[i]
+                  print out }' "$leak_cr" -)
+    fi
+    [ -n "$diag_block_top" ] || diag_block_top=$(grep -E '^top=' "$DATA/runtime.state" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | cut -c1-600)
+    if [ "$(cfg_bool log 0)" != "1" ]; then diag_leak=""; fi
+    diag_a11y_backoff=0
+    if [ -f "$DATA/.a11y_backoff" ]; then
+        bo_now=$(grep -E '^lvl=' "$DATA/.a11y_backoff" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \r')
+        case "$bo_now" in ''|*[!0-9]*) ;; *) diag_a11y_backoff="$bo_now" ;; esac
+    fi
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"block_top":"%s","leak_candidates":"%s"}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2264,16 +2407,18 @@ cmd_diag() {
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
         "$(tail_b64 "$DATA/meta.log")" \
-        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')" \
         "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)" \
         "$adclean_vc" "$adclean_want" "$(a11y_running)" \
+        "$a11y_clean_now" "$a11y_speed_now" "$a11y_has_browser_now" \
+        "$diag_browser_listed" "$(json_escape "$diag_browser_scan")" \
+        "$diag_browser_tree_ok" "$diag_browser_windows_ok" \
         "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
-        "$diag_a11y_clean" "$diag_a11y_speed" "$diag_a11y_browser" \
-        "$(json_escape "$diag_browser_scan")" \
         "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
-        "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')"
+        "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')" \
+        "$diag_a11y_backoff" "$diag_block_top" "$diag_leak"
 }
 
 cmd_upload_issue() {
@@ -2285,7 +2430,8 @@ cmd_upload_issue() {
     case "$desc_b64" in *[!A-Za-z0-9+/=]*) desc_b64="" ;; esac
     [ "${#desc_b64}" -gt 4096 ] && desc_b64=$(printf '%s' "$desc_b64" | cut -c1-4096)
     url="${ML_ISSUE_URL:-http://121.43.61.114:8789/report}"
-    diag_json=$(cmd_diag)
+    # v3.34：新增的被拦 Top / 漏网候选按脱敏约定不上传（剥掉字段）
+    diag_json=$(cmd_diag | sed 's/,"block_top":"[^"]*"//; s/,"leak_candidates":"[^"]*"//')
     self_json=$(ML_SELFCHECK_WAIT=0 cmd_selfcheck)
     payload=$(printf '{"app":"mylove-adblock","ts":%s,"desc_b64":"%s","diag":%s,"selfcheck":%s}' \
         "$(date +%s)" "$desc_b64" "$diag_json" "$self_json")
@@ -2484,7 +2630,14 @@ case "$1" in
         updated=$(stats_get updated "$(profile_get)")
         now="${ML_NOW:-$(date +%s)}"
         case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
-        if [ "$updated" -gt 0 ] && [ $((now - updated)) -lt 86400 ]; then
+        # v3.34：自动同步间隔 24h → 12h（43200 秒）；网络条件不新增硬编码，
+        # 直接沿用页面"自动更新网络"配置(update_network: wifi/mobile/both)
+        # ——即上方 update_network_allowed 判定；不满足跳过不记完成，
+        # 连回允许的网络后下一轮（≤5 分钟）自动补上；手动同步不受限。
+        sync_interval="${ML_SYNC_INTERVAL:-43200}"
+        case "$sync_interval" in ''|*[!0-9]*) sync_interval=43200 ;; esac
+        [ "$sync_interval" -lt 3600 ] && sync_interval=3600
+        if [ "$updated" -gt 0 ] && [ $((now - updated)) -lt "$sync_interval" ]; then
             echo '{"ok":true,"skipped":"recent"}'; exit 0
         fi
         cmd_sync auto
@@ -2598,14 +2751,14 @@ case "$1" in
         ensure_defaults
         a11y_autoblock_process
         clicks_b64=""; auto_b64=""
-        [ -f "$FLOAT_DIR/a11y_clicks.txt" ] && clicks_b64=$(tail -c 16384 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')
+        [ -f "$FLOAT_DIR/a11y_clicks.txt" ] && clicks_b64=$(tail -c 32768 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')
         [ -f "$DATA/a11y_autoblock.txt" ] && auto_b64=$(tail -c 4096 "$DATA/a11y_autoblock.txt" 2>/dev/null | base64 | tr -d '\n')
         printf '{"ok":true,"clicks":"%s","autoblock":"%s"}\n' "$clicks_b64" "$auto_b64"
         ;;
     a11y-auto-unblock) cmd_a11y_auto_unblock "$2" ;;
     set-a11y-speed)
         case "$2" in 0|1|2)
-            ensure_defaults; cfg_set a11y_speed "$2"
+            ensure_defaults; cfg_set a11y_speed "$2"; rm -f "$DATA/.a11y_backoff"
             command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$2" >/dev/null 2>&1
             echo '{"ok":true}' ;;
         *) echo '{"ok":false,"error":"速度档只能是 0/1/2"}'; exit 1 ;;
@@ -2635,7 +2788,7 @@ case "$1" in
         ;;
     set-a11y)
         case "$2" in
-            1) ensure_defaults; cfg_set a11y_clean 1
+            1) ensure_defaults; cfg_set a11y_clean 1; rm -f "$DATA/.a11y_backoff"
                if [ "$(cfg_bool log 0)" != "1" ]; then cfg_set log 1; cfg_set log_since "$(date +%s)"; reload_engine_only >/dev/null 2>&1; fi
                command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_clean 1 >/dev/null 2>&1
                command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$(cfg_enum a11y_speed 2 0 1 2)" >/dev/null 2>&1
@@ -2644,7 +2797,7 @@ case "$1" in
                else : > "$FLOAT_DIR/a11y_apps.txt" 2>/dev/null; chmod 666 "$FLOAT_DIR/a11y_apps.txt" 2>/dev/null; fi
                if a11y_enable; then echo '{"ok":true}'
                else echo '{"ok":true,"saved":true,"warning":"已保存，但广告清理没能启用（小应用安装或系统无障碍名单写入失败）；可到系统设置→无障碍里手动打开「My Love 广告清理」"}'; fi ;;
-            0) ensure_defaults; cfg_set a11y_clean 0
+            0) ensure_defaults; cfg_set a11y_clean 0; rm -f "$DATA/.a11y_backoff"
                command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_clean 0 >/dev/null 2>&1
                a11y_disable
                echo '{"ok":true}' ;;
@@ -2902,7 +3055,7 @@ case "$1" in
         tmp="$DATA/sources.tmp.$$"
         decode_limited "$2" "$tmp"; rc=$?
         if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大（上限96KB）或解码失败"}'; exit 1; fi
-        bad=$(grep -vE '^([[:space:]]*#.*|[[:space:]]*|[A-Za-z0-9_-]+\|https?://[^|[:space:]]+\|(manifest|manifest-light|raw|raw-full))$' "$tmp" | grep -c .)
+        bad=$(grep -vE '^([[:space:]]*#.*|[[:space:]]*|[A-Za-z0-9_-]+\|https?://[^|[:space:]]+\|(manifest|manifest-light|raw|raw-full|full-extra))$' "$tmp" | grep -c .)
         if [ "$bad" != "0" ]; then rm -f "$tmp"; printf '{"ok":false,"error":"有 %s 行格式错误，未保存"}\n' "$bad"; exit 1; fi
         mv -f "$tmp" "$DATA/sources.conf"
         echo '{"ok":true}'

@@ -195,11 +195,13 @@ fi
 # v1.6：不再开机预热 app_process 图标缓存。官方 API 主路已真机
 # 验证通（459 包），辅助程序断言崩溃 rc=134，自动跑只耗电刷日志。
 # 兜底代码保留，ML_META_AUTOGEN=1 或手动 gen-apps-meta 才生成。
-# 自动同步全量规则：后台低频复查（每 6 小时），不阻塞开机；
-# 网络模式（仅WiFi/仅流量/WiFi+流量）与24小时间隔在 ctl sync-auto
-# 内判断，跳过不算完成、连 WiFi 后下轮自动补上；模块禁用/卸载即停。
+# 自动同步全量规则：后台低频复查（间隔 12 小时，v3.34 起；原 24 小时），
+# 不阻塞开机；网络条件直接沿用"自动更新网络"(update_network：仅WiFi/
+# 仅移动/不限) 与 12 小时间隔，都在 ctl sync-auto 内判断，跳过不算完成、
+# 连回允许的网络后下轮（≤5 分钟）自动补上；手动同步不受这两项限制；
+# 模块禁用/卸载即停。
 # 后台同步循环记 pid（带启动时刻）：重复执行 service 不叠加，
-# 卸载时按 pid 身份核对后清理，不残留每 6 小时唤醒（P2）。
+# 卸载时按 pid 身份核对后清理，不残留后台唤醒（P2）。
 sync_loop_alive=0
 if [ -f "$DATA/.sync_loop.pid" ]; then
     read -r sl_pid sl_ts sl_ps < "$DATA/.sync_loop.pid" 2>/dev/null
@@ -225,6 +227,9 @@ else
               # v3.10 每 5 分钟存活检查（只 kill -0，省电）：引擎被
               # 外部杀掉 5 分钟内自动拉起，不再永久躺平放行广告
               sh "$MODDIR/ctl.sh" watchdog-check >/dev/null 2>&1
+              # v3.34：每 5 分钟做一次自动同步判定（12h 间隔与 update_network
+              # 网络条件由 ctl 判；不满足即跳过不记完成，连回允许网络补更）
+              sh "$MODDIR/ctl.sh" sync-auto >/dev/null 2>&1
               [ $((n % 12)) -eq 0 ] && sh "$MODDIR/ctl.sh" housekeeping >/dev/null 2>&1
               [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && break 2
               [ -f "$DATA/.sync_loop.stop" ] && break 2
@@ -235,6 +240,6 @@ else
     ' sh "$MODDIR" "$DATA" ) >/dev/null 2>&1 </dev/null &
     printf '%s %s %s\n' "$!" "$(date +%s)" "$(proc_start $!)" > "$DATA/.sync_loop.pid" 2>/dev/null
     rm -f "$DATA/.sync_loop.stop"
-    slog "后台同步循环已启动（pid $!，每 6 小时复查）"
+    slog "后台同步循环已启动（pid $!，12 小时间隔，每 5 分钟判定）"
 fi
 exit 0

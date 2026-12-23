@@ -338,7 +338,7 @@ write_sync_status() { # degraded reason：按档位分文件防串档（v3.7）
             mv -f "$_sf.tmp.$$" "$_sf" 2>/dev/null
     done
 }
-# NOCHANGE 时刷新检查时间：自动同步按 stats.updated 判 24h 间隔，
+# NOCHANGE 时刷新检查时间：自动同步按 stats.updated 判 12h 间隔（原 24h），
 # 不刷新会每 6 小时重复拉清单（P2）。
 refresh_checked() {
     now_ts=$(date +%s)
@@ -370,10 +370,95 @@ emit_nochange() {
     exit 0
 }
 
+# v3.34 公共补充源净化（纯文本白名单解析，绝不执行内容）：
+# 只接受三种行：hosts 行(0.0.0.0/127.0.0.1/:: + 域名)、||域名^[($important)]、
+# 纯域名行。注释/白名单(@@)/带其他修饰符的规则跳过；域名必须是合法
+# 多层域名（字母数字连字符，TLD 纯字母≥2 或 xn--，总长≤253、标签≤63），
+# 命中保护域名（大厂常用主域及其子域）直接丢弃；通配符/路径/单标签全丢。
+# 统计写到 $3（statf）；函数返回 1 表示整源拒绝（含 HTML/脚本/二进制，
+# 或格式混杂 malformed>valid*30%、有效为 0）。
+sanitize_extra() { # src out statf maxlines
+    src="$1"; out="$2"; statf="$3"; maxl="$4"
+    [ -s "$src" ] || { echo "written=0 rejected=empty" > "$statf"; return 1; }
+    if head -c 4096 "$src" 2>/dev/null | grep -qiE '<script|<html|<!doctype|<body|<div|<iframe|<\?php|"rules_file"|"sha256"'; then
+        echo "written=0 rejected=html" > "$statf"; return 1
+    fi
+    ctl=$(head -c 8192 "$src" 2>/dev/null | od -An -v -tu1 2>/dev/null | awk '{for(i=1;i<=NF;i++){v=$i+0; if(v<9 || (v>13 && v<32)) c++}} END{print c+0}')
+    case "$ctl" in ''|*[!0-9]*) ctl=0 ;; esac
+    if [ "$ctl" -gt 8 ]; then echo "written=0 rejected=binary" > "$statf"; return 1; fi
+    if ! awk -v maxl="$maxl" -v prot="$EXTRA_PROTECTED" -v out="$out" -v statf="$statf" '
+function prot_hit(d,   s, p) {
+    s=d
+    while (1) {
+        if (s in prot_set) return 1
+        p=index(s,"."); if (!p) return 0
+        s=substr(s,p+1)
+    }
+}
+BEGIN { st_close=""; n=split(prot, pa, ","); for (i=1;i<=n;i++) prot_set[pa[i]]=1 }
+{
+    line=$0; sub(/\r$/,"",line); sub(/^[ \t]+/,"",line); sub(/[ \t]+$/,"",line)
+    if (line=="") next
+    c=substr(line,1,1)
+    if (c=="#" || c=="!" || c=="[" || c==";") { comment++; next }
+    low=tolower(line)
+    if (substr(low,1,2)=="@@") { modskip++; next }
+    d=""
+    if (low ~ /^(0\.0\.0\.0|127\.0\.0\.1|::)[ \t]/) {
+        rest=low; sub(/^(0\.0\.0\.0|127\.0\.0\.1|::)[ \t]+/,"",rest); sub(/[ \t].*$/,"",rest); d=rest
+    } else if (substr(low,1,2)=="||") {
+        d=low; sub(/^\|\|/,"",d); sub(/\$.*$/,"",d); sub(/\^.*$/,"",d)
+        if (d !~ /^[a-z0-9.-]+\.[a-z0-9-]+$/) { modskip++; next }
+    } else if (low ~ /^[a-z0-9.-]+\.[a-z]/) {
+        d=low
+    } else { malformed++; next }
+    sub(/\.+$/,"",d)
+    if (d=="") { malformed++; next }
+    if (length(d) > 253) { bad++; next }
+    if (d !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/) { bad++; next }
+    nl=split(d,labs,".")
+    if (nl < 2) { bad++; next }
+    tld=labs[nl]
+    if (length(tld) < 2) { bad++; next }
+    if (tld !~ /^[a-z]+$/ && tld !~ /^xn--/) { bad++; next }
+    ok=1
+    for (k=1;k<=nl;k++) if (length(labs[k])>63) { ok=0; break }
+    if (!ok) { bad++; next }
+    if (prot_hit(d)) { protskip++; next }
+    if (d in seen) { dup++; next }
+    seen[d]=1
+    if (written >= maxl) { over++; next }
+    written++; print d > out
+}
+END {
+    s=sprintf("written=%d valid=%d bad=%d malformed=%d modskip=%d protskip=%d dup=%d over=%d comment=%d", \
+        written+0, written+over+0, bad+0, malformed+0, modskip+0, protskip+0, dup+0, over+0, comment+0)
+    if (statf != "") print s > statf
+    else print s
+}
+    ' "$src" 2>/dev/null; then
+        echo "written=0 rejected=awk-error" > "$statf"; return 1
+    fi
+    st=$(cat "$statf" 2>/dev/null)
+    w=$(printf '%s' "$st" | sed -n 's/.*written=\([0-9]*\).*/\1/p'); case "$w" in ''|*[!0-9]*) w=0 ;; esac
+    val=$(printf '%s' "$st" | sed -n 's/.*valid=\([0-9]*\).*/\1/p'); case "$val" in ''|*[!0-9]*) val=0 ;; esac
+    mal=$(printf '%s' "$st" | sed -n 's/.*malformed=\([0-9]*\).*/\1/p'); case "$mal" in ''|*[!0-9]*) mal=0 ;; esac
+    if [ "$val" -le 0 ]; then echo "written=0 rejected=no-valid-lines" > "$statf"; return 1; fi
+    if [ "$mal" -gt 0 ] && [ $((mal * 100)) -gt $((val * 30)) ]; then
+        echo "written=0 rejected=mixed-format" > "$statf"; return 1
+    fi
+    return 0
+}
+
 CACHE_DIR="$DATA/manifest_cache"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 PACKAGE_BYTES=0
 UNSIGNED_SOURCES=0
+# v3.34 full-extra：单源字节上限 8MB、单源最多 12 万条、全部补充源合计
+# 最多 25 万条（按 sources.conf 里的顺序优先截断）。
+EXTRA_OK=0; EXTRA_FAILED=0; EXTRA_RULES=0
+EXTRA_BYTES_MAX=8388608; EXTRA_SRC_MAX=120000; EXTRA_TOTAL_MAX=250000
+EXTRA_PROTECTED="qq.com,weixin.qq.com,wechat.com,tenpay.com,alipay.com,alipayobjects.com,taobao.com,tmall.com,alibaba.com,alicdn.com,aliyun.com,aliyuncs.com,baidu.com,bdstatic.com,bilibili.com,hdslb.com,douyin.com,douyincdn.com,bytedance.com,byteimg.com,pstatp.com,ixigua.com,kuaishou.com,jd.com,360buyimg.com,pinduoduo.com,yangkeduo.com,meituan.com,dianping.com,ele.me,didi.com,amap.com,weibo.com,sina.com.cn,weibo.cn,163.com,126.com,sohu.com,zhihu.com,douban.com,xiaohongshu.com,xhscdn.com,github.com,githubusercontent.com,google.com,googleapis.com,gstatic.com,youtube.com,apple.com,icloud.com,microsoft.com,live.com,office.com,xiaomi.com,mi.com,huawei.com,honor.com,samsung.com,oppo.com,vivo.com,oneplus.com,amazon.com,netflix.com,spotify.com,whatsapp.com,telegram.org,t.me,twitter.com,x.com,facebook.com,instagram.com,wikipedia.org,cloudflare.com,cloudflare-dns.com,akamai.net,fastly.net,jsdelivr.net,unpkg.com,bootcdn.com,staticfile.org,12306.cn,icbc.com.cn,ccb.com,abchina.com,boc.cn,cmbchina.com,unionpay.com,95516.com,dns.alidns.com,doh.pub,chinamobile.com,10086.cn,chinaunicom.com,189.cn,chinatelecom.com.cn"
 # try_manifest NAME URL：清单源下载+验签+缓存。
 # 返回 0=已下载新规则入缓存，2=无变化用缓存，1=失败。
 # 结果经 TM_* 全局变量带回（cache 路径/sha/计数/版本）。
@@ -592,6 +677,46 @@ if [ "$manifest_ok" -eq 0 ] && [ "$PROFILE" = "full" ]; then
         fi
     done < "$DATA/sources.conf"
 fi
+# 2.5) v3.34 全量档公共补充源（full-extra）：只在全量档且云清单源全部
+#      失败（回退）时下载；逐源净化，只把纯域名黑名单并入合并输入，
+#      绝不并入白名单；失败只记警告（计入 extra_failed，不触发缩水拒绝）。
+if [ "$manifest_ok" -eq 0 ] && [ "$PROFILE" = "full" ]; then
+    extra_seen=0
+    while IFS='|' read -r name url type || [ -n "$name" ]; do
+        name=$(printf '%s' "$name" | tr -d '\r'); url=$(printf '%s' "$url" | tr -d '\r')
+        type=$(printf '%s' "$type" | tr -d '\r')
+        case "$name" in ''|'#'*) continue ;; esac
+        [ "$type" = "full-extra" ] || continue
+        [ "$EXTRA_RULES" -ge "$EXTRA_TOTAL_MAX" ] && continue
+        extra_seen=$((extra_seen + 1))
+        [ "$extra_seen" -gt 16 ] && continue
+        rem_lines=$((EXTRA_TOTAL_MAX - EXTRA_RULES))
+        maxl="$EXTRA_SRC_MAX"; [ "$rem_lines" -lt "$maxl" ] && maxl="$rem_lines"
+        if ! download "$url" "$TMPDIR_U/extra_raw.txt" "$EXTRA_BYTES_MAX" 45; then
+            EXTRA_FAILED=$((EXTRA_FAILED + 1))
+            echo "update: 公共补充源下载失败 ($name)" >&2
+            continue
+        fi
+        if ! sanitize_extra "$TMPDIR_U/extra_raw.txt" "$TMPDIR_U/extra_$extra_seen.txt" "$TMPDIR_U/extra.stat" "$maxl"; then
+            rs=$(sed -n 's/.*rejected=\([a-z-]*\).*/\1/p' "$TMPDIR_U/extra.stat" 2>/dev/null)
+            EXTRA_FAILED=$((EXTRA_FAILED + 1))
+            echo "update: 公共补充源被拒（${rs:-unknown}）($name)" >&2
+            continue
+        fi
+        got=$(sed -n 's/.*written=\([0-9]*\).*/\1/p' "$TMPDIR_U/extra.stat" 2>/dev/null)
+        case "$got" in ''|*[!0-9]*) got=0 ;; esac
+        if [ "$got" -le 0 ]; then
+            EXTRA_FAILED=$((EXTRA_FAILED + 1))
+            echo "update: 公共补充源无可解析域名 ($name)" >&2
+            continue
+        fi
+        EXTRA_OK=$((EXTRA_OK + 1)); EXTRA_RULES=$((EXTRA_RULES + got))
+        UNSIGNED_SOURCES=$((UNSIGNED_SOURCES + 1))
+        inputs="$inputs $TMPDIR_U/extra_$extra_seen.txt"
+        PACKAGE_BYTES=$((PACKAGE_BYTES + $(file_size "$TMPDIR_U/extra_raw.txt")))
+        echo "update: 公共补充源已净化并入 ($name)：$got 条"
+    done < "$DATA/sources.conf"
+fi
 if [ -z "$inputs" ]; then
     echo "update: 所有规则源失败，保留旧规则" >&2
     write_sync_status 1 "all-sources-failed"
@@ -640,7 +765,8 @@ if [ "$manifest_ok" -eq 0 ]; then
         exit 1
     fi
     degraded=1; degraded_reason="raw-fallback"
-    echo "DEGRADED raw-fallback：清单源不可达，本次为未签名回退规则" >&2
+    [ "$EXTRA_OK" -gt 0 ] && degraded_reason="raw-fallback+extra"
+    echo "DEGRADED ${degraded_reason}：清单源不可达，本次为未签名回退规则（补充源 ${EXTRA_OK} 个/${EXTRA_RULES} 条）" >&2
 fi
 if { [ "$raw_failed" -gt 0 ] || [ "$manifest_failed" -gt 0 ]; } && [ "$old_black" -gt 0 ] && [ $((merged_black * 100)) -lt $((old_black * 90)) ]; then
     echo "update: 规则源不全且合并 $merged_black 低于旧规则 $old_black 的90%，拒绝静默缩水" >&2
@@ -664,7 +790,7 @@ if [ "$manifest_ok" -gt 0 ] && [ "$manifest_max_black" -gt 0 ]; then
         echo "update: 合并黑名单 $merged_black 低于清单计数 $manifest_max_black 的80%，拒绝替换" >&2
         exit 1
     fi
-    if [ "$manifest_ok" -eq 1 ] && [ "$user_raw_ok" -eq 0 ]; then
+    if [ "$manifest_ok" -eq 1 ] && [ "$user_raw_ok" -eq 0 ] && [ "$EXTRA_OK" -eq 0 ]; then
         seed_black=$(count_black "$MODDIR/seed_rules.txt")
         high=$(( manifest_max_black + seed_black + (manifest_max_black + seed_black) / 10 + 100 ))
         if [ "$merged_black" -gt "$high" ]; then

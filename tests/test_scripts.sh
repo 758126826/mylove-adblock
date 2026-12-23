@@ -166,7 +166,7 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.33' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.34' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
@@ -621,7 +621,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.33' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.34' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -851,14 +851,14 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.33' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=56' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.34' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=57' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
 grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature note"
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.33/versionCode 56、签名注释、无原作者标识"
+ok "v3.34/versionCode 57、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -867,8 +867,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.33' and d['versionCode']==56, d
-assert d['zipUrl'].startswith('https://') and 'v3.33' in d['zipUrl'], d
+assert d['version']=='v3.34' and d['versionCode']==57, d
+assert d['zipUrl'].startswith('https://') and 'v3.34' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -880,7 +880,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.33 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.34 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 # v3.20 管理器内更新失败根因：zipUrl 指向 GitHub Releases，国内连不上
 # （真机连点三次失败、Release 下载次数 0）。zipUrl 必须走国内可达 CDN，
 # 且仓库内必须有对应 zip、sha256 与 update.json 一致，防指向不存在的文件。
@@ -888,13 +888,13 @@ python3 - "$ROOT/server/mylove-hosts/update.json" "$ROOT" <<'PYEOF' || fail "zip
 import json,sys,hashlib,os
 d=json.load(open(sys.argv[1])); root=sys.argv[2]
 assert 'github.com' not in d['zipUrl'] and 'githubusercontent.com' not in d['zipUrl'], d['zipUrl']
-assert d['zipUrl'].startswith('https://testingcf.jsdelivr.net/gh/758126826/mylove-adblock@v3.33/'), d['zipUrl']
-local=os.path.join(root,'server/mylove-hosts/mylove-adblock-v3.33.zip')
+assert d['zipUrl'].startswith('https://testingcf.jsdelivr.net/gh/758126826/mylove-adblock@v3.34/'), d['zipUrl']
+local=os.path.join(root,'server/mylove-hosts/mylove-adblock-v3.34.zip')
 assert os.path.isfile(local), local
 h=hashlib.sha256(open(local,'rb').read()).hexdigest()
 assert h==d['sha256'], (h,d['sha256'])
 PYEOF
-ok "v3.33 zipUrl 走国内 CDN 且仓库 zip 与 sha256 一致"
+ok "v3.34 zipUrl 走国内 CDN 且仓库 zip 与 sha256 一致"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -977,7 +977,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.33' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
+pycheck "$out" "d['ok']==True and d['version']=='v3.34' and d['autostart']==1 and 'service_log' in d and 'engine_log' in d and 'meta_log' in d and d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d and 'last_exit' in d"
 ok "diag 诊断命令（日志尾部/自启/meta 状态）"
 
 # ---- v1.7 无看护：引擎死亡不自动拉起（Young 拒绝 respawn 耗电） ----
@@ -1704,7 +1704,7 @@ if grep -q '&& skipNodes.isEmpty()' "$ROOT/src/adclean/java/com/mylove/adclean/A
 grep -q '关闭网页弹窗' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean isClose variants v3.24"
 grep -q 'isClose(text) || isClose(desc)' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean isClose text+desc v3.24"
 grep -q 'webIconMaxPx' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean web icon dp v3.24"
-grep -q 'flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean flags unchanged v3.24"
+for _f in flagReportViewIds flagRetrieveInteractiveWindows flagIncludeNotImportantViews; do grep -q "$_f" "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean flags unchanged v3.24"; done
 if [ -x "$ROOT/tools/android-14/aapt2" ]; then
   "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file res/xml/adclean_config.xml 2>/dev/null | grep -q 'canPerformGestures.*=true' || fail "adclean apk gestures in apk v3.24"
   "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file AndroidManifest.xml 2>/dev/null | grep -q 'versionCode.*=333' || fail "adclean apk vc in apk v3.24"
@@ -1942,11 +1942,11 @@ ok "v3.30 浏览器判定分层放宽/内容区可信度/验证记记录/拉黑6
 
 # v3.31 诊断补全/isClose包含/打分/签名验证/窗口校验/补扫列表
 grep -q 'browser_tree.txt' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "browser tree dump v3.31"
-grep -q 'webIconScore' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web icon score v3.31"
+grep -q 'scoreWebCandidate' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web icon score v3.31"
 grep -q 'nodeSignature' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "node signature v3.31"
-grep -q '尝试未生效网页弹窗' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web close fail record v3.31"
+grep -q '关闭网页弹窗未生效' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web close fail record v3.31"
 grep -q '关闭网页弹窗' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web close action name v3.31"
-grep -q '关闭应用浮层' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "app float action name v3.31"
+grep -q '应用内浮层叉' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "app float action name v3.31"
 grep -q 'pendingRescans' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "pending rescans list v3.31"
 python3 - "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" "$ROOT/module/webroot/index.html" "$ROOT/module/ctl.sh" <<'PYEOF' || fail "v3.31 diag/isclose checks"
 import sys
@@ -1954,36 +1954,47 @@ java=open(sys.argv[1]).read(); html=open(sys.argv[2],encoding='utf-8').read(); c
 seg=java[java.index('static boolean isClose'):]
 assert 'contains("关闭")' in seg and 'contains("close")' in seg and 'contains("dismiss")' in seg
 assert 'label.isEmpty() && isBrowser(pkg)' not in java
-assert '!ip.equals("android") && isSystemWindowPkg(ip)' in java
+assert 'android:id' in java and 'isSystemWindowPkg(ip)' in java
 assert 'slice(-20)' not in html
 assert 'replace(/^(\\d+\\s+\\S+)\\s+\\S+$/, "$1")' not in html
 assert 'a11y_browser_listed' in ctl and 'browser_tree' in ctl and 'browser_scan' in ctl
 assert '关闭网页弹窗|关闭应用浮层' in ctl
 PYEOF
-grep -q 'webCloseMemory' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web close memory v3.31"
-grep -q 'sc += 25' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web close memory score v3.31"
+grep -q 'webClosePosMem' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web close memory v3.31"
+grep -q 'return 25' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "web close memory score v3.31"
 grep -q 'root.refresh()' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "scan refresh v3.31"
 ok "v3.31 诊断补全包名不限条/动作拆分/失败记录/浏览器采样/isClose包含/打分候选/签名验证/框架id不计系统/补扫统一取消/位置记忆加分/扫前refresh"
 
 # v3.32 增强网页无障碍标志 + 点击记录去重
 if grep -q 'flagRequestEnhancedWebAccessibility' "$ROOT/src/adclean/res/xml/adclean_config.xml"; then fail "enhanced flag deprecated removed v3.32"; fi
-grep -q 'lastRecordKey' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "recordClick dedupe v3.32"
+grep -q 'CLICK_DEDUP_MS' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "recordClick dedupe v3.32"
 "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file res/xml/adclean_config.xml 2>/dev/null | grep -qi 'accessibilityFlags.*0x00000052' || fail "adclean flags 0x52 in apk v3.32"
-grep -q 'dumpAllWindows' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "all windows dump v3.32"
+grep -q 'browser_windows.txt' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "all windows dump v3.32"
 grep -q 'browser_windows.txt' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "browser windows file v3.32"
 grep -q 'browser_windows' "$ROOT/module/ctl.sh" || fail "diag browser_windows v3.32"
-grep -q 'scanCap' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "browser multi-window scan v3.32"
+grep -q 'getWindows()' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "browser multi-window scan v3.32"
 grep -q 'source/adclean/res/xml/adclean_config.xml' "$ROOT/pack.sh" || fail "adclean source tree in pack v3.32"
 ok "v3.32 标志恢复0x52/多窗口诊断独立文件/别窗直接扫/源码树进包/点击记录去重"
 # v3.33 浏览器限制条件（遮罩证据/精确匹配/四角小叉/只点一次/冷却/拉黑60秒）
-for pat in isExactWebClose isSingleWebX inWebCorner isWebXShape webMaskEvidence overlayAncestor webCandidateShapeOk overlayStillPresent browserContentMs lastWebCloseAttemptMs; do
+for pat in isCloseStrictWord webClickMaskStillPresent browserContentChangedMs WEB_MASK_MIN_AREA_PCT WEB_SMALL_MAX_PX BROWSER_CONTENT_COOLDOWN_MS WEB_BAD_SIG_TTL_MS; do
   grep -q "$pat" "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 browser guard $pat"
 done
-grep -q 'now - browserContentMs < 1500' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 cooldown 1.5s"
-grep -q 'now - webCloseBadMs < 60000' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 blacklist 60s"
-grep -q 'w <= 72' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 x side 72px"
-grep -q 'overlayArea \* 5 >= rootArea \* 2' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 overlay 40%"
+grep -q 'BROWSER_CONTENT_COOLDOWN_MS = 1500L' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 cooldown 1.5s"
+grep -q 'WEB_BAD_SIG_TTL_MS = 60000L' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 blacklist 60s"
+grep -q 'WEB_SMALL_MAX_PX = 72' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 x side 72px"
+grep -q 'WEB_MASK_MIN_AREA_PCT = 40' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "v3.33 overlay 40%"
 ok "v3.33 浏览器限制条件：遮罩证据40%/精确匹配/四角72px小叉/只点一次/冷却1.5秒/失败拉黑60秒"
+
+# v3.34 同步12h/扫描退避/诊断统计/全量补充源
+grep -q '43200' "$ROOT/module/ctl.sh" || fail "sync 12h v3.34"
+grep -q 'a11y_scan_backoff' "$ROOT/module/ctl.sh" || fail "a11y backoff v3.34"
+grep -q 'block_top' "$ROOT/module/ctl.sh" || fail "diag block_top v3.34"
+grep -q 'leak_candidates' "$ROOT/module/ctl.sh" || fail "diag leak v3.34"
+grep -q 'full-extra' "$ROOT/module/sources.conf" || fail "full-extra sources v3.34"
+grep -q 'sanitize_extra' "$ROOT/module/update_rules.sh" || fail "sanitize extra v3.34"
+grep -q '关闭网页弹窗|关闭应用浮层' "$ROOT/module/ctl.sh" || fail "autoblock web close v3.34"
+if grep -q 'slice(-20)' "$ROOT/module/webroot/index.html"; then fail "click records unlimited v3.34"; fi
+ok "v3.34 同步12小时/扫描退避省电/诊断被拦Top与漏网候选/全量补充源净化/自动判定认网页弹窗/记录不限条"
 
 kill $HTTP_PID 2>/dev/null
 echo "ALL $pass SCRIPT CHECKS PASSED"

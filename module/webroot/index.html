@@ -1192,7 +1192,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         只添加可信源，优先 https。</b></p>
       <div class="setrow"><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5a7 7 0 0 1 12-4.6"/><path d="M19 11.5a7 7 0 0 1-12 4.6"/><path d="M17.5 3v5h-5"/><path d="M6.5 21v-5h5"/></svg></span>
         <div class="grow"><div class="t">自动更新网络</div>
-        <div class="d">自动更新在所选网络下按当前档位进行；手动点同步不受限。先拉几百字节清单比对，无变化不下载（轻量包约 0.2MB，全量包约 3.1MB）。</div></div>
+        <div class="d">后台自动更新每 12 小时判定一次（分钟级检测网络，满足条件即补更），网络条件就按这里选的来（仅 WiFi / 仅流量 / 不限）；手动点同步不受间隔和网络限制。先拉几百字节清单比对，无变化不下载（轻量包约 0.2MB，全量包约 3.1MB）。</div></div>
         <div class="pickwrap">
           <button type="button" class="pickbtn" id="btnNetMode" data-act
             aria-haspopup="true" aria-expanded="false"
@@ -1322,6 +1322,14 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <p style="margin-top:6px">点「一键上传问题」只弹出对话框填写问题；点发送时才收集诊断，并与问题说明一起上传（不含流量日志域名）。<b>如实说明：上传走未加密的 HTTP 明文</b>（暂无域名做 HTTPS），途中可能被看到；服务器会记录你的 IP 地址用于防滥用，报告保留 90 天后自动删除。不想上传可点对话框「不上传，只复制诊断」自己发。</p>
       <div class="console" id="diagView" style="margin-top:10px;user-select:text;-webkit-user-select:text"
         aria-label="诊断信息">点「刷新诊断」查看</div>
+      <div id="diagTopWrap" style="margin-top:10px;display:none">
+        <p style="margin:0 0 6px"><b>被拦最多的域名</b>（点「加白」= 觉得是误拦时放行它）</p>
+        <div id="diagTopList"></div>
+      </div>
+      <div id="diagLeakWrap" style="margin-top:10px;display:none">
+        <p style="margin:0 0 6px"><b>漏网候选</b>（最近日志里放行了、但看着像广告的域名；点「拦截」= 加进黑名单）</p>
+        <div id="diagLeakList"></div>
+      </div>
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="slate" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="#fff"/></svg></span>说明与盲区（实话）</h2>
@@ -3227,7 +3235,7 @@ if (bck) bck.onclick = async () => {
       if (!m) return l;
       const d = new Date(Number(m[1]));
       const hh = String(d.getHours()).padStart(2,"0"), mm = String(d.getMinutes()).padStart(2,"0"), ss = String(d.getSeconds()).padStart(2,"0");
-      return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」" + m[3];
+      return hh + ":" + mm + ":" + ss + " 点了「" + m[2] + "」 " + m[3];
     }).join("\n") : "");
     if (auto){
       const head = document.createElement("div");
@@ -3828,6 +3836,53 @@ $("#btnCopyLog").onclick = async (e) => {
 };
 
 /* 诊断区：官方 API 可用性 + ctl diag（自启/引擎/meta 日志） */
+/* v3.34 诊断区折进：拦截 Top（最近日志/引擎 top）与漏网候选（最近日志里
+   放行但带广告特征的域名）。字段来自 ctl diag：block_top "域名:次数,..."，
+   leak_candidates "域名,域名,..."（纯本地统计，上传问题时不上传）。 */
+function renderDiagInsights(d){
+  const tw = $("#diagTopWrap"), lw = $("#diagLeakWrap");
+  if (!tw || !lw) return;
+  let top = String((d && d.block_top) || "").split(",").filter(Boolean).map(x => {
+    const i = x.lastIndexOf(":");
+    return i > 0 ? {domain:x.slice(0,i), count:Number(x.slice(i+1)) || 0}
+                 : {domain:x, count:""};
+  }).filter(t => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(t.domain));
+  let leak = String((d && d.leak_candidates) || "").split(",").filter(Boolean)
+    .filter(x => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(x));
+  tw.style.display = top.length ? "" : "none";
+  lw.style.display = leak.length ? "" : "none";
+  $("#diagTopList").innerHTML = top.map(t =>
+    '<div class="toprow"><span class="dom">' + esc(t.domain) + '</span>' +
+    (t.count === "" ? "" : '<span class="cnt">' + fmt(t.count) + " 次</span>") +
+    '<button type="button" class="mini-white" data-diagwhite="' + esc(t.domain) +
+    '" aria-label="把 ' + esc(t.domain) + ' 加入白名单">加白</button></div>').join("");
+  $("#diagLeakList").innerHTML = leak.map(x =>
+    '<div class="toprow"><span class="dom">' + esc(x) + '</span>' +
+    '<button type="button" class="mini-white" data-diagblock="' + esc(x) +
+    '" aria-label="把 ' + esc(x) + ' 加入黑名单">拦截</button></div>').join("");
+  document.querySelectorAll("[data-diagwhite]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "加白中…";
+    await loadCustom();
+    const line = "@@" + b.dataset.diagwhite + "$important";
+    if (customLines.some(x => customKey(x) === customKey(line))){
+      toast("白名单里已有 " + b.dataset.diagwhite); b.textContent = "已加白"; return; }
+    customLines.push(line);
+    const r = await saveCustomLines("已加白名单并生效");
+    if (r && r.ok) b.textContent = "已加白";
+    else { b.disabled = false; b.textContent = "加白"; }
+  });
+  document.querySelectorAll("[data-diagblock]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "拦截中…";
+    await loadCustom();
+    const line = "||" + b.dataset.diagblock + "^$important";
+    if (customLines.some(x => customKey(x) === customKey(line))){
+      toast("黑名单里已有 " + b.dataset.diagblock); b.textContent = "已拦截"; return; }
+    customLines.push(line);
+    const r = await saveCustomLines("已加入黑名单并生效");
+    if (r && r.ok) b.textContent = "已拦截";
+    else { b.disabled = false; b.textContent = "拦截"; }
+  });
+}
 async function loadDiag(){
   const view = $("#diagView");
   view.textContent = "检测中…";
@@ -3855,6 +3910,7 @@ async function loadDiag(){
   }
   try {
     const d = await ctl("diag");
+    try { renderDiagInsights(d); } catch(e){}
     const dec = s => s ? unb64Loose(s) : "（空）";
     lines.push("模块版本: " + d.version + "，引擎运行: " + d.running +
       "，pid=" + d.pid + "，ready=" + d.ready);
@@ -3863,7 +3919,20 @@ async function loadDiag(){
         "，包内应装=" + d.adclean_want +
         (d.adclean_vc >= d.adclean_want && d.adclean_want > 0
           ? "（已是新版）" : "（未升级到包内版本）") +
-        "，无障碍在名单=" + d.a11y_running);
+        "，无障碍服务已启用(仅表示系统无障碍设置里服务启用，非清理开关)=" +
+        d.a11y_running +
+        "，清理开关(a11y_clean)=" + (d.a11y_clean ? "开" : "关") +
+        "，清理速度(a11y_speed)=" + d.a11y_speed +
+        "，清理名单含浏览器=" + (d.a11y_has_browser ? "是" : "否"));
+    if (d.a11y_browser_listed !== undefined)
+      lines.push("广告清理诊断: 名单含浏览器(a11y_browser_listed)=" + d.a11y_browser_listed +
+        "，上次浏览器扫描: " + (d.browser_scan || "（无）") +
+        "，browser_tree 落盘: " + (d.browser_tree_ok ? "有" : "无") +
+        "，browser_windows 落盘: " + (d.browser_windows_ok ? "有" : "无") +
+        "，无障碍扫描退避=" + (d.a11y_backoff ? "降"
+          + (Number(d.a11y_speed) - Number(d.a11y_backoff)) + "档" : "无"));
+    if (d.block_top) lines.push("被拦最多(最近日志/引擎): " + d.block_top);
+    if (d.leak_candidates) lines.push("漏网候选(最近日志允许): " + d.leak_candidates);
     lines.push("开机自启: " + (d.autostart ? "开" : "关") +
       "，关闭标记: " + (d.autostart_off_marker ? "有" : "无") +
       "，boot_completed=" + d.boot_completed);
@@ -3884,11 +3953,6 @@ async function loadDiag(){
     lines.push(dec(d.service_log));
     lines.push("--- engine.log（引擎）---");
     lines.push(dec(d.engine_log));
-    if (d.a11y_clean !== undefined)
-      lines.push("广告清理: 开关=" + d.a11y_clean +
-        "，速度档=" + d.a11y_speed +
-        "，名单含浏览器=" + d.a11y_browser_listed +
-        "，上次浏览器扫描: " + (d.browser_scan || "（无）"));
     if (d.splash_tree) {
       lines.push("--- splash_tree（启动页节点树摘要，脱敏）---");
       lines.push(dec(d.splash_tree));
@@ -3902,7 +3966,7 @@ async function loadDiag(){
       lines.push(dec(d.browser_windows));
     }
     lines.push("--- a11y_clicks（自动点跳过/关闭记录）---");
-    lines.push(dec(d.float_log) || "（无）");
+    lines.push((dec(d.float_log) || "（无）"));
   } catch(e){
     lines.push("ctl diag 失败：" + (e.message || e));
   }

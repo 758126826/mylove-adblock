@@ -1,39 +1,47 @@
 #!/bin/sh
-# 构建无障碍广告清理小应用 module/adclean.apk。
-# 需要 JDK17 + Android build-tools(aapt2/d8/zipalign/apksigner)
-# + platform android.jar。工具放 tools/（不入仓）：
-#   tools/jdk-*/  tools/android-14/  tools/platform/android-34/android.jar
-# 签名密钥在 ~/workspace/young-hosts-private/（不入仓、不进包）；
-# 丢密钥后新版 APK 装不上旧版（签名不一致），必须离线备份。
+# My Love 去广告：无障碍小应用 adclean.apk 构建脚本（v3.33）
+# 需要：JDK17 javac、android.jar(API34)、aapt2、d8、zipalign、apksigner、签名 keystore。
+# 工具路径可用环境变量覆盖：JAVA_HOME ANDROID_JAR AAPT2 D8 ZIPALIGN APKSIGNER
+# 签名：ADCLEAN_KEYSTORE / ADCLEAN_KS_PASS / ADCLEAN_KEY_ALIAS（默认同仓库发布密钥）
 set -e
-cd "$(dirname "$0")/../.."
-ROOT=$(pwd)
-JAVA_HOME="${JAVA_HOME:-$ROOT/tools/jdk-17.0.21.1+2}"
-BT="${BT:-$ROOT/tools/android-14}"
-ANDROID_JAR="${ANDROID_JAR:-$ROOT/tools/platform/android-34/android.jar}"
-KS="${ADCLEAN_KEYSTORE:-$HOME/workspace/young-hosts-private/adclean.keystore}"
-KSPW_FILE="${ADCLEAN_KEYPASS_FILE:-$HOME/workspace/young-hosts-private/adclean.keypass}"
-for f in "$JAVA_HOME/bin/javac" "$BT/aapt2" "$BT/d8" "$BT/zipalign" \
-         "$BT/apksigner" "$ANDROID_JAR" "$KS" "$KSPW_FILE"; do
-    [ -e "$f" ] || { echo "错误：缺 $f" >&2; exit 1; }
+cd "$(dirname "$0")"
+SRC="$(pwd)"
+ROOT="$(cd ../.. && pwd)"
+OUT="${OUT_DIR:-$ROOT/build/adclean}"
+MOD="${MODULE_DIR:-$ROOT/module}"
+JAVA_HOME="${JAVA_HOME:-/tmp/dl/jdk-17.0.21.1+2}"
+ANDROID_JAR="${ANDROID_JAR:-/tmp/dl/android-13/android.jar}"
+AAPT2="${AAPT2:-/tmp/dl/android-14/aapt2}"
+D8="${D8:-/tmp/dl/android-14/d8}"
+ZIPALIGN="${ZIPALIGN:-/tmp/dl/android-14/zipalign}"
+APKSIGNER="${APKSIGNER:-/tmp/dl/android-14/apksigner}"
+KS="${ADCLEAN_KEYSTORE:-/tmp/build331/adclean.keystore}"
+KSPASS="${ADCLEAN_KS_PASS:-myloveadclean}"
+ALIAS="${ADCLEAN_KEY_ALIAS:-adclean}"
+[ -x "$JAVA_HOME/bin/javac" ] || { echo "缺 javac: $JAVA_HOME" >&2; exit 1; }
+for f in "$ANDROID_JAR" "$AAPT2" "$D8" "$ZIPALIGN" "$APKSIGNER" "$KS"; do
+    [ -e "$f" ] || { echo "缺构建依赖: $f" >&2; exit 1; }
 done
-PATH="$JAVA_HOME/bin:$PATH"; export PATH
-WORK="$ROOT/build/adclean"
-rm -rf "$WORK"; mkdir -p "$WORK/res" "$WORK/classes" "$WORK/dex"
-"$BT/aapt2" compile --dir src/adclean/res -o "$WORK/res.zip"
-"$BT/aapt2" link -I "$ANDROID_JAR" --manifest src/adclean/AndroidManifest.xml \
-    -o "$WORK/unsigned.apk" "$WORK/res.zip"
+rm -rf "$OUT"
+mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/res" "$OUT/apk" "$OUT/gen"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 \
-    -bootclasspath "$ANDROID_JAR" -d "$WORK/classes" \
-    src/adclean/java/com/mylove/adclean/AdCleanService.java
-"$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$WORK/dex" \
-    "$WORK/classes/com/mylove/adclean/AdCleanService.class" \
-    "$WORK"/classes/com/mylove/adclean/AdCleanService\$*.class
-cd "$WORK/dex" && zip -q "$WORK/unsigned.apk" classes.dex && cd "$ROOT"
-"$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
-PW=$(cat "$KSPW_FILE")
-"$BT/apksigner" sign --ks "$KS" --ks-key-alias adclean \
-    --ks-pass "pass:$PW" --key-pass "pass:$PW" \
-    --out module/adclean.apk "$WORK/aligned.apk"
-"$BT/apksigner" verify module/adclean.apk
-echo "adclean.apk 构建完成：$(wc -c < module/adclean.apk) 字节"
+    -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
+    -d "$OUT/classes" java/com/mylove/adclean/AdCleanService.java
+"$AAPT2" compile --dir res -o "$OUT/res/res.zip"
+"$AAPT2" link -I "$ANDROID_JAR" \
+    --manifest AndroidManifest.xml \
+    --compile-sdk-version-code 34 --compile-sdk-version-name 14 \
+    --java "$OUT/gen" \
+    -o "$OUT/apk/base.apk" "$OUT/res/res.zip"
+"$D8" --min-api 26 --lib "$ANDROID_JAR" \
+    --output "$OUT/dex" "$OUT"/classes/com/mylove/adclean/*.class
+cp "$OUT/dex/classes.dex" "$OUT/apk/classes.dex"
+cp "$OUT/apk/base.apk" "$OUT/apk/unsigned.apk"
+( cd "$OUT/apk" && zip -q -j unsigned.apk classes.dex && "$ZIPALIGN" -f 4 unsigned.apk aligned.apk )
+"$APKSIGNER" sign --ks "$KS" --ks-pass "pass:$KSPASS" \
+    --key-pass "pass:$KSPASS" --ks-key-alias "$ALIAS" \
+    --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+    --out "$OUT/adclean.apk" "$OUT/apk/aligned.apk"
+"$APKSIGNER" verify --verbose "$OUT/adclean.apk"
+if [ -n "$MOD" ]; then cp "$OUT/adclean.apk" "$MOD/adclean.apk"; fi
+echo "adclean.apk 已生成：$OUT/adclean.apk"

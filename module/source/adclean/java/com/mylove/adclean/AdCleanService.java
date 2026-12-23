@@ -79,16 +79,12 @@ public class AdCleanService extends AccessibilityService {
         "还款", "开户", "签约", "订购", "订阅", "续费", "注销",
         "格式化", "恢复出厂", "重启", "关机", "拨打", "呼叫",
         "接听", "挂断", "录音", "拍照", "录像", "定位", "通讯录",
-        "剪贴板", "分享", "转发", "收藏", "关注", "点赞", "评论",
-        "设置", "提醒"
+        "剪贴板", "分享", "转发", "收藏", "关注", "点赞", "评论"
     };
 
     private long lastScanMs = 0;
     private String lastSig = "";
     private long lastClickMs = 0;
-    // v3.32 点击记录去重：同动作同包 100ms 内只记一条
-    private String lastRecordKey = "";
-    private long lastRecordMs = 0;
     private int clicksThisMinute = 0;
     private long minuteStartMs = 0;
     // v3.22 启动页坐标兜底防重复；v3.24 改可限速重试：
@@ -116,15 +112,37 @@ public class AdCleanService extends AccessibilityService {
     // 滑动/缩框后坐标或尺寸变了重新评估，不会滑动也不关
     private String webCloseBadSig = "";
     private long webCloseBadMs = 0;
-    // v3.31 浏览器节点树采样节流（browser_tree.txt，5 秒一帧）
+    // v3.33 点击时记录的遮罩证据：验证遮罩窗口/遮罩节点是否消失
+    private int webClickMaskWinId = -1;
+    private int webClickMaskWinLayer = Integer.MIN_VALUE;
+    private String webClickMaskNodeSig = "";
+    private boolean webClickWinWasActive = false;
+    // v3.31 浏览器弹窗叉成功位置记忆：只在 verify 确认成功后
+    // 写入，按包名+窗口类型隔离，30 分钟过期；下次同包候选
+    // 打分临近坐标加分（不直接盲按坐标，失败不污染）
+    private static final long WEB_POS_TTL_MS = 30L * 60L * 1000L;
+    private final java.util.Map<String, long[]> webClosePosMem =
+            new java.util.HashMap<>();
+    // v3.31 浏览器节点树单独节流落盘 browser_tree.txt
+    private String browserDumpSig = "";
     private long browserDumpMs = 0;
-    // v3.33 浏览器限制条件：窗口内容变化后冷却 1.5 秒再判断
-    // 网页弹窗（加载/滚动中不点）；网页叉同一轮只点一次，
-    // 点后验证遮罩消失才算成功，失败拉黑签名 60 秒
-    private String browserContentPkg = "";
-    private int browserContentWindow = -1;
-    private long browserContentMs = 0;
-    private long lastWebCloseAttemptMs = 0;
+    // v3.33 浏览器防误点（只对浏览器包名生效）：窗口内容变化后
+    // 冷却 1.5s 再判断、失败节点签名拉黑 60s、多窗口诊断落盘节流
+    private static final long BROWSER_CONTENT_COOLDOWN_MS = 1500L;
+    private static final long WEB_BAD_SIG_TTL_MS = 60000L;
+    private static final long BROWSER_WINDOWS_DUMP_MS = 5000L;
+    private static final long WEB_ROUND_MIN_GAP_MS = 350L;
+    private long browserContentChangedMs = 0;
+    private long browserWindowsDumpMs = 0;
+    private long lastWebClickMs = 0;
+    private final java.util.Map<String, Long> webBadSigMem =
+            new java.util.HashMap<>();
+    // 浏览器遮罩阈值（v3.33 第二轮：60% 放宽到 40%，独立小浮层不再漏）
+    private static final int WEB_MASK_MIN_AREA_PCT = 40;
+    private static final int WEB_SMALL_MAX_PX = 72;
+    // 屏幕坐标（相对窗口）：顶部 toolbar 下沿 221、底部导航上沿 2968
+    private static final float WEB_TOP_BAR_Y = 221f;
+    private static final float WEB_BOTTOM_BAR_Y = 2968f;
 
     // v3.17 服务存活心跳：每 2 分钟写一次时间戳，模块看护
     // 发现心跳停了（服务假死/被系统杀）会自动关开一次恢复，
@@ -394,125 +412,6 @@ public class AdCleanService extends AccessibilityService {
                 && r.centerY() >= web.top - slackPx
                 && r.centerY() <= web.bottom + slackPx;
     }
-    // v3.33 浏览器限制条件（只对浏览器生效，防误点正常网页
-    // 按钮）：关闭词精确匹配不再包含就中；单字符 x/× 与无
-    // 文字小叉只认四角区域（宽 25%、高 20%）边长不超过
-    // 72px 近方形；排除工具栏/底部导航区、可编辑与长文本；
-    // 必须有遮罩证据才点（候选在非活动窗口，或同窗存在
-    // 覆盖至少 40% 面积的大浮层），无遮罩一律不点
-    static boolean isSingleWebX(String s) {
-        if (s == null || s.isEmpty() || never(s)) return false;
-        String t = norm(s);
-        return t.equals("×") || t.equals("✕") || t.equals("✖")
-                || t.equals("╳") || t.equals("✗")
-                || t.equalsIgnoreCase("x");
-    }
-    static boolean isExactWebClose(String s) {
-        if (s == null || s.isEmpty() || s.length() > 12 || never(s))
-            return false;
-        String t = norm(s);
-        String low = t.toLowerCase();
-        return isSingleWebX(s)
-                || t.equals("关闭") || t.equals("关闭广告")
-                || t.equals("关闭弹窗") || t.equals("关闭此广告")
-                || t.equals("不再显示")
-                || low.equals("close") || low.equals("closead")
-                || low.equals("closeads") || low.equals("dismiss");
-    }
-    static boolean inWebCorner(Rect r, Rect root) {
-        if (root.width() <= 0 || root.height() <= 0) return false;
-        int cx = r.centerX(), cy = r.centerY();
-        boolean sideX = cx <= root.left + root.width() / 4
-                || cx >= root.left + root.width() * 3 / 4;
-        boolean sideY = cy <= root.top + root.height() / 5
-                || cy >= root.top + root.height() * 4 / 5;
-        return sideX && sideY;
-    }
-    static boolean isWebXShape(Rect r, Rect root) {
-        int w = r.width(), h = r.height();
-        return w > 0 && w <= 72 && h > 0 && h <= 72
-                && Math.abs(w - h) * 3 <= Math.max(w, h)
-                && inWebCorner(r, root)
-                && !inBrowserToolbarZone(r, root);
-    }
-    static boolean webMaskEvidence(boolean activeWindow,
-            long overlayArea, long rootArea) {
-        return !activeWindow
-                || (rootArea > 0 && overlayArea * 5 >= rootArea * 2);
-    }
-    // 候选祖先里找大浮层遮罩：面积至少占整窗 40%，不是
-    // 网页主体（WebView/可滚动容器）、不是浏览器自身界面、
-    // 不是可编辑容器；整窗大小的通用容器多半是页面主体，
-    // 只有带弹窗/遮罩类标识时才算浮层，防拿页面主体当遮罩
-    private Rect overlayAncestor(AccessibilityNodeInfo n, Rect root,
-            String pkg) {
-        long rootArea = (long) root.width() * root.height();
-        if (rootArea <= 0) return null;
-        AccessibilityNodeInfo cur = n;
-        for (int d = 0; d < 8 && cur != null; d++) {
-            cur = cur.getParent();
-            if (cur == null) break;
-            if (!cur.isVisibleToUser() || cur.isEditable()
-                    || cur.isScrollable()) continue;
-            CharSequence cn = cur.getClassName();
-            if (cn != null && cn.toString().contains("WebView"))
-                continue;
-            String vid = cur.getViewIdResourceName();
-            if (isBrowserChromeId(vid, pkg)) continue;
-            Rect r = new Rect(); cur.getBoundsInScreen(r);
-            long area = (long) r.width() * r.height();
-            if (!webMaskEvidence(true, area, rootArea)) continue;
-            boolean fullPage = r.width() >= root.width() * 49 / 50
-                    && r.height() >= root.height() * 49 / 50;
-            if (fullPage) {
-                String hint = ((vid == null ? "" : vid) + " "
-                        + str(cur.getText()) + " "
-                        + str(cur.getContentDescription()))
-                        .toLowerCase();
-                if (!hint.contains("mask") && !hint.contains("modal")
-                        && !hint.contains("popup")
-                        && !hint.contains("dialog")
-                        && !hint.contains("overlay")
-                        && !hint.contains("弹窗")
-                        && !hint.contains("遮罩"))
-                    continue;
-            }
-            return r;
-        }
-        return null;
-    }
-    private boolean isActiveWindow(AccessibilityNodeInfo root) {
-        try {
-            java.util.List<AccessibilityWindowInfo> wins = getWindows();
-            if (wins != null) for (AccessibilityWindowInfo w : wins)
-                if (w.getId() == root.getWindowId())
-                    return w.isActive();
-            AccessibilityNodeInfo active = getRootInActiveWindow();
-            if (active == null) return true;
-            try {
-                return active.getWindowId() == root.getWindowId();
-            } finally {
-                try { active.recycle(); } catch (Throwable ignored) { }
-            }
-        } catch (Throwable t) { return true; }
-    }
-    // 浏览器候选是否过限制条件（遮罩证据另行判定）：
-    // 精确关闭词小按钮，或四角小叉/无文字小叉形态；
-    // 长文本、可编辑/搜索容器、工具栏与底部导航区不点
-    private boolean webCandidateShapeOk(AccessibilityNodeInfo n,
-            String text, String desc, Rect r, Rect root) {
-        if (n.isEditable() || hasSearchAncestor(n)) return false;
-        if (Math.max(text.length(), desc.length()) > 12) return false;
-        if (inBrowserToolbarZone(r, root)) return false;
-        boolean singleX = isSingleWebX(text) || isSingleWebX(desc);
-        boolean noLabel = text.isEmpty() && desc.isEmpty();
-        if (singleX || noLabel) return isWebXShape(r, root);
-        if (isExactWebClose(text) || isExactWebClose(desc))
-            return r.width() > 0 && r.width() <= 220
-                    && r.height() > 0 && r.height() <= 220;
-        return false;
-    }
-
     // v3.29 非浏览器误点面排查：搜索框清除叉/输入框清除
     // 按钮常是小叉或带关闭说明，同屏恰有广告标记时旧配对
     // 可能误点它（清掉用户输入）。候选祖先链带 search/clear
@@ -587,9 +486,10 @@ public class AdCleanService extends AccessibilityService {
             String ip = idPkgOf(n.getViewIdResourceName());
             if (!ip.isEmpty()) {
                 if (ip.equals(pkg)) target++;
-                // v3.31 android:id 是框架通用 id，WebView 里很多，
-                // 计入系统包会整窗误判不扫；只算 other
-                else if (!ip.equals("android") && isSystemWindowPkg(ip)) {
+                // v3.31 整窗误挡修复：android:id/... 的框架包名
+                // android 不是桌面/系统窗口信号，不计入 sys
+                else if (ip.equals("android")) { }
+                else if (isSystemWindowPkg(ip)) {
                     sys++;
                     if (firstSys.isEmpty()) firstSys = ip;
                 } else other++;
@@ -660,7 +560,16 @@ public class AdCleanService extends AccessibilityService {
                 }
             } catch (Throwable ignored) { }
         }
-        if (bestRoot != null) {
+        if (bestRoot != null && isBrowser(bestPkg)
+                && bestPkg.equals(foregroundPkg)) {
+            // v3.33 浏览器列表轮询：枚举全部同包窗口扫一轮，
+            // 不再只扫一个窗口；仍最多点一个
+            if (!bestPkg.equals(foregroundPkg)) lastWindowMs = now0();
+            foregroundPkg = bestPkg;
+            noteForeground(bestPkg);
+            scanBrowserAllWindows(bestPkg, bestRoot,
+                    System.currentTimeMillis());
+        } else if (bestRoot != null) {
             // v3.21 补扫发现前台换成名单应用也算刚开启：刷新启动页
             // 计时（旧版只靠窗口事件，事件漏了/服务后连上时
             // lastWindowMs 是旧值，启动页超 15 秒新鲜窗口不点跳过）
@@ -672,12 +581,8 @@ public class AdCleanService extends AccessibilityService {
             // 都扫（最多 3 个，重复点有间隔守卫）
             java.util.Set<Integer> scannedWins = new java.util.HashSet<>();
             int scanned = 0;
-            // v3.32 网页内容可能不在活动窗口而在浏览器
-            // 另一个窗口：浏览器名单窗口最多扫 6 个，
-            // 节点在别窗也直接扫到（重复点有间隔守卫）
-            int scanCap = isBrowser(bestPkg) ? 6 : 3;
             for (AccessibilityNodeInfo r : roots) {
-                if (scanned >= scanCap) break;
+                if (scanned >= 3) break;
                 try {
                     String pp = pkgOf(r);
                     if (!tg.contains(pp)) continue;
@@ -688,8 +593,13 @@ public class AdCleanService extends AccessibilityService {
                 } catch (Throwable ignored) { }
             }
             if (scanned == 0) {
-                try { scan(bestRoot, bestPkg, System.currentTimeMillis()); }
-                catch (Throwable ignored) { }
+                try {
+                    if (isBrowser(bestPkg))
+                        scanBrowserAllWindows(bestPkg, bestRoot,
+                                System.currentTimeMillis());
+                    else
+                        scan(bestRoot, bestPkg, System.currentTimeMillis());
+                } catch (Throwable ignored) { }
             }
         }
         for (AccessibilityNodeInfo r : roots) {
@@ -698,17 +608,19 @@ public class AdCleanService extends AccessibilityService {
         return bestPkg;
     }
     // 点掉一张后立刻补扫：连着的下一张广告不用等新事件
+    // v3.31 补扫取消修复：旧版只留一个 pendingRescan，前面的
+    // post 取消不掉；改成列表统一管理，新补扫取消全部旧的
     private final java.util.List<Runnable> pendingRescans =
             new java.util.ArrayList<>();
     private void scheduleRescans(final String pkg, long... delays) {
-        // 防抖省电：新补扫顶掉旧的未执行补扫，事件再密也只跑一轮
-        // v3.31 旧版只存最后一个 Runnable，前面的 post 取消不掉
-        // 会叠加空扫；现存列表统一取消
         for (Runnable r : pendingRescans) ui.removeCallbacks(r);
         pendingRescans.clear();
         for (final long d : delays) {
             Runnable r = new Runnable() {
-                @Override public void run() { rescan(pkg); }
+                @Override public void run() {
+                    pendingRescans.remove(this);
+                    rescan(pkg);
+                }
             };
             pendingRescans.add(r);
             ui.postDelayed(r, d);
@@ -730,6 +642,10 @@ public class AdCleanService extends AccessibilityService {
                 lastWindowMs = now0();
             }
             long now = System.currentTimeMillis();
+            if (isBrowser(pkg) && event.getEventType()
+                    == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                browserContentChangedMs = now;
+            }
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 // 启动页跳过按钮常延迟出现且不再发事件：按速度档补扫，
                 // 极速档 200ms 起扫，闪窗压到最短接近人眼看不到
@@ -745,11 +661,7 @@ public class AdCleanService extends AccessibilityService {
             }
             boolean fresh = now - lastWindowMs < 15000;
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-                if (isBrowser(pkg)) {
-                    browserContentPkg = pkg;
-                    browserContentWindow = event.getWindowId();
-                    browserContentMs = now;
-                }
+                if (isBrowser(pkg)) browserContentChangedMs = now;
                 if (isBrowser(pkg) && speed() == 2) {
                     postFreshScan(pkg);
                     scheduleRescans(pkg, 150, 400);
@@ -771,7 +683,13 @@ public class AdCleanService extends AccessibilityService {
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root == null) return;
             try {
-                scan(root, pkg, now);
+                if (isBrowser(pkg) && pkg.equals(foregroundPkg)) {
+                    // v3.33 浏览器枚举所有同包窗口分别扫（弹窗常
+                    // 在独立窗口），每轮最多点一个
+                    scanBrowserAllWindows(pkg, root, now);
+                } else {
+                    scan(root, pkg, now);
+                }
             } finally {
                 root.recycle();
             }
@@ -803,7 +721,11 @@ public class AdCleanService extends AccessibilityService {
                     CharSequence rp = root.getPackageName();
                     if (rp != null && pkg.equals(rp.toString())) {
                         hit = true;
-                        scan(root, pkg, System.currentTimeMillis());
+                        if (isBrowser(pkg) && pkg.equals(foregroundPkg))
+                            scanBrowserAllWindows(pkg, root,
+                                    System.currentTimeMillis());
+                        else
+                            scan(root, pkg, System.currentTimeMillis());
                     }
                 } finally { root.recycle(); }
             }
@@ -814,15 +736,16 @@ public class AdCleanService extends AccessibilityService {
     }
 
     private void scan(AccessibilityNodeInfo root, String pkg, long now) {
-        // v3.31 扫前 refresh 拉最新节点状态（小补充，不加频）：
-        // 网页弹窗刚注入时旧 root 可能还是注入前快照
-        try { root.refresh(); } catch (Throwable ignored) { }
         // v3.28 窗口内容校验：root 包名/节点 id 分布对不上
         // 目标应用整窗不扫（事件包名是目标、活动窗口是桌面
         // 时旧版把桌面树当目标树扫，点全打在桌面上）
         if (!windowContentOk(root, pkg)) return;
-        // v3.29 浏览器输入聚焦（点地址栏输网址）时整轮不扫不点
-        if (isBrowser(pkg) && browserInputFocused(root, pkg)) return;
+        // v3.33 浏览器走多窗口 + 严格防误点路径（refresh 在
+        // scanBrowserOne 内做；应用内识别规则保持 v3.31 原样）
+        if (isBrowser(pkg)) {
+            scanBrowserAllWindows(pkg, root, now);
+            return;
+        }
         String scanRootPkg = lastRootPkg;
         String scanIdDist = lastIdDist;
         // BFS 收集节点（上限 1600 个：评论区长列表旧上限 900 会漏掉靠后的广告卡）
@@ -838,18 +761,11 @@ public class AdCleanService extends AccessibilityService {
         java.util.List<Rect> adLabels = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
         java.util.List<Rect> closeRects = new java.util.ArrayList<>();
-        // v3.33 浏览器候选遮罩证据并行记录（浮层范围/是否过关）
-        java.util.List<Rect> closeOverlays = new java.util.ArrayList<>();
-        java.util.List<Boolean> closeWebOk = new java.util.ArrayList<>();
         AccessibilityNodeInfo sdkClose = null;
-        int sdkCloseIdx = -1;
-        AccessibilityNodeInfo browserClose = null;
-        Rect browserCloseOverlay = null;
         // v3.17 无文字小叉：酷安广告卡右上角 × 常无文字/说明，
         // 旧版只认带「关闭/×」字样的按钮，这类卡永远关不掉。
         java.util.List<AccessibilityNodeInfo> iconNodes = new java.util.ArrayList<>();
         java.util.List<Rect> iconRects = new java.util.ArrayList<>();
-        java.util.List<Rect> iconOverlays = new java.util.ArrayList<>();
         // v3.18 网页弹窗 × 常是不可点的图片节点，旧版只收可点节点漏关
         // v3.22 右上角无文字小节点（启动页跳过胶囊常无文字/不可点）
         java.util.List<AccessibilityNodeInfo> cornerNodes = new java.util.ArrayList<>();
@@ -857,9 +773,6 @@ public class AdCleanService extends AccessibilityService {
         java.util.List<Boolean> cornerDigit = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> webIconNodes = new java.util.ArrayList<>();
         java.util.List<Rect> webIconRects = new java.util.ArrayList<>();
-        java.util.List<Integer> webIconScores = new java.util.ArrayList<>();
-        java.util.List<Rect> webIconOverlays = new java.util.ArrayList<>();
-        java.util.List<Boolean> webIconMaskOk = new java.util.ArrayList<>();
         Rect rootRect = new Rect();
         root.getBoundsInScreen(rootRect);
         boolean freshEarly = now - lastWindowMs < 15000;
@@ -881,18 +794,6 @@ public class AdCleanService extends AccessibilityService {
         int webIconCollectMaxPx = Math.round(64 * density);
         Rect webRect = isBrowser(pkg)
                 ? saneWebRect(findWebViewRect(root), rootRect) : null;
-        // v3.31 网页叉位置记忆（Young 定案）：只作候选打分
-        // 加分，不盲点右下角；按包+窗口类型（网页弹窗）记，
-        // 30 分钟过期，验证真关掉才记
-        int[] webMem = isBrowser(pkg) ? webCloseMemory(pkg, now) : null;
-        // v3.33 遮罩证据与冷却：候选在非活动窗口本身算证据；
-        // 窗口内容变化后 1.5 秒内不判断网页弹窗，等页面稳定
-        boolean webActiveWindow = !isBrowser(pkg) || isActiveWindow(root);
-        boolean webCooldown = isBrowser(pkg)
-                && pkg.equals(browserContentPkg)
-                && (browserContentWindow < 0
-                    || browserContentWindow == root.getWindowId())
-                && now - browserContentMs < 1500;
         int seen = 0;
         // v3.25 无广告证据兜底的防误点画像：启动页通常无滚动
         // 列表、无输入框、有一块接近整屏的广告图/网页；正常
@@ -905,12 +806,8 @@ public class AdCleanService extends AccessibilityService {
         // v3.26 节点树摘要（脱敏：长文字只记长度，短标签/倒计时
         // 数字/控件 id/位置保留；只存本机，诊断可带出定因）
         StringBuilder treeDump = new StringBuilder();
-        boolean wantDump = freshEarly && !isBrowser(pkg);
-        // v3.31 浏览器也采样节点树（节流 5 秒）：旧版浏览器路径
-        // 不落盘，弹窗关不掉时诊断里没有任何节点信息可定因
-        boolean wantBrowserDump = isBrowser(pkg)
-                && now - browserDumpMs >= 5000;
-        if (wantBrowserDump) browserDumpMs = now;
+        // v3.31 浏览器也落盘节点树（单独节流写 browser_tree.txt）
+        boolean wantDump = freshEarly || isBrowser(pkg);
         while (!q.isEmpty() && seen < bfsCap) {
             AccessibilityNodeInfo n = q.poll();
             seen++;
@@ -926,7 +823,7 @@ public class AdCleanService extends AccessibilityService {
             if (n.isEditable()) editableCount++;
             if (n.isClickable() && n.isVisibleToUser()) clickableCount++;
             if (n.isVisibleToUser() && !label.isEmpty()) textCount++;
-            if ((wantDump || wantBrowserDump) && seen <= 350) {
+            if (wantDump && seen <= 350) {
                 Rect db = new Rect(); n.getBoundsInScreen(db);
                 treeDump.append(seen).append(" t=").append(maskLabel(text))
                     .append(" d=").append(maskLabel(desc))
@@ -1001,30 +898,7 @@ public class AdCleanService extends AccessibilityService {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 // 关闭按钮通常很小；大块区域不点，防误触
-                // v3.31 包含匹配场景约束：长文案关闭类（如
-                // 关闭此悬浮窗）只认小尺寸靠右的真叉，设置页
-                // 整行「关闭通知」类不收（never 另排设置/提醒）
-                boolean closeSceneOk = sdkId
-                        || (r.width() <= 220 && r.height() <= 220
-                            && (Math.max(text.length(), desc.length()) <= 4
-                                || (rootRect.width() > 0
-                                    && r.centerX() > rootRect.left
-                                        + rootRect.width() / 2)));
-                // v3.33 浏览器只收过限制条件的候选：精确关闭词
-                // 或四角小叉形态，且有遮罩证据；包含匹配的长
-                // 文案、无遮罩小叉不进候选，防误点正常网页按钮
-                Rect closeOverlay = isBrowser(pkg)
-                        ? overlayAncestor(n, rootRect, pkg) : null;
-                boolean closeWebAllowed = !isBrowser(pkg)
-                        || (webCandidateShapeOk(n, text, desc, r, rootRect)
-                            && webMaskEvidence(webActiveWindow,
-                                closeOverlay == null ? 0
-                                    : (long) closeOverlay.width()
-                                        * closeOverlay.height(),
-                                (long) rootRect.width()
-                                    * rootRect.height()));
-                if (closeSceneOk && closeWebAllowed
-                        && r.width() > 0 && r.width() <= 220 && r.height() > 0
+                if (r.width() > 0 && r.width() <= 220 && r.height() > 0
                         && r.height() <= 220 && n.isVisibleToUser()
                         && !hasSearchAncestor(n)
                         && (isBrowser(pkg)
@@ -1032,41 +906,24 @@ public class AdCleanService extends AccessibilityService {
                                 webRect, webIconCollectMaxPx)
                             : !inAppTopZone(r, rootRect))) {
                     closeNodes.add(n); closeRects.add(r);
-                    closeOverlays.add(closeOverlay);
-                    closeWebOk.add(closeWebAllowed);
                     // SDK 广告关闭 id 本身就是广告证据，无广告标记也可点
-                    if (sdkId && sdkClose == null) {
-                        sdkClose = n;
-                        sdkCloseIdx = closeNodes.size() - 1;
-                    }
-                    // 浏览器弹窗广告：过限制条件（精确关闭词或
-                    // 四角小叉+遮罩证据）才作候选，冷却期不点
-                    if (browserClose == null && isBrowser(pkg)
-                            && closeWebAllowed && !webCooldown) {
-                        browserClose = n;
-                        browserCloseOverlay = closeOverlay;
-                        // v3.19 网页节点多，弹窗叉常排在 BFS 后面被
-                        // 1600 上限截掉；过关候选一找到就点，
-                        // 不等整页扫完（限制条件校验已做）
-                        if (clickWebClose(browserClose, pkg, now,
-                                rootRect, density, browserCloseOverlay,
-                                true))
-                            return;
-                    }
+                    if (sdkId && sdkClose == null) sdkClose = n;
                 }
             }
-            // v3.33 浏览器无文字/小叉兜底收紧：只认精确关闭词
-            // 或四角小叉形态（边长不超过 72px 近方形），长文本、
-            // 可编辑、工具栏/底部导航区不收；遮罩证据在收集时
-            // 一并判定，无遮罩不点（见下方挑选）
+            // v3.31 无文字兜底放开：描述不在关闭白名单里的短标签也进候选
             if (idOk && isBrowser(pkg) && n.isVisibleToUser()
-                    && label.length() <= 12 && !never(label)) {
+                    && (label.isEmpty()
+                        || (label.length() <= 24 && !never(label)))) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (r.width() >= webIconMinPx && r.width() <= webIconCollectMaxPx
                         && r.height() >= webIconMinPx && r.height() <= webIconCollectMaxPx
+                        && r.width() <= r.height() * 2
+                        && r.height() <= r.width() * 2
                         && rootRect.width() > 0
-                        && webCandidateShapeOk(n, text, desc, r, rootRect)
+                        && r.centerX() > rootRect.left + rootRect.width() * 7 / 8
+                        && r.centerY() > rootRect.top + rootRect.height() * 2 / 5
+                        && r.centerY() < rootRect.top + rootRect.height() * 23 / 25
                         && !browserCandidateBlocked(r, rootRect,
                             webRect, webIconCollectMaxPx)) {
                     // v3.26 不再命中即点：无文字小节点也可能是广告
@@ -1074,19 +931,6 @@ public class AdCleanService extends AccessibilityService {
                     // 先收集，整页扫完挑最像叉的（最小、近方形、
                     // bounds 完整在屏内）再精准点
                     webIconNodes.add(n); webIconRects.add(r);
-                    Rect webOverlay = overlayAncestor(n, rootRect, pkg);
-                    webIconOverlays.add(webOverlay);
-                    webIconMaskOk.add(webMaskEvidence(webActiveWindow,
-                            webOverlay == null ? 0
-                                : (long) webOverlay.width()
-                                    * webOverlay.height(),
-                            (long) rootRect.width() * rootRect.height()));
-                    int sc = webIconScore(n, text, desc, r, rootRect);
-                    if (webMem != null
-                            && Math.abs(r.centerX() - webMem[0]) <= 96
-                            && Math.abs(r.centerY() - webMem[1]) <= 96)
-                        sc += 25;
-                    webIconScores.add(sc);
                 }
             }
             // v3.26 右上角候选放宽：旧版只收无文字小节点，带
@@ -1118,8 +962,6 @@ public class AdCleanService extends AccessibilityService {
                                 webRect, webIconCollectMaxPx))
                         && r.centerX() > rootRect.left + rootRect.width() * 3 / 4) {
                     iconNodes.add(n); iconRects.add(r);
-                    iconOverlays.add(isBrowser(pkg)
-                            ? overlayAncestor(n, rootRect, pkg) : null);
                 }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
@@ -1128,12 +970,6 @@ public class AdCleanService extends AccessibilityService {
             }
         }
 
-        if (wantBrowserDump) {
-            maybeDumpBrowser(pkg, root.getWindowId(), now, seen,
-                    closeNodes.size() + webIconNodes.size()
-                        + iconNodes.size(),
-                    scanRootPkg, scanIdDist, treeDump);
-        }
         // 1) 启动页广告：点跳过。更正口径：跳过文字只在应用刚开启/
         // 切窗口 15 秒内（启动页广告时段）或同屏有广告标记（广告
         // 嫌疑）时才点，平时页面里的「跳过」不碰，防误点正常功能。
@@ -1361,63 +1197,28 @@ public class AdCleanService extends AccessibilityService {
         // 右侧小按钮（卡片右上角 × 的典型位置）放宽到整屏高度，
         // 非右侧仍限 900px 防乱点页面其它关闭按钮。
         AccessibilityNodeInfo best = null; int bestDy = Integer.MAX_VALUE;
-        int bestIdx = -1;
         for (Rect lab : adLabels) for (int i = 0; i < closeNodes.size(); i++) {
             int dy = Math.abs(closeRects.get(i).centerY() - lab.centerY());
             boolean rightSide = rootRect.width() > 0 && closeRects.get(i).centerX()
                     > rootRect.left + rootRect.width() * 3 / 4;
             int limit = rightSide ? Math.max(900, rootRect.height()) : 900;
-            if (dy <= limit && dy < bestDy) {
-                bestDy = dy; best = closeNodes.get(i); bestIdx = i;
-            }
+            if (dy <= limit && dy < bestDy) { bestDy = dy; best = closeNodes.get(i); }
         }
-        if (best != null) {
-            // v3.33 浏览器内广告卡关闭也走限制条件：无遮罩/
-            // 冷却期不点，不绕过网页弹窗的防误点口径
-            if (isBrowser(pkg)) {
-                if (!webCooldown && bestIdx >= 0
-                        && Boolean.TRUE.equals(closeWebOk.get(bestIdx))
-                        && clickWebClose(best, pkg, now, rootRect, density,
-                            closeOverlays.get(bestIdx), true)) return;
-            } else { clickNode(best, pkg, "关闭广告卡", now); return; }
-        }
+        if (best != null) { clickNode(best, pkg, "关闭广告卡", now); return; }
         // 无文字小叉：有广告标记才点，取标记上方最近的右侧小叉
         if (!adLabels.isEmpty()) {
             AccessibilityNodeInfo iconBest = null; int iconDy = Integer.MAX_VALUE;
-            int iconBestIdx = -1;
             for (Rect lab : adLabels) for (int i = 0; i < iconNodes.size(); i++) {
                 int dy = lab.centerY() - iconRects.get(i).centerY();
                 if (dy >= -200 && dy <= Math.max(900, rootRect.height())
                         && Math.abs(dy) < iconDy) {
                     iconDy = Math.abs(dy); iconBest = iconNodes.get(i);
-                    iconBestIdx = i;
                 }
             }
-            if (iconBest != null) {
-                if (isBrowser(pkg)) {
-                    Rect ir = iconRects.get(iconBestIdx);
-                    Rect io = iconOverlays.get(iconBestIdx);
-                    if (!webCooldown && isWebXShape(ir, rootRect)
-                            && webMaskEvidence(webActiveWindow,
-                                io == null ? 0
-                                    : (long) io.width() * io.height(),
-                                (long) rootRect.width()
-                                    * rootRect.height())
-                            && clickWebClose(iconBest, pkg, now, rootRect,
-                                density, io, true)) return;
-                } else if (clickNode(iconBest, pkg, "关闭广告卡", now)) return;
-            }
+            if (iconBest != null && clickNode(iconBest, pkg, "关闭广告卡", now)) return;
         }
         // 4) SDK 广告关闭控件（id 实锤是广告）无标记也可点
-        if (sdkClose != null) {
-            if (isBrowser(pkg)) {
-                if (!webCooldown && sdkCloseIdx >= 0
-                        && Boolean.TRUE.equals(closeWebOk.get(sdkCloseIdx))
-                        && clickWebClose(sdkClose, pkg, now, rootRect,
-                            density, closeOverlays.get(sdkCloseIdx), true))
-                    return;
-            } else if (clickNode(sdkClose, pkg, "关闭广告卡", now)) return;
-        }
+        if (sdkClose != null && clickNode(sdkClose, pkg, "关闭广告卡", now)) return;
         // 4b) v3.29 应用内浮层叉（Young 方案）：先判定是不是
         // 正常 UI（搜索/输入清除、顶部工具栏图标已在收集时
         // 排除），不是正常 UI、且形态像浮层弹窗（整屏大块
@@ -1434,7 +1235,7 @@ public class AdCleanService extends AccessibilityService {
                         && r.centerY() < rootRect.top
                             + rootRect.height() * 9 / 10
                         && clickNode(closeNodes.get(i), pkg,
-                            "关闭应用浮层", now)) return;
+                            "关闭弹窗广告", now)) return;
             }
             for (int i = 0; i < iconNodes.size(); i++) {
                 Rect r = iconRects.get(i);
@@ -1444,76 +1245,95 @@ public class AdCleanService extends AccessibilityService {
                         && r.centerY() < rootRect.top
                             + rootRect.height() * 9 / 10
                         && clickNode(iconNodes.get(i), pkg,
-                            "关闭应用浮层", now)) return;
+                            "关闭弹窗广告", now)) return;
             }
         }
         // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
-        // v3.29 区分口径：浏览器网页浮层叉（黑屏弹窗常无
-        // 广告字样）靠形态+位置识别（右侧中下小叉/内容区内），
-        // 不要求广告标记；应用内关闭叉才要求广告标记配对
-        // 或广告控件 id 特征（上面 3/4 步），防误点应用自身按钮
-        if (browserClose != null && !webCooldown
-                && clickWebClose(browserClose, pkg, now,
-                    rootRect, density, browserCloseOverlay, true)) return;
-        // 网页弹窗 × 常无文字：四角小叉兜底（边长不超过 72px
-        // 近方形+遮罩证据，避开工具栏与底部导航区）
-        if (isBrowser(pkg) && rootRect.height() > 0 && !webCooldown) {
-            for (int i = 0; i < iconNodes.size(); i++) {
-                Rect r = iconRects.get(i);
-                Rect io = iconOverlays.get(i);
-                if (isWebXShape(r, rootRect)
-                        && webMaskEvidence(webActiveWindow,
-                            io == null ? 0
-                                : (long) io.width() * io.height(),
-                            (long) rootRect.width() * rootRect.height())) {
-                    clickWebClose(iconNodes.get(i), pkg, now,
-                            rootRect, density, io, true);
-                    return;
+        // v3.31 候选统一打分：不再「可见面积最小者胜」，按
+        // 关闭文字命中/可点/右侧 1/4/下半屏/面积小/成功位置
+        // 临近加分综合取最高分（见 scoreWebCandidate）
+        if (isBrowser(pkg) && rootRect.height() > 0
+                && rootRect.width() > 0) {
+            AccessibilityNodeInfo webBest = null;
+            int webBestScore = Integer.MIN_VALUE;
+            int maxIconArea = webIconMaxPx * webIconMaxPx;
+            // 5a) 带关闭文字/说明的右侧小叉
+            for (int i = 0; i < closeNodes.size(); i++) {
+                AccessibilityNodeInfo cn = closeNodes.get(i);
+                Rect r = closeRects.get(i);
+                boolean closeHit = isClose(str(cn.getText()))
+                        || isClose(str(cn.getContentDescription()));
+                if (!closeHit || r.width() <= 0 || r.height() <= 0
+                        || r.width() > webIconMaxPx
+                        || r.height() > webIconMaxPx
+                        || r.centerX() <= rootRect.left
+                            + rootRect.width() * 3 / 4
+                        || r.centerY() <= rootRect.top
+                            + rootRect.height() * 2 / 5) continue;
+                int area = r.width() * r.height();
+                int score = scoreWebCandidate(true, cn.isClickable(), r,
+                        rootRect, area, maxIconArea,
+                        webPosBonus(pkg, root, r));
+                if (score > webBestScore) {
+                    webBestScore = score; webBest = cn;
                 }
             }
-            // 不可点图片叉：挑最小且近方形的一个精准点。
-            // v3.27 真机回归：叉在右边缘被裁时 v3.26 直接放弃，
-            // 滑动也不关。现被裁候选照样收，点时点可见部分
-            // 内侧安全点（见 clickWebClose），只要求可见部分
-            // 够大能落点。黑屏缩框/框变大时旧 bounds 已过期：
-            // 每个候选点前实时刷新重读最新位置再挑
-            // v3.31 打分制替代面积最小胜出：旧版右侧随便一个更小
-            // 的装饰/角标就盖过真叉，点中假叉还被判没关掉拉黑。
-            // 分数：关闭文案/可点/右侧/下半屏/近方形/面积小
-            AccessibilityNodeInfo webBest = null;
-            int webBestIdx = -1;
-            int webScore = Integer.MIN_VALUE; int webArea = Integer.MAX_VALUE;
+            // 5b) 可点无文字小控件（右侧 7/8 中下部）
+            for (int i = 0; i < iconNodes.size(); i++) {
+                AccessibilityNodeInfo cn = iconNodes.get(i);
+                Rect r = iconRects.get(i);
+                if (!cn.isVisibleToUser() || r.width() <= 0
+                        || r.height() <= 0
+                        || r.width() > webIconMaxPx
+                        || r.height() > webIconMaxPx
+                        || r.centerX() <= rootRect.left
+                            + rootRect.width() * 7 / 8
+                        || r.centerY() <= rootRect.top
+                            + rootRect.height() * 2 / 5
+                        || r.centerY() >= rootRect.top
+                            + rootRect.height() * 23 / 25
+                        || isBrowserChromeId(
+                            cn.getViewIdResourceName(), pkg)) continue;
+                boolean closeHit = isClose(str(cn.getText()))
+                        || isClose(str(cn.getContentDescription()));
+                int area = r.width() * r.height();
+                int score = scoreWebCandidate(closeHit, true, r,
+                        rootRect, area, maxIconArea,
+                        webPosBonus(pkg, root, r));
+                if (score > webBestScore) {
+                    webBestScore = score; webBest = cn;
+                }
+            }
+            // 5c) 不可点图片叉/短标签小节点（实时刷新最新位置）
             for (int i = 0; i < webIconNodes.size(); i++) {
-                if (!Boolean.TRUE.equals(webIconMaskOk.get(i))) continue;
-                Rect r = freshBounds(webIconNodes.get(i));
-                if (r == null || !webIconNodes.get(i).isVisibleToUser()
-                        || r.width() < webIconMinPx
+                AccessibilityNodeInfo cn = webIconNodes.get(i);
+                Rect r = freshBounds(cn);
+                if (r == null || !cn.isVisibleToUser()) continue;
+                if (r.width() < webIconMinPx
                         || r.width() > webIconCollectMaxPx
                         || r.height() < webIconMinPx
                         || r.height() > webIconCollectMaxPx
-                        || !webCandidateShapeOk(webIconNodes.get(i),
-                            str(webIconNodes.get(i).getText()),
-                            str(webIconNodes.get(i)
-                                .getContentDescription()), r, rootRect))
-                    continue;
+                        || r.centerX() <= rootRect.left
+                            + rootRect.width() * 7 / 8
+                        || r.centerY() <= rootRect.top
+                            + rootRect.height() * 2 / 5
+                        || r.centerY() >= rootRect.top
+                            + rootRect.height() * 23 / 25) continue;
                 Rect vis = visibleRect(r, rootRect);
                 if (vis == null || vis.width() < webIconMinPx / 2
                         || vis.height() < webIconMinPx / 2) continue;
+                boolean closeHit = isClose(str(cn.getText()))
+                        || isClose(str(cn.getContentDescription()));
                 int area = vis.width() * vis.height();
-                int score = webIconScores.get(i);
-                if (Math.abs(vis.width() - vis.height()) * 3
-                        <= Math.max(vis.width(), vis.height()))
-                    score += 10;
-                if (score > webScore
-                        || (score == webScore && area < webArea)) {
-                    webScore = score; webArea = area;
-                    webBest = webIconNodes.get(i); webBestIdx = i;
+                int score = scoreWebCandidate(closeHit,
+                        cn.isClickable(), r, rootRect, area,
+                        maxIconArea, webPosBonus(pkg, root, r));
+                if (score > webBestScore) {
+                    webBestScore = score; webBest = cn;
                 }
             }
             if (webBest != null) clickWebClose(webBest, pkg, now,
-                    rootRect, density,
-                    webBestIdx >= 0 ? webIconOverlays.get(webBestIdx) : null,
-                    true);
+                    rootRect, density, root);
         }
     }
 
@@ -1629,12 +1449,8 @@ public class AdCleanService extends AccessibilityService {
         } catch (Throwable t) { return null; }
     }
     private boolean clickWebClose(AccessibilityNodeInfo n, String pkg,
-            long now, Rect rootRect, float density, Rect overlay,
-            boolean maskOk) {
-        // v3.33 无遮罩证据不点；同一轮只点一次（多窗口扫描
-        // 与补扫在 1.5 秒内不重复点网页叉，等验证结果）
-        if (!maskOk) return false;
-        if (now - lastWebCloseAttemptMs < 1500) return false;
+            long now, Rect rootRect, float density,
+            AccessibilityNodeInfo root) {
         // 点前实时复核：连读两次最新 bounds，框还在变（缩框/
         // 涨框动画中）就等下一轮补扫重新定位，稳定了才点
         Rect r = freshBounds(n);
@@ -1646,15 +1462,26 @@ public class AdCleanService extends AccessibilityService {
             return false;
         }
         r = r2;
+        // v3.31 节点签名 + 点击前窗口/根节点签名：验证按签名
+        // 比对，并识别同包内跳页，避免把跳转记成关闭成功
+        String clickedNodeSig = nodeSignature(n, r);
+        if (webBadNode(n, r, now)) return false;
+        int clickWinId = 0;
+        String clickRootSig = "";
+        String clickWinKey = "";
+        try {
+            clickWinId = root == null ? 0 : root.getWindowId();
+            clickRootSig = rootNodeSignature(root);
+            clickWinKey = webWinKey(pkg, root);
+        } catch (Throwable ignored) { }
         // 拉黑签名带坐标+尺寸：滑动/缩框后位置或大小变了
         // 就是新签名重新评估，不会拉黑一次滑动也不关
         String sig = pkg + "|webclose|" + r.centerX() + "," + r.centerY()
                 + "|" + r.width() + "x" + r.height();
-        if (sig.equals(webCloseBadSig) && now - webCloseBadMs < 60000)
+        if (sig.equals(webCloseBadSig) && now - webCloseBadMs < 6000)
             return false;
         if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs())
             return false;
-        String nodeSig = nodeSignature(n, r);
         int margin = Math.max(8, Math.round(8 * density));
         boolean ok = false;
         if (n.isClickable() && n.isEnabled()) {
@@ -1679,160 +1506,149 @@ public class AdCleanService extends AccessibilityService {
                 return false;
             ok = tapAt(cx, cy);
             if (!ok) return false;
-            lastWebCloseAttemptMs = now;
             lastSig = sig; lastClickMs = now; clicksThisMinute++;
             verifyWebClose(pkg, cx, cy, r.width(), r.height(), sig,
-                    nodeSig, overlay);
+                    clickedNodeSig, clickWinId, clickRootSig, clickWinKey);
             scheduleRescans(pkg, 650, 1100);
             return true;
         }
-        lastWebCloseAttemptMs = now;
         lastSig = sig; lastClickMs = now; clicksThisMinute++;
         verifyWebClose(pkg, r.centerX(), r.centerY(),
-                r.width(), r.height(), sig, nodeSig, overlay);
+                r.width(), r.height(), sig, clickedNodeSig,
+                clickWinId, clickRootSig, clickWinKey);
         scheduleRescans(pkg, 650, 1100);
         return true;
     }
-    // 点后验证：窗口换了=可能跳进广告页，不记记录且拉黑坐标；
-    // 同位置小节点还在=没关掉，拉黑坐标不再重试；节点消失且
-    // 窗口没换=真关掉，记点击记录
+    // 点后验证：窗口换了/同包内跳页=未生效，记尝试记录并拉黑；
+    // 按节点签名（id+text+desc+bounds）比对原叉还在=没关掉，
+    // 记尝试记录；签名节点消失且未跳页=真关掉，记成功并
+    // 写入位置记忆（失败不污染）
     private void verifyWebClose(final String pkg, final int cx,
             final int cy, final int w, final int h,
             final String sig, final String nodeSig,
-            final Rect overlay) {
+            final int winId, final String rootSig, final String winKey) {
         ui.postDelayed(new Runnable() {
             @Override public void run() {
                 try {
-                    // v3.30 关掉弹窗本身也会触发窗口变化事件，
-                    // 旧版拿窗口时刻变化当跳进广告页：不记
-                    // 记录还拉黑坐标 30 秒，不动不关。现只有
-                    // 前台换成别的包才算跳页；同浏览器内叉
-                    // 节点消失就是真关掉，记记录
-                    if (!pkg.equals(foregroundPkg)) {
+                    boolean jumped = !pkg.equals(foregroundPkg);
+                    AccessibilityNodeInfo rr = null;
+                    if (!jumped) {
+                        try {
+                            rr = getRootInActiveWindow();
+                            if (rr != null) {
+                                String rp = pkgOf(rr);
+                                if (!pkg.equals(rp)) jumped = true;
+                                else if (webClickWinWasActive
+                                        && (rr.getWindowId() != winId
+                                            || !rootNodeSignature(rr)
+                                                .equals(rootSig)))
+                                    jumped = true;
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            if (rr != null) {
+                                try { rr.recycle(); } catch (Throwable ignored) { }
+                            }
+                        }
+                    }
+                    long vnow = System.currentTimeMillis();
+                    String badKey = (nodeSig == null || nodeSig.isEmpty())
+                            ? sig : nodeSig;
+                    if (jumped) {
                         webCloseBadSig = sig;
-                        webCloseBadMs = System.currentTimeMillis();
-                        Log.i(TAG, "网页叉点后跳页，拉黑坐标");
-                        // v3.31 失败也记记录：旧版直接 return，
-                        // 诊断看不到点过没，误判没触发
-                        recordClick("尝试未生效网页弹窗", pkg);
+                        webCloseBadMs = vnow;
+                        markWebBad(badKey, vnow);
+                        Log.i(TAG, "网页叉点后跳页/同包内窗口变化，判为未生效并记记录");
+                        recordClick("关闭网页弹窗未生效", pkg);
                         return;
                     }
-                    // v3.33 验证遮罩消失才算成功：叉节点消失但
-                    // 大浮层还在同样判失败，拉黑签名 60 秒
-                    if (presentSmallNodeAt(pkg, cx, cy, w, h, nodeSig)
-                            || overlayStillPresent(pkg, overlay)) {
+                    if (webClickMaskStillPresent()) {
                         webCloseBadSig = sig;
-                        webCloseBadMs = System.currentTimeMillis();
-                        Log.i(TAG, "网页弹窗没关掉，拉黑签名 60 秒");
-                        recordClick("尝试未生效网页弹窗", pkg);
-                        scheduleRescans(pkg, 61000);
+                        webCloseBadMs = vnow;
+                        markWebBad(badKey, vnow);
+                        Log.i(TAG, "点后遮罩窗口/遮罩节点仍在，判为未生效");
+                        recordClick("关闭网页弹窗未生效", pkg);
+                        // 窗口内容变化后冷却重判，不立刻连点
+                        browserContentChangedMs = vnow;
                         return;
                     }
-                    saveWebClosePoint(pkg, cx, cy);
+                    if (presentSmallNodeAt(pkg, nodeSig)) {
+                        webCloseBadSig = sig;
+                        webCloseBadMs = vnow;
+                        markWebBad(badKey, vnow);
+                        Log.i(TAG, "网页叉签名节点仍在，拉黑60秒后补扫重试");
+                        recordClick("关闭网页弹窗未生效", pkg);
+                        scheduleRescans(pkg, 6500);
+                        return;
+                    }
                     recordClick("关闭网页弹窗", pkg);
+                    saveWebPos(winKey, cx, cy);
                 } catch (Throwable ignored) { }
             }
         }, 450);
     }
-    // 节点签名：id+文字+说明+尺寸；无标识的自绘叉签名为空，
-    // 验证时退回位置+尺寸紧比对
-    static String nodeSignature(AccessibilityNodeInfo n, Rect r) {
-        String vid = n.getViewIdResourceName();
-        String t = str(n.getText());
-        String d = str(n.getContentDescription());
-        if ((vid == null || vid.isEmpty()) && t.isEmpty() && d.isEmpty())
-            return "";
-        return (vid == null ? "" : vid) + "|" + t + "|" + d
-                + "|" + r.width() + "x" + r.height();
-    }
-    // 全部窗口根节点（活动窗口+交互窗口，去重）：网页弹窗
-    // 可能在非活动窗口，验证只看活动窗口会误判已关掉
-    private java.util.List<AccessibilityNodeInfo> allWindowRoots(
-            String pkg) {
-        java.util.List<AccessibilityNodeInfo> roots =
-                new java.util.ArrayList<>();
-        java.util.Set<Integer> seenWin = new java.util.HashSet<>();
+    // v3.33 验证遮罩消失：点击时记录的遮罩窗口若仍存在，
+    // 或同窗遮罩节点（签名）仍在，都算没关掉
+    private boolean webClickMaskStillPresent() {
         try {
-            AccessibilityNodeInfo active = getRootInActiveWindow();
-            if (active != null) {
-                if (pkg.equals(pkgOf(active))
-                        && seenWin.add(active.getWindowId()))
-                    roots.add(active);
-                else {
-                    try { active.recycle(); }
-                    catch (Throwable ignored) { }
-                }
-            }
-            java.util.List<AccessibilityWindowInfo> wins = getWindows();
-            if (wins != null && roots.size() < 6)
-                for (AccessibilityWindowInfo w : wins) {
-                    if (roots.size() >= 6) break;
+            if (webClickMaskWinId != -1) {
+                java.util.List<AccessibilityWindowInfo> wins = getWindows();
+                if (wins != null) for (AccessibilityWindowInfo w : wins) {
                     try {
-                        AccessibilityNodeInfo r = w.getRoot();
-                        if (r == null) continue;
-                        if (pkg.equals(pkgOf(r))
-                                && seenWin.add(r.getWindowId()))
-                            roots.add(r);
-                        else {
-                            try { r.recycle(); }
-                            catch (Throwable ignored) { }
-                        }
+                        if (w.getId() == webClickMaskWinId) return true;
                     } catch (Throwable ignored) { }
                 }
-        } catch (Throwable ignored) { }
-        return roots;
-    }
-    private boolean overlayStillPresent(String pkg, Rect overlay) {
-        if (overlay == null) return false;
-        java.util.List<AccessibilityNodeInfo> roots =
-                allWindowRoots(pkg);
-        try {
-            for (AccessibilityNodeInfo root : roots) {
-                ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
-                q.add(root);
-                int seen = 0;
-                while (!q.isEmpty() && seen < 4000) {
-                    AccessibilityNodeInfo n = q.poll(); seen++;
-                    if (n != root && n.isVisibleToUser()
-                            && !n.isScrollable() && !n.isEditable()) {
-                        CharSequence cn = n.getClassName();
-                        if (cn == null
-                                || !cn.toString().contains("WebView")) {
-                            Rect r = new Rect();
-                            n.getBoundsInScreen(r);
-                            if (Math.abs(r.centerX()
-                                        - overlay.centerX()) <= 24
-                                    && Math.abs(r.centerY()
-                                        - overlay.centerY()) <= 24
-                                    && Math.abs(r.width()
-                                        - overlay.width()) <= 24
-                                    && Math.abs(r.height()
-                                        - overlay.height()) <= 24)
-                                return true;
+            }
+            String ms = webClickMaskNodeSig;
+            if (ms != null && !ms.isEmpty()) {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                if (root == null) return false;
+                try {
+                    ArrayDeque<AccessibilityNodeInfo> q =
+                            new ArrayDeque<>();
+                    q.add(root);
+                    int seen = 0;
+                    while (!q.isEmpty() && seen < 4000) {
+                        AccessibilityNodeInfo n = q.poll();
+                        seen++;
+                        try {
+                            if (n.isVisibleToUser()) {
+                                Rect r = new Rect();
+                                n.getBoundsInScreen(r);
+                                if (r.width() > 0 && r.height() > 0
+                                        && ms.equals(nodeSignature(n, r)))
+                                    return true;
+                            }
+                        } catch (Throwable ignored) { }
+                        int cc = 0;
+                        try { cc = n.getChildCount(); }
+                        catch (Throwable ignored) { }
+                        for (int i = 0; i < cc; i++) {
+                            AccessibilityNodeInfo c = null;
+                            try { c = n.getChild(i); }
+                            catch (Throwable ignored) { }
+                            if (c != null) q.add(c);
                         }
                     }
-                    for (int i = 0; i < n.getChildCount(); i++) {
-                        AccessibilityNodeInfo c = n.getChild(i);
-                        if (c != null) q.add(c);
-                    }
+                    return false;
+                } finally {
+                    try { root.recycle(); } catch (Throwable ignored) { }
                 }
             }
             return false;
         } catch (Throwable t) {
             return false;
-        } finally {
-            for (AccessibilityNodeInfo r : roots) {
-                try { r.recycle(); } catch (Throwable ignored) { }
-            }
         }
     }
-    private boolean presentSmallNodeAt(String pkg, int cx, int cy,
-            int w, int h, String nodeSig) {
-        java.util.List<AccessibilityNodeInfo> roots =
-                allWindowRoots(pkg);
-        if (roots.isEmpty()) return false;
+    // v3.31 按节点签名比对原叉是否还在（不再按 60px 内任意
+    // 小节点算还在，避免误判没关掉→拉黑）
+    private boolean presentSmallNodeAt(String pkg, String nodeSig) {
+        if (nodeSig == null || nodeSig.isEmpty()) return false;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
         try {
-            for (AccessibilityNodeInfo root : roots) {
+            CharSequence rp = root.getPackageName();
+            if (rp == null || !pkg.equals(rp.toString())) return false;
             ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
             q.add(root);
             int seen = 0;
@@ -1840,47 +1656,86 @@ public class AdCleanService extends AccessibilityService {
                 AccessibilityNodeInfo n = q.poll(); seen++;
                 if (n.isVisibleToUser()) {
                     Rect r = new Rect(); n.getBoundsInScreen(r);
-                    // v3.31 签名比对：旧版同点 60px 内任意小
-                    // 节点就算没关掉，关掉后底下页面小图标压
-                    // 同点就误判失败+拉黑。有签名只认签名一致
-                    // （id/文字/说明同、尺寸相近、位置相近）；
-                    // 无签名自绘叉要求位置尺寸都紧贴才算还在
                     if (r.width() > 0 && r.height() > 0
-                            && r.contains(cx, cy)) {
-                    if (nodeSig != null && !nodeSig.isEmpty()) {
-                        String cur = nodeSignature(n, r);
-                        String[] a = nodeSig.split("\\|", -1);
-                        String[] b = cur.split("\\|", -1);
-                        if (a.length == 4 && b.length == 4
-                                && a[0].equals(b[0]) && a[1].equals(b[1])
-                                && a[2].equals(b[2])
-                                && Math.abs(r.width() - w) <= 20
-                                && Math.abs(r.height() - h) <= 20
-                                && Math.abs(r.centerX() - cx) <= 20
-                                && Math.abs(r.centerY() - cy) <= 20)
-                            return true;
-                    } else if (Math.abs(r.centerX() - cx) <= 24
-                            && Math.abs(r.centerY() - cy) <= 24
-                            && Math.abs(r.width() - w) <= Math.max(16, w / 3)
-                            && Math.abs(r.height() - h) <= Math.max(16, h / 3)) {
+                            && nodeSig.equals(nodeSignature(n, r)))
                         return true;
-                    }
-                    }
                 }
                 for (int i = 0; i < n.getChildCount(); i++) {
                     AccessibilityNodeInfo c = n.getChild(i);
                     if (c != null) q.add(c);
                 }
             }
-            }
             return false;
         } catch (Throwable t) {
             return false;
         } finally {
-            for (AccessibilityNodeInfo r : roots) {
-                try { r.recycle(); } catch (Throwable ignored) { }
-            }
+            try { root.recycle(); } catch (Throwable ignored) { }
         }
+    }
+    // 节点签名：id + text + desc + bounds
+    static String nodeSignature(AccessibilityNodeInfo n, Rect r) {
+        String vid = "";
+        try { vid = n.getViewIdResourceName(); } catch (Throwable ignored) { }
+        if (vid == null) vid = "";
+        return vid + "|" + str(n.getText()) + "|"
+                + str(n.getContentDescription()) + "|"
+                + r.left + "," + r.top + "," + r.right + "," + r.bottom;
+    }
+    static String rootNodeSignature(AccessibilityNodeInfo root) {
+        if (root == null) return "";
+        Rect r = new Rect();
+        root.getBoundsInScreen(r);
+        return nodeSignature(root, r);
+    }
+    // v3.31 浏览器候选打分：关闭文字 +40、可点 +20、右 1/4 +15、
+    // 下半屏 +10、面积小加一点、成功位置临近 +25
+    static int scoreWebCandidate(boolean closeHit, boolean clickable,
+            Rect r, Rect root, int area, int maxIconArea, int posBonus) {
+        int score = 0;
+        if (closeHit) score += 40;
+        if (clickable) score += 20;
+        if (root != null && root.width() > 0
+                && r.centerX() > root.left + root.width() * 3 / 4)
+            score += 15;
+        if (root != null && root.height() > 0
+                && r.centerY() > root.top + root.height() / 2)
+            score += 10;
+        int unit = Math.max(1, maxIconArea);
+        if (area <= unit / 4) score += 6;
+        else if (area <= unit) score += 3;
+        else score += 1;
+        score += posBonus;
+        return score;
+    }
+    // 位置记忆键：包名 + 窗口类型隔离
+    private String webWinKey(String pkg, AccessibilityNodeInfo root) {
+        int wt = 0;
+        try {
+            AccessibilityWindowInfo wi =
+                    root == null ? null : root.getWindow();
+            if (wi != null) wt = wi.getType();
+        } catch (Throwable ignored) { }
+        return pkg + "|" + wt;
+    }
+    private int webPosBonus(String pkg, AccessibilityNodeInfo root, Rect r) {
+        try {
+            String key = webWinKey(pkg, root);
+            long[] m = webClosePosMem.get(key);
+            if (m == null) return 0;
+            long now = System.currentTimeMillis();
+            if (now - m[2] > WEB_POS_TTL_MS) {
+                webClosePosMem.remove(key);
+                return 0;
+            }
+            if (Math.abs(r.centerX() - m[0]) <= 64
+                    && Math.abs(r.centerY() - m[1]) <= 64) return 25;
+        } catch (Throwable ignored) { }
+        return 0;
+    }
+    private void saveWebPos(String key, int x, int y) {
+        if (key == null || key.isEmpty()) return;
+        webClosePosMem.put(key, new long[]{x, y,
+                System.currentTimeMillis()});
     }
     // v3.24 点后验证：300ms 后看目标还在不在（同位置同类
     // 可见节点还在=没生效，窗口已换/节点消失=生效）。
@@ -2097,11 +1952,21 @@ public class AdCleanService extends AccessibilityService {
             StringBuilder treeDump, String rootPkg, String idDist,
             boolean fgTarget) {
         try {
+            boolean browser = isBrowser(pkg);
             String sig = pkg + "|" + windowId + "|" + lastWindowMs;
-            if (sig.equals(splashDumpSig) && now - splashDumpMs < 1500)
-                return;
-            splashDumpSig = sig;
-            splashDumpMs = now;
+            if (browser) {
+                // v3.33 多窗口诊断：顺带更新 browser_windows.txt
+                maybeDumpBrowserWindows(pkg, now);
+                // 浏览器节点变化快：按时间节流采样，覆盖写 browser_tree.txt
+                if (now - browserDumpMs < 3000) return;
+                browserDumpSig = sig;
+                browserDumpMs = now;
+            } else {
+                if (sig.equals(splashDumpSig) && now - splashDumpMs < 1500)
+                    return;
+                splashDumpSig = sig;
+                splashDumpMs = now;
+            }
             StringBuilder out = new StringBuilder();
             out.append("time=").append(now).append(" pkg=").append(pkg)
                 .append(" rootPkg=").append(rootPkg)
@@ -2126,182 +1991,28 @@ public class AdCleanService extends AccessibilityService {
                 .append('\n').append(treeDump);
             if (out.length() > 65536) out.setLength(65536);
             FileOutputStream o = new FileOutputStream(
-                    new File(floatDir(), "splash_tree.txt"));
+                    new File(floatDir(), browser
+                            ? "browser_tree.txt" : "splash_tree.txt"));
             o.write(out.toString().getBytes("UTF-8"));
             o.close();
         } catch (Throwable ignored) { }
     }
-    // v3.31 网页叉候选打分：关闭文案最强，其次可点、右侧、
-    // 下半屏、面积小；面积只加一点，不再最小者直接胜出
-    static int webIconScore(AccessibilityNodeInfo n, String text,
-            String desc, Rect r, Rect root) {
-        int score = 0;
-        if (isExactWebClose(text) || isExactWebClose(desc)) score += 40;
-        if (n.isClickable()) score += 20;
-        if (root.width() > 0 && r.centerX()
-                > root.left + root.width() * 3 / 4) score += 15;
-        if (root.height() > 0 && r.centerY()
-                > root.top + root.height() / 2) score += 10;
-        int area = Math.max(1, r.width() * r.height());
-        score += Math.max(0, 12 - area / 2500);
-        return score;
-    }
-    // v3.31 浏览器节点树采样落盘（脱敏同 splash_tree，
-    // browser_tree.txt 覆盖写、5 秒节流；头行带 seen 与
-    // 候选数，诊断直接看上次浏览器扫描情况）
-    private void maybeDumpBrowser(String pkg, int windowId, long now,
-            int seen, int candidates, String rootPkg, String idDist,
-            StringBuilder treeDump) {
-        try {
-            StringBuilder out = new StringBuilder();
-            out.append("time=").append(now).append(" pkg=").append(pkg)
-                .append(" rootPkg=").append(rootPkg)
-                .append(" ").append(idDist)
-                .append(" window=").append(windowId)
-                .append(" seen=").append(seen)
-                .append(" candidates=").append(candidates)
-                .append('\n').append(treeDump);
-            if (out.length() > 65536) out.setLength(65536);
-            // v3.31 异步写：采样落盘不占扫描线程，节流已在
-            // 调用处（5 秒一帧），写失败静默不影响关闭逻辑
-            final byte[] data = out.toString().getBytes("UTF-8");
-            final File dst = new File(floatDir(), "browser_tree.txt");
-            // v3.32 多窗口诊断独立文件 browser_windows.txt：
-            // 活动窗口只有浏览器外壳（seen=46）时网页内容
-            // 可能在另一个窗口，把所有窗口根节点倒出来定因
-            StringBuilder win = new StringBuilder();
-            win.append("time=").append(now).append(" pkg=").append(pkg)
-               .append('\n').append(dumpAllWindows());
-            if (win.length() > 131072) win.setLength(131072);
-            final byte[] winData = win.toString().getBytes("UTF-8");
-            final File winDst = new File(floatDir(), "browser_windows.txt");
-            new Thread(new Runnable() {
-                @Override public void run() {
-                    try {
-                        FileOutputStream o = new FileOutputStream(dst);
-                        o.write(data); o.close();
-                        FileOutputStream o2 = new FileOutputStream(winDst);
-                        o2.write(winData); o2.close();
-                    } catch (Throwable ignored) { }
-                }
-            }).start();
-        } catch (Throwable ignored) { }
-    }
-    // v3.32 所有窗口节点树摘要（脱敏同上）：每窗头行带
-    // 窗口 id/类型/层级/焦点/包名/范围与节点数，节点
-    // 每窗最多 200 个、最多 6 窗，防诊断文件过大
-    private StringBuilder dumpAllWindows() {
-        StringBuilder sb = new StringBuilder();
-        try {
-            java.util.List<AccessibilityWindowInfo> wins = getWindows();
-            if (wins == null) return sb.append("windows=null\n");
-            sb.append("windows=").append(wins.size()).append('\n');
-            int wi = 0;
-            for (AccessibilityWindowInfo w : wins) {
-                if (wi >= 6) break;
-                wi++;
-                AccessibilityNodeInfo r = null;
-                try {
-                    r = w.getRoot();
-                    Rect wr = new Rect(); w.getBoundsInScreen(wr);
-                    sb.append("win").append(wi)
-                      .append(" id=").append(w.getId())
-                      .append(" type=").append(w.getType())
-                      .append(" layer=").append(w.getLayer())
-                      .append(" focused=").append(w.isFocused() ? 1 : 0)
-                      .append(" active=").append(w.isActive() ? 1 : 0)
-                      .append(" pkg=").append(r == null ? "null" : pkgOf(r))
-                      .append(" b=[").append(wr.left).append(',')
-                      .append(wr.top).append(',').append(wr.right)
-                      .append(',').append(wr.bottom).append("]\n");
-                    if (r == null) continue;
-                    java.util.ArrayDeque<AccessibilityNodeInfo> q =
-                            new java.util.ArrayDeque<>();
-                    q.add(r);
-                    int nSeen = 0;
-                    while (!q.isEmpty() && nSeen < 200) {
-                        AccessibilityNodeInfo n = q.poll();
-                        nSeen++;
-                        Rect db = new Rect(); n.getBoundsInScreen(db);
-                        sb.append(" w").append(wi).append('-').append(nSeen)
-                          .append(" t=").append(maskLabel(str(n.getText())))
-                          .append(" d=").append(maskLabel(
-                                  str(n.getContentDescription())))
-                          .append(" id=").append(n.getViewIdResourceName())
-                          .append(" b=[").append(db.left).append(',')
-                          .append(db.top).append(',').append(db.right)
-                          .append(',').append(db.bottom).append("] clk=")
-                          .append(n.isClickable() ? 1 : 0)
-                          .append(" vis=").append(n.isVisibleToUser() ? 1 : 0)
-                          .append('\n');
-                        for (int i = 0; i < n.getChildCount(); i++) {
-                            AccessibilityNodeInfo c = n.getChild(i);
-                            if (c != null) q.add(c);
-                        }
-                    }
-                    sb.append(" win").append(wi).append(" nodes>=")
-                      .append(nSeen).append('\n');
-                } catch (Throwable ignored) {
-                } finally {
-                    if (r != null) {
-                        try { r.recycle(); } catch (Throwable ignored) { }
-                    }
-                }
-            }
-        } catch (Throwable ignored) { }
-        return sb;
-    }
-    // 网页叉位置记忆文件：包名 窗口类型 x y 时间戳，
-    // 只存坐标不存页面内容；30 分钟过期自动失效
-    private int[] webCloseMemory(String pkg, long now) {
-        try {
-            for (String line : readFile("webclose_points.txt")
-                    .split("\n")) {
-                String[] f = line.trim().split(" ");
-                if (f.length == 5 && f[0].equals(pkg)
-                        && f[1].equals("webpopup")) {
-                    long ts = Long.parseLong(f[4]);
-                    if (now - ts > 30 * 60 * 1000L) return null;
-                    return new int[]{Integer.parseInt(f[2]),
-                            Integer.parseInt(f[3])};
-                }
-            }
-        } catch (Throwable ignored) { }
-        return null;
-    }
-    private void saveWebClosePoint(String pkg, int x, int y) {
-        try {
-            StringBuilder sb = new StringBuilder();
-            for (String line : readFile("webclose_points.txt")
-                    .split("\n")) {
-                String[] f = line.trim().split(" ");
-                if (f.length == 5 && !(f[0].equals(pkg)
-                        && f[1].equals("webpopup")))
-                    sb.append(line.trim()).append('\n');
-            }
-            sb.append(pkg).append(" webpopup ").append(x).append(' ')
-              .append(y).append(' ')
-              .append(System.currentTimeMillis()).append('\n');
-            if (sb.length() > 8192) sb.setLength(8192);
-            FileOutputStream o = new FileOutputStream(
-                    new File(floatDir(), "webclose_points.txt"));
-            o.write(sb.toString().getBytes("UTF-8"));
-            o.close();
-        } catch (Throwable ignored) { }
-    }
+    // v3.32 同一毫秒内同一动作+同一包名只落一条（多处校验回调会撞）
+    private String clickRecWhat = null, clickRecPkg = null;
+    private long clickRecMs = 0;
+    private static final long CLICK_DEDUP_MS = 800;
     private synchronized void recordClick(String what, String pkg) {
         // 点击记录落盘，诊断可查自动跳过/关闭到底点没点
-        // v3.32 去重：验证与兜底两条路径同毫秒各记一条，
-        // 同动作同包 100ms 内重复只记第一条
-        long nowMs = System.currentTimeMillis();
-        String key = what + " " + pkg;
-        if (key.equals(lastRecordKey) && nowMs - lastRecordMs < 100) return;
-        lastRecordKey = key;
-        lastRecordMs = nowMs;
         try {
+            long now = System.currentTimeMillis();
+            if (what != null && what.equals(clickRecWhat)
+                    && pkg != null && pkg.equals(clickRecPkg)
+                    && now - clickRecMs >= 0 && now - clickRecMs <= CLICK_DEDUP_MS)
+                return;
+            clickRecWhat = what; clickRecPkg = pkg; clickRecMs = now;
             java.io.FileOutputStream o = new java.io.FileOutputStream(
                     new File(floatDir(), "a11y_clicks.txt"), true);
-            o.write((nowMs + " " + what + " " + pkg + "\n")
+            o.write((now + " " + what + " " + pkg + "\n")
                     .getBytes("UTF-8"));
             o.close();
         } catch (Throwable ignored) { }
@@ -2396,21 +2107,516 @@ public class AdCleanService extends AccessibilityService {
                 || t.equalsIgnoreCase("promoted");
     }
 
-    // 关闭按钮：文字/说明就是关闭类或叉号
-    static boolean isClose(String s) {
-        // v3.31 包含匹配：旧版精确匹配+长度上限 12，
-        // 「Close ad」「关闭此悬浮窗」这类带文字叉认不出，
-        // 无字兜底又要求无标签，两条路都不进候选。现归一化
-        // 后包含关闭/close/dismiss 即算，长度上限 24 挡整句
-        // 正文，绝不点字样过滤保留
-        if (s.isEmpty() || s.length() > 24 || never(s)) return false;
-        String t = norm(s);
+    // ===== v3.33 浏览器多窗口扫描与严格防误点（只对浏览器包名） =====
+    private static final class WebCand {
+        AccessibilityNodeInfo n;
+        Rect r;
+        boolean clickable;
+    }
+    // 扫描浏览器全部同包窗口：活动根 + getWindows() 枚举；每轮最多点一个。
+    // 返回是否已点到（或至少拿到了一个同包窗口根）
+    private boolean scanBrowserAllWindows(String pkg,
+            AccessibilityNodeInfo primary, long now) {
+        if (pkg == null || !isBrowser(pkg)) return false;
+        if (!pkg.equals(foregroundPkg)) return false;
+        maybeDumpBrowserWindows(pkg, now);
+        java.util.List<AccessibilityNodeInfo> roots =
+                new java.util.ArrayList<>();
+        java.util.List<Boolean> owned = new java.util.ArrayList<>();
+        java.util.Set<Integer> ids = new java.util.HashSet<>();
+        if (primary != null) {
+            try {
+                if (pkg.equals(pkgOf(primary))) {
+                    int id = primary.getWindowId();
+                    if (ids.add(Integer.valueOf(id))) {
+                        roots.add(primary);
+                        owned.add(Boolean.FALSE);
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        try {
+            java.util.List<AccessibilityWindowInfo> wins = getWindows();
+            if (wins != null) for (AccessibilityWindowInfo w : wins) {
+                try {
+                    int id = w.getId();
+                    if (ids.contains(Integer.valueOf(id))) continue;
+                    AccessibilityNodeInfo r = w.getRoot();
+                    if (r == null) continue;
+                    if (!pkg.equals(pkgOf(r))) {
+                        try { r.recycle(); } catch (Throwable ignored) { }
+                        continue;
+                    }
+                    ids.add(Integer.valueOf(id));
+                    roots.add(r);
+                    owned.add(Boolean.TRUE);
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
+        boolean got = !roots.isEmpty();
+        // 冷却：窗口内容刚变化 1.5s 内只诊断、不判断、不点
+        boolean cooling = browserContentChangedMs > 0
+                && now - browserContentChangedMs >= 0
+                && now - browserContentChangedMs < BROWSER_CONTENT_COOLDOWN_MS;
+        try {
+            if (cooling) return got;
+            for (int i = 0; i < roots.size(); i++) {
+                try {
+                    if (scanBrowserOne(roots.get(i), pkg, now)) break;
+                } catch (Throwable ignored) { }
+            }
+        } finally {
+            for (int i = 0; i < roots.size(); i++) {
+                if (owned.get(i).booleanValue()) {
+                    try { roots.get(i).recycle(); }
+                    catch (Throwable ignored) { }
+                }
+            }
+        }
+        return got;
+    }
+    private boolean webCooling(long now) {
+        return browserContentChangedMs > 0
+                && now - browserContentChangedMs >= 0
+                && now - browserContentChangedMs < BROWSER_CONTENT_COOLDOWN_MS;
+    }
+    private boolean scanBrowserOne(AccessibilityNodeInfo root, String pkg,
+            long now) {
+        if (root == null || webCooling(now)) return false;
+        if (now - lastWebClickMs >= 0
+                && now - lastWebClickMs < WEB_ROUND_MIN_GAP_MS) return false;
+        if (!windowContentOk(root, pkg)) return false;
+        try { root.refresh(); } catch (Throwable ignored) { }
+        if (browserInputFocused(root, pkg)) return false;
+        if (!pkg.equals(foregroundPkg)) return false;
+        Rect rootRect = new Rect();
+        root.getBoundsInScreen(rootRect);
+        if (rootRect.width() <= 0 || rootRect.height() <= 0) return false;
+        String scanRootPkg = lastRootPkg;
+        String scanIdDist = lastIdDist;
+        long screenArea = (long) rootRect.width() * rootRect.height();
+        long maskMinArea = screenArea * WEB_MASK_MIN_AREA_PCT / 100L;
+        // 窗口层级证据：候选窗口不是活动窗口且层号更高
+        int activeId = -1, activeLayer = Integer.MIN_VALUE;
+        int winId = 0, winLayer = Integer.MIN_VALUE;
+        boolean winActive = false;
+        try { winId = root.getWindowId(); } catch (Throwable ignored) { }
+        try {
+            java.util.List<AccessibilityWindowInfo> wins = getWindows();
+            if (wins != null) for (AccessibilityWindowInfo w : wins) {
+                try {
+                    int id = w.getId();
+                    if (w.isActive()) {
+                        activeId = id; activeLayer = w.getLayer();
+                    }
+                    if (id == winId) {
+                        winLayer = w.getLayer(); winActive = w.isActive();
+                    }
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
+        if (activeId < 0) {
+            AccessibilityNodeInfo ar = null;
+            try {
+                ar = getRootInActiveWindow();
+                if (ar != null) activeId = ar.getWindowId();
+            } catch (Throwable ignored) {
+            } finally {
+                if (ar != null) try { ar.recycle(); }
+                catch (Throwable ignored) { }
+            }
+        }
+        boolean maskWindow = !winActive && winId != activeId
+                && (winLayer == Integer.MIN_VALUE
+                    || activeLayer == Integer.MIN_VALUE
+                    || winLayer > activeLayer);
+        // BFS 全树（4000 上限），记录父链用于识别“包着 WebView 的
+        // 布局容器”，这类容器不算浮层/遮罩证据
+        java.util.List<AccessibilityNodeInfo> all =
+                new java.util.ArrayList<>();
+        java.util.List<Integer> parentIdx = new java.util.ArrayList<>();
+        java.util.List<Boolean> inWebList = new java.util.ArrayList<>();
+        java.util.List<Integer> coverIdx = new java.util.ArrayList<>();
+        java.util.List<Rect> coverRects = new java.util.ArrayList<>();
+        java.util.List<WebCand> cands = new java.util.ArrayList<>();
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        all.add(root); parentIdx.add(Integer.valueOf(-1));
+        inWebList.add(Boolean.FALSE); q.add(Integer.valueOf(0));
+        int seen = 0, textCount = 0, clickableCount = 0, editableCount = 0;
+        int scrollableCount = 0, adLabelCount = 0, skipCount = 0;
+        boolean fullscreenNode = false;
+        StringBuilder treeDump = new StringBuilder();
+        boolean wantTreeDump = now - browserDumpMs >= 3000;
+        while (!q.isEmpty() && seen < 4000) {
+            int idx = q.poll().intValue();
+            AccessibilityNodeInfo n = all.get(idx);
+            boolean parentInWeb = inWebList.get(idx).booleanValue();
+            seen++;
+            boolean visible = false;
+            try { visible = n.isVisibleToUser(); } catch (Throwable ignored) { }
+            String cls = "";
+            String vid = "";
+            try {
+                CharSequence cn = n.getClassName();
+                cls = cn == null ? "" : cn.toString();
+            } catch (Throwable ignored) { }
+            try {
+                vid = n.getViewIdResourceName();
+                if (vid == null) vid = "";
+            } catch (Throwable ignored) { }
+            boolean clsWeb = cls.contains("WebView");
+            boolean insideWeb = parentInWeb || clsWeb;
+            inWebList.add(Boolean.valueOf(insideWeb));
+            String text = "", desc = "";
+            try { text = str(n.getText()); } catch (Throwable ignored) { }
+            try { desc = str(n.getContentDescription()); }
+            catch (Throwable ignored) { }
+            String label = !text.isEmpty() ? text : desc;
+            boolean clickable = false, editable = false, scrollable = false;
+            try { clickable = n.isClickable(); } catch (Throwable ignored) { }
+            try { editable = n.isEditable(); } catch (Throwable ignored) { }
+            try { scrollable = n.isScrollable(); } catch (Throwable ignored) { }
+            if (clickable && visible) clickableCount++;
+            if (editable) editableCount++;
+            if (scrollable) scrollableCount++;
+            if (visible && !label.isEmpty()) textCount++;
+            if (isAdLabel(text) || isAdLabel(desc)) adLabelCount++;
+            if (isSkip(label) || isSkip(desc)) skipCount++;
+            Rect r = new Rect();
+            if (visible) try { n.getBoundsInScreen(r); }
+            catch (Throwable ignored) { }
+            boolean hasRect = r.width() > 0 && r.height() > 0;
+            if (wantTreeDump && treeDump.length() < 65536) {
+                treeDump.append(seen).append(" t=").append(maskLabel(text))
+                    .append(" d=").append(maskLabel(desc))
+                    .append(" id=").append(vid)
+                    .append(" b=[").append(r.left).append(',')
+                    .append(r.top).append(',').append(r.right).append(',')
+                    .append(r.bottom).append("] clk=")
+                    .append(clickable ? 1 : 0)
+                    .append(" vis=").append(visible ? 1 : 0)
+                    .append(" scr=").append(scrollable ? 1 : 0)
+                    .append(" edt=").append(editable ? 1 : 0).append('\n');
+            }
+            if (visible && hasRect && !fullscreenNode && n != root
+                    && r.width() >= rootRect.width() * 9 / 10
+                    && r.height() >= rootRect.height() * 7 / 10)
+                fullscreenNode = true;
+            boolean idOk = idAllowedForPkg(vid, pkg)
+                    && !isBrowserChromeId(vid, pkg);
+            // 遮罩证据候选：非 WebView 内/非可滚动/非输入框，
+            // 面积 >= 屏幕 40%；后面再排除“包着 WebView 的容器”
+            if (visible && hasRect && idx != 0 && !insideWeb
+                    && !scrollable && !editable && !clsWeb
+                    && (long) r.width() * r.height() >= maskMinArea
+                    && !isCoverContainerClass(cls)) {
+                coverIdx.add(Integer.valueOf(idx));
+                coverRects.add(new Rect(r));
+            }
+            // 候选收集（严格正则 + 排除区 + 排除输入框/长文本/危险词）
+            if (visible && hasRect && idOk
+                    && !editable && !hasSearchAncestor(n)
+                    && !inWebToolbarZone(r, rootRect)
+                    && text.length() <= 30 && desc.length() <= 30
+                    && label.length() <= 30
+                    && !never(text) && !never(desc)) {
+                boolean accept = false;
+                if (isSingleXToken(label)) {
+                    accept = isWebSingleX(label, r, rootRect);
+                } else if (isCloseStrictWord(text)
+                        || isCloseStrictWord(desc)) {
+                    accept = true;
+                }
+                if (accept) {
+                    WebCand wc = new WebCand();
+                    wc.n = n; wc.r = r; wc.clickable = clickable;
+                    cands.add(wc);
+                }
+            }
+            int cc = 0;
+            try { cc = n.getChildCount(); } catch (Throwable ignored) { }
+            for (int i = 0; i < cc && all.size() < 6000; i++) {
+                AccessibilityNodeInfo c = null;
+                try { c = n.getChild(i); } catch (Throwable ignored) { }
+                if (c == null) continue;
+                int ci = all.size();
+                all.add(c);
+                parentIdx.add(Integer.valueOf(idx));
+                inWebList.add(Boolean.valueOf(insideWeb));
+                q.add(Integer.valueOf(ci));
+            }
+        }
+        // 标记有 WebView 后代的节点（含自身是 WebView 的）
+        boolean[] hasWeb = new boolean[all.size()];
+        for (int i = all.size() - 1; i >= 0; i--) {
+            boolean hw = hasWeb[i];
+            if (!hw) {
+                try {
+                    CharSequence cn = all.get(i).getClassName();
+                    hw = cn != null && cn.toString().contains("WebView");
+                } catch (Throwable ignored) { }
+            }
+            hasWeb[i] = hw;
+            if (hw) {
+                int pi = parentIdx.get(i).intValue();
+                if (pi >= 0 && pi < hasWeb.length) hasWeb[pi] = true;
+            }
+        }
+        // 遮罩证据：窗口层级证据 或 至少一个真正浮层节点 >=40%
+        boolean maskByNode = false;
+        String maskNodeSig = "";
+        for (int i = 0; i < coverIdx.size(); i++) {
+            int ci = coverIdx.get(i).intValue();
+            boolean inside = ci < inWebList.size()
+                    && inWebList.get(ci).booleanValue();
+            if (ci < hasWeb.length && hasWeb[ci]) continue;
+            if (inside) continue;
+            Rect cr = coverRects.get(i);
+            if ((long) cr.width() * cr.height() >= maskMinArea) {
+                maskByNode = true;
+                try {
+                    maskNodeSig = nodeSignature(all.get(ci), cr);
+                } catch (Throwable ignored) { }
+                break;
+            }
+        }
+        boolean maskEvidence = maskWindow || maskByNode;
+        maybeDumpTree(pkg, winId, now, seen, textCount, clickableCount,
+                editableCount, scrollableCount, fullscreenNode,
+                adLabelCount, skipCount, 0, maskEvidence, false,
+                false, false, treeDump, scanRootPkg, scanIdDist,
+                pkg.equals(foregroundPkg));
+        if (!maskEvidence || cands.isEmpty()) return false;
+        // 打分：isClose +40（此处均命中）、clickable +20、右 1/4 +15、
+        // 下半屏 +10、面积小 +6/3/1、成功位置临近 +25
+        int maxArea = 1;
+        for (int i = 0; i < cands.size(); i++) {
+            Rect r = cands.get(i).r;
+            int a = r.width() * r.height();
+            if (a > maxArea) maxArea = a;
+        }
+        WebCand best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (int i = 0; i < cands.size(); i++) {
+            WebCand wc = cands.get(i);
+            boolean bad = webBadNode(wc.n, wc.r, now);
+            if (bad) continue;
+            int area = wc.r.width() * wc.r.height();
+            int sc = scoreWebCandidate(true, wc.clickable, wc.r,
+                    rootRect, area, maxArea,
+                    webPosBonus(pkg, root, wc.r));
+            if (sc > bestScore) { bestScore = sc; best = wc; }
+        }
+        if (best == null) return false;
+        webClickMaskWinId = maskWindow ? winId : -1;
+        webClickMaskWinLayer = maskWindow ? winLayer : Integer.MIN_VALUE;
+        webClickMaskNodeSig = maskByNode ? maskNodeSig : "";
+        webClickWinWasActive = winActive || winId == activeId;
+        boolean clicked = clickWebClose(best.n, pkg, now, rootRect,
+                densityOf(), root);
+        if (clicked) lastWebClickMs = now;
+        return clicked;
+    }
+    private float densityOf() {
+        try {
+            float d = getResources().getDisplayMetrics().density;
+            return d > 0 ? d : 2.0f;
+        } catch (Throwable ignored) { return 2.0f; }
+    }
+    private static boolean isCoverContainerClass(String cls) {
+        if (cls == null) return false;
+        String c = cls.toLowerCase();
+        return c.contains("recyclerview") || c.contains("listview")
+                || c.contains("scrollview") || c.contains("viewpager")
+                || c.contains("webview") || c.contains("horizontal");
+    }
+    // 单字符 ×/x/✕ 等 token（归一化小写后精确相等）
+    static boolean isSingleXToken(String s) {
+        if (s == null) return false;
+        String t = norm(s.trim());
+        if (t.isEmpty()) return false;
         String low = t.toLowerCase();
-        return t.equals("×") || t.equals("✕") || t.equals("✖")
-                || t.equals("╳") || t.equals("✗")
-                || low.equals("x")
-                || t.contains("关闭") || low.contains("close")
-                || low.contains("dismiss")
-                || t.equals("不再显示");
+        return low.equals("x") || t.equals("×") || t.equals("✕")
+                || t.equals("✖") || t.equals("╳") || t.equals("✗")
+                || t.equals("✘") || t.equals("╲") || t.equals("╱");
+    }
+    // 浏览器关闭词严格精确匹配（不用 contains）；单字符走 isWebSingleX
+    static boolean isCloseStrictWord(String s) {
+        if (s == null) return false;
+        String raw = s.trim();
+        if (raw.isEmpty() || raw.length() > 24 || never(raw)) return false;
+        String t = norm(raw).toLowerCase();
+        return t.equals("关闭") || t.equals("關閉")
+                || t.equals("close") || t.equals("dismiss")
+                || t.equals("关闭广告") || t.equals("关闭此广告")
+                || t.equals("关闭弹窗") || t.equals("关闭网页")
+                || t.equals("关闭页面") || t.equals("点击关闭")
+                || t.equals("跳过") || t.equals("skip")
+                || t.equals("跳过广告") || t.equals("点击跳过")
+                || t.equals("关闭提示") || t.equals("不再提示");
+    }
+    // 顶部 toolbar(y<221) / 底部导航(y>2968) 区排除（相对窗口）
+    static boolean inWebToolbarZone(Rect r, Rect root) {
+        if (r == null || root == null || root.height() <= 0) return true;
+        float cy = r.exactCenterY() - root.top;
+        return cy < WEB_TOP_BAR_Y || cy > WEB_BOTTOM_BAR_Y;
+    }
+    // 四角区：左右各 25% 宽，上下各 20% 高
+    static boolean inWebAnyCorner(Rect r, Rect root) {
+        if (r == null || root == null
+                || root.width() <= 0 || root.height() <= 0) return false;
+        float cx = r.exactCenterX() - root.left;
+        float cy = r.exactCenterY() - root.top;
+        float w = root.width(), h = root.height();
+        if (cx < 0 || cx > w || cy < 0 || cy > h) return false;
+        boolean side = cx <= w * 25f / 100f || cx >= w * 75f / 100f;
+        boolean vert = cy <= h * 20f / 100f || cy >= h * 80f / 100f;
+        return side && vert;
+    }
+    // 单字符 ×/x/✕：必须在四角之一、边长 <=72px、接近正方形
+    // （长宽比 0.5~2），且不在顶部 toolbar / 底部导航区
+    static boolean isWebSingleX(String s, Rect r, Rect root) {
+        if (!isSingleXToken(s) || r == null || root == null) return false;
+        if (r.width() <= 0 || r.height() <= 0) return false;
+        if (r.width() > WEB_SMALL_MAX_PX
+                || r.height() > WEB_SMALL_MAX_PX) return false;
+        if (r.width() * 2 < r.height()
+                || r.height() * 2 < r.width()) return false;
+        if (inWebToolbarZone(r, root)) return false;
+        return inWebAnyCorner(r, root);
+    }
+    private boolean webBadNode(AccessibilityNodeInfo n, Rect r, long now) {
+        try {
+            String sig = nodeSignature(n, r);
+            Long ts = webBadSigMem.get(sig);
+            if (ts == null) return false;
+            if (now - ts.longValue() < WEB_BAD_SIG_TTL_MS
+                    && now - ts.longValue() >= 0) return true;
+            webBadSigMem.remove(sig);
+            return false;
+        } catch (Throwable t) { return false; }
+    }
+    private void markWebBad(String sig, long now) {
+        if (sig == null || sig.isEmpty()) return;
+        webBadSigMem.put(sig, Long.valueOf(now));
+        // 顺带清掉过期项，防 map 无限涨
+        try {
+            java.util.Iterator<java.util.Map.Entry<String, Long>> it =
+                    webBadSigMem.entrySet().iterator();
+            while (it.hasNext()) {
+                long ts = it.next().getValue().longValue();
+                if (now - ts >= WEB_BAD_SIG_TTL_MS || now - ts < 0)
+                    it.remove();
+            }
+        } catch (Throwable ignored) { }
+    }
+    // v3.33 多窗口诊断：浏览器前台时把 getWindows() 每个窗口的
+    // 包名/type/layer/节点数/根节点摘要（脱敏）落盘 browser_windows.txt
+    private void maybeDumpBrowserWindows(String pkg, long now) {
+        if (pkg == null || !isBrowser(pkg)) return;
+        if (browserWindowsDumpMs > 0 && now - browserWindowsDumpMs >= 0
+                && now - browserWindowsDumpMs < BROWSER_WINDOWS_DUMP_MS)
+            return;
+        browserWindowsDumpMs = now;
+        try {
+            java.util.List<AccessibilityWindowInfo> wins = getWindows();
+            StringBuilder out = new StringBuilder();
+            out.append("time=").append(now).append(" pkg=").append(pkg)
+                .append(" activeWindow=").append(foregroundPkg)
+                .append(" winCount=")
+                .append(wins == null ? 0 : wins.size()).append('\n');
+            int wi = 0;
+            if (wins != null) for (AccessibilityWindowInfo w : wins) {
+                if (wi >= 20) break;
+                int id = -1, type = -1, layer = -1;
+                boolean active = false, focused = false;
+                Rect wb = new Rect();
+                try { id = w.getId(); type = w.getType();
+                      layer = w.getLayer(); active = w.isActive();
+                      focused = w.isFocused(); w.getBoundsInScreen(wb); }
+                catch (Throwable ignored) { }
+                AccessibilityNodeInfo r = null;
+                try { r = w.getRoot(); } catch (Throwable ignored) { }
+                String rp = r == null ? "" : pkgOf(r);
+                int nodes = 0;
+                StringBuilder lines = new StringBuilder();
+                if (r != null) {
+                    ArrayDeque<AccessibilityNodeInfo> q =
+                            new ArrayDeque<>();
+                    q.add(r);
+                    while (!q.isEmpty() && nodes < 80) {
+                        AccessibilityNodeInfo n = q.poll();
+                        nodes++;
+                        Rect b = new Rect();
+                        try { n.getBoundsInScreen(b); }
+                        catch (Throwable ignored) { }
+                        String t = "", d = "", vid = "";
+                        try { t = str(n.getText()); }
+                        catch (Throwable ignored) { }
+                        try { d = str(n.getContentDescription()); }
+                        catch (Throwable ignored) { }
+                        try {
+                            vid = n.getViewIdResourceName();
+                            if (vid == null) vid = "";
+                        } catch (Throwable ignored) { }
+                        lines.append("  n=").append(nodes)
+                            .append(" t=").append(maskLabel(t))
+                            .append(" d=").append(maskLabel(d))
+                            .append(" id=").append(vid)
+                            .append(" b=[").append(b.left).append(',')
+                            .append(b.top).append(',').append(b.right)
+                            .append(',').append(b.bottom).append(']')
+                            .append('\n');
+                        int cc = 0;
+                        try { cc = n.getChildCount(); }
+                        catch (Throwable ignored) { }
+                        for (int i = 0; i < cc && q.size() < 200; i++) {
+                            AccessibilityNodeInfo c = null;
+                            try { c = n.getChild(i); }
+                            catch (Throwable ignored) { }
+                            if (c != null) q.add(c);
+                        }
+                    }
+                    try { r.recycle(); } catch (Throwable ignored) { }
+                }
+                String rootText = "", rootDesc = "", rootId = "";
+                out.append("win ").append(wi).append(" id=").append(id)
+                    .append(" type=").append(type)
+                    .append(" layer=").append(layer)
+                    .append(" active=").append(active ? 1 : 0)
+                    .append(" focused=").append(focused ? 1 : 0)
+                    .append(" pkg=").append(rp)
+                    .append(" nodes=").append(nodes)
+                    .append(" rootPkgMatch=")
+                    .append(pkg.equals(rp) ? 1 : 0)
+                    .append(" bounds=[").append(wb.left).append(',')
+                    .append(wb.top).append(',').append(wb.right)
+                    .append(',').append(wb.bottom).append(']')
+                    .append('\n').append(lines);
+                wi++;
+            }
+            if (out.length() > 131072) out.setLength(131072);
+            FileOutputStream o = new FileOutputStream(new File(
+                    floatDir(), "browser_windows.txt"));
+            o.write(out.toString().getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable ignored) { }
+    }
+    // 关闭按钮：归一化后包含匹配关闭类文案或单字符叉号
+    // v3.31 放宽：不再精确 equals；长度上限 12→24；norm 小写后
+    // 含「关闭/close/dismiss」或单字符 x/×/✕ 等均认，仍经
+    // never() 过滤（支付/下载/登录等绝不点）
+    static boolean isClose(String s) {
+        if (s == null) return false;
+        String raw = s.trim();
+        if (raw.isEmpty() || raw.length() > 24 || never(raw)) return false;
+        String t = norm(raw);
+        String low = t.toLowerCase();
+        if (t.equals("×") || t.equals("✕") || t.equals("✖")
+                || t.equals("╳") || t.equals("✗") || t.equals("✘")
+                || low.equals("x")) return true;
+        if (low.contains("关闭") || low.contains("close")
+                || low.contains("dismiss")) return true;
+        return t.equals("不再显示");
     }
 }
