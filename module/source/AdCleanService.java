@@ -103,6 +103,10 @@ public class AdCleanService extends AccessibilityService {
     private String splashFallbackPkg = "";
     private long splashFallbackStartMs = 0;
     private int splashFallbackCount = 0;
+    // v3.42 本轮前台已跳过启动页标记（绑 foregroundSinceMs）：
+    // 广告消失进首页后坐标兜底整轮停，防误点频道/菜单
+    private String splashDonePkg = "";
+    private long splashDoneFgMs = -1;
     private long splashFallbackMs = 0;
     // v3.26 启动页节点树摘要落盘节流（同窗口最多每 1.5 秒一帧）
     private String splashDumpSig = "";
@@ -256,6 +260,11 @@ public class AdCleanService extends AccessibilityService {
     // 应用的启动页与应用内打开的全屏页，防盲点误伤
     private String foregroundSincePkg = "";
     private long foregroundSinceMs = 0;
+    private void markSplashDone(String pkg) {
+        splashDonePkg = pkg;
+        splashDoneFgMs = foregroundSinceMs;
+        splashFallbackCount = 99;
+    }
     private void noteForeground(String pkg) {
         if (!pkg.equals(foregroundSincePkg)) {
             foregroundSincePkg = pkg;
@@ -280,7 +289,7 @@ public class AdCleanService extends AccessibilityService {
                     delay = hit == null ? 2000
                             : isBrowser(hit)
                                 ? (speed() == 2 ? 250 : speed() == 1 ? 400 : 800)
-                                : (speed() == 2 ? (System.currentTimeMillis() - foregroundSinceMs < 6000 ? 200 : 600) : speed() == 1 ? 900 : 1500);
+                                : (speed() == 2 ? (System.currentTimeMillis() - foregroundSinceMs < 6000 ? 120 : 600) : speed() == 1 ? 900 : 1500);
                 }
             } catch (Throwable ignored) { }
             ui.postDelayed(this, delay);
@@ -652,7 +661,7 @@ public class AdCleanService extends AccessibilityService {
                 final String p = pkg;
                 long[] delays = speed() == 0 ? new long[]{600, 1500, 2500}
                         : speed() == 1 ? new long[]{120, 350, 800, 1600}
-                        : new long[]{0, 80, 180, 350, 700, 1200};
+                        : new long[]{0, 40, 80, 180, 350, 700};
                 for (final long d : delays) {
                     ui.postDelayed(new Runnable() {
                         @Override public void run() { rescan(p); }
@@ -665,11 +674,12 @@ public class AdCleanService extends AccessibilityService {
                 if (isBrowser(pkg) && speed() == 2) {
                     postFreshScan(pkg);
                     scheduleRescans(pkg, 150, 400);
-                } else if (fresh && speed() == 2) {
-                    // v3.18 启动页 0 延迟：跳过按钮一出现就扫，
-                    // 不等旧版 350ms 防抖；合并成一轮防事件洪水耗电
+                } else if (speed() == 2) {
+                    // v3.42 内容变化即时扫（不限启动页时段）：
+                    // 关广告后不感兴趣弹窗/评论广告出现即处理，
+                    // 不等 350ms 防抖；合并成一轮防事件洪水耗电
                     postFreshScan(pkg);
-                    scheduleRescans(pkg, 150, 400);
+                    scheduleRescans(pkg, 80, 250);
                 } else if (fresh && speed() == 1) {
                     scheduleRescans(pkg, 60, 300, 800);
                 } else {
@@ -1158,7 +1168,7 @@ public class AdCleanService extends AccessibilityService {
                 // v3.21 每个候选都试，隐藏占位点不动不挡真按钮
                 if (freshEarly && n.isVisibleToUser()) {
                     triedEarlySkip = true;
-                    if (clickNode(n, pkg, "跳过", now)) return;
+                    if (clickNode(n, pkg, "跳过", now)) { markSplashDone(pkg); return; }
                     // 倒计时未到/暂不可点：短间隔重试等它可点
                     scheduleRescans(pkg, 400, 900, 1600);
                 }
@@ -1213,7 +1223,7 @@ public class AdCleanService extends AccessibilityService {
                 if (skipNode == null) skipNode = n;
                 if (freshEarly && n.isVisibleToUser()) {
                     triedEarlySkip = true;
-                    if (clickNode(n, pkg, "跳过", now)) return;
+                    if (clickNode(n, pkg, "跳过", now)) { markSplashDone(pkg); return; }
                     // 倒计时未到/暂不可点：短间隔重试等它可点
                     scheduleRescans(pkg, 400, 900, 1600);
                 }
@@ -1297,6 +1307,10 @@ public class AdCleanService extends AccessibilityService {
             }
         }
 
+        // v3.42 关广告后菜单优先：不感兴趣弹窗一出现就点，
+        // 不等启动页/广告卡判定排队（弹窗盖在评论页上）
+        if (dislikeNode != null
+                && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
         // 1) 启动页广告：点跳过。更正口径：跳过文字只在应用刚开启/
         // 切窗口 15 秒内（启动页广告时段）或同屏有广告标记（广告
         // 嫌疑）时才点，平时页面里的「跳过」不碰，防误点正常功能。
@@ -1323,7 +1337,9 @@ public class AdCleanService extends AccessibilityService {
         if (freshWindow || !adLabels.isEmpty() || cornerSkip) {
             for (AccessibilityNodeInfo sn : skipNodes)
                 if (sn.isVisibleToUser()
-                        && clickNode(sn, pkg, "跳过", now)) return;
+                        && clickNode(sn, pkg, "跳过", now)) {
+                    markSplashDone(pkg); return;
+                }
             // v3.40 关闭类规则不受启动页新鲜窗口门槛限制：
             // 评论区/信息流广告不在启动页时段，旧版规则候选被
             // freshWindow 门槛挡住永远不点。跳过类仍守门槛。
@@ -1396,7 +1412,9 @@ public class AdCleanService extends AccessibilityService {
         // v3.41 误点首页频道根因：广告消失进首页后，信息流广告
         // 标记仍算 adEvidence，坐标/角落兜底继续点右上角，
         // 点开频道编辑。兜底必须画像像启动页，单有广告标记不点。
-        boolean fallbackGate = fgTarget && !isBrowser(pkg)
+        boolean splashDone = pkg.equals(splashDonePkg)
+                && splashDoneFgMs == foregroundSinceMs;
+        boolean fallbackGate = fgTarget && !isBrowser(pkg) && !splashDone
                 && (freshSplash || lateSplash)
                 && splashLike
                 && (adEvidence ? seen < 1600 : seen < 1600)
@@ -1424,7 +1442,7 @@ public class AdCleanService extends AccessibilityService {
             // 胶囊带，避开广告主体，点后逐次验证窗口换没换，
             // 没换继续换下一点位
             boolean fbAllowed = splashFallbackCount < 10
-                    && now - splashFallbackMs >= 300;
+                    && now - splashFallbackMs >= 200;
             if (fbAllowed) {
                 // 已认到跳过节点但前面没点掉（不可见/不可点）：
                 // 位置在角落典型区就手势点它中心
@@ -1738,7 +1756,11 @@ public class AdCleanService extends AccessibilityService {
         Rect r = new Rect();
         n.getBoundsInScreen(r);
         // 大块区域不点防误触；跳过胶囊带倒计时常更宽，单独放宽
-        int maxW = "跳过".equals(what) ? 640 : 500;
+        // v3.42 不感兴趣是整行宽菜单（真机截图宽超 500px），
+        // 旧上限直接拒点、弹窗一直留着；整行文案精确匹配才放宽
+        int maxW = "跳过".equals(what) ? 640
+                : ("不感兴趣".equals(what)
+                    || "关闭提示".equals(what)) ? 2000 : 500;
         if (r.width() <= 0 || r.height() <= 0 || r.width() > maxW || r.height() > 300)
             return false;
         // v3.40 危险词校验覆盖全部动作（旧版只查跳过，
@@ -1771,7 +1793,9 @@ public class AdCleanService extends AccessibilityService {
         for (int depth = 0; depth < 5 && cur != null; depth++) {
             Rect cr = new Rect();
             cur.getBoundsInScreen(cr);
-            boolean smallTarget = cr.width() <= 320 && cr.height() <= 320
+            boolean smallTarget = cr.width()
+                        <= ("不感兴趣".equals(what) ? 2000 : 320)
+                    && cr.height() <= 320
                     && cr.contains(r.centerX(), r.centerY());
             if (smallTarget && cur.isClickable() && cur.isEnabled()
                     && cur.isVisibleToUser()) {
@@ -2495,9 +2519,10 @@ public class AdCleanService extends AccessibilityService {
     // 不感兴趣菜单项
     static boolean isDislike(String s) {
         if (s.isEmpty() || s.length() > 12 || never(s)) return false;
-        return s.equals("不感兴趣") || s.equals("关闭此广告")
-                || s.equals("不喜欢此广告") || s.equals("减少此类广告")
-                || s.equals("屏蔽此广告");
+        String t = norm(s);
+        return t.equals("不感兴趣") || t.equals("关闭此广告")
+                || t.equals("不喜欢此广告") || t.equals("减少此类广告")
+                || t.equals("屏蔽此广告");
     }
 
     // 广告标记：卡片上的小「广告/推广」字样

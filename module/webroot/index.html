@@ -3999,6 +3999,13 @@ async function loadDiag(){
   }
   try {
     const d = await ctl("diag");
+    // v3.42 诊断拆分：大字段逐个小包取，防桥截断成坏 JSON
+    for (const part of ["service_log","engine_log","meta_log","last_exit",
+        "float_log","splash_tree","browser_tree","browser_windows",
+        "splash_snapshot"]) {
+      try { const r = await ctl("diag-part " + part);
+            if (r && r.ok && r.data_b64) d[part] = r.data_b64; } catch(e){}
+    }
     try { renderDiagInsights(d); } catch(e){}
     const dec = s => s ? unb64Loose(s) : "（空）";
     lines.push("模块版本: " + d.version + "，引擎运行: " + d.running +

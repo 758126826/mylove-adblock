@@ -2989,16 +2989,43 @@ version_linkage() { # 输出 ok|bad:原因；版本号全联动：prop/customize
     echo "ok"
 }
 
-cmd_diag() {
-    # v3.41 诊断单行限长：旧版各日志/节点树尾部合计约165KB，
-    # 超管理器桥 stdout 上限被截断成非法 JSON，诊断/上传全坏；
-    # 现尾部收紧合计约45KB。
+cmd_diag() { cmd_diag_impl lite; }
+cmd_diag_full() { cmd_diag_impl full; }
+# v3.42 诊断真修拆分：v3.41 收紧后单行仍约52KB，真机桥仍截断
+# 成非法 JSON。现 diag 只回小字段（<8KB），日志/节点树大字段
+# 改 diag-part 逐个取（每包 <9KB），WebUI 分段拼回；上传走
+# 内部 full 版不经桥，内容不减。
+cmd_diag_part() {
+    _f=""; _cap=4096
+    case "$1" in
+        service_log) _f="$DATA/service.log" ;;
+        engine_log) _f="$DATA/engine.log" ;;
+        meta_log) _f="$DATA/meta.log" ;;
+        last_exit) _f="$DATA/engine.exit" ;;
+        float_log) _f="$FLOAT_DIR/a11y_clicks.txt" ;;
+        splash_tree) _f="$FLOAT_DIR/splash_tree.txt" ;;
+        browser_tree) _f="$FLOAT_DIR/browser_tree.txt"; _cap=6144 ;;
+        browser_windows) _f="$FLOAT_DIR/browser_windows.txt" ;;
+        splash_snapshot) _f="$DATA/splash_snapshot.txt"; _cap=6144 ;;
+        *) echo '{"ok":false,"error":"unknown diag part"}'; return 1 ;;
+    esac
+    _b=""
+    [ -f "$_f" ] && _b=$(tail -c "$_cap" "$_f" 2>/dev/null | base64 | tr -d '\n')
+    printf '{"ok":true,"part":"%s","data_b64":"%s"}\n' "$1" "$_b"
+}
+cmd_diag_impl() {
+    _diag_mode="${1:-lite}"
     # v1.5 诊断区数据源：自启/引擎/meta 日志尾部 + 关键状态，
     # Young 截图即可定位自启与图标问题，不用再盲试。
     ensure_defaults
     tail_b64() {
+        if [ "$_diag_mode" != "full" ]; then printf ''; return; fi
         if [ -f "$1" ]; then tail -c 2048 "$1" 2>/dev/null | base64 | tr -d '\n'
         else printf ''; fi
+    }
+    big_b64() { # $1=文件 $2=上限；lite 模式不带大字段
+        if [ "$_diag_mode" != "full" ]; then printf ''; return; fi
+        cat "$1" 2>/dev/null | tail -c "$2" | base64 | tr -d '\n'
     }
     pid=$(daemon_pid)
     icons_count=0
@@ -3142,7 +3169,7 @@ cmd_diag() {
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
         "$(tail_b64 "$DATA/meta.log")" \
-        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
+        "$(big_b64 "$FLOAT_DIR/a11y_clicks.txt" 4096)" \
         "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)" \
@@ -3150,16 +3177,16 @@ cmd_diag() {
         "$a11y_clean_now" "$a11y_speed_now" "$a11y_has_browser_now" \
         "$diag_browser_listed" "$(json_escape "$diag_browser_scan")" \
         "$diag_browser_tree_ok" "$diag_browser_windows_ok" \
-        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
-        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
-        "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
+        "$(big_b64 "$FLOAT_DIR/splash_tree.txt" 4096)" \
+        "$(big_b64 "$FLOAT_DIR/browser_tree.txt" 6144)" \
+        "$(big_b64 "$FLOAT_DIR/browser_windows.txt" 4096)" \
         "$diag_a11y_backoff" "$a11y_speed_cfg" "$diag_a11y_speed_eff" "$(json_escape "$diag_a11y_fg")" \
         "$diag_a11y_scr" "$diag_a11y_apk_match" \
         "$(_hp=$(cat "$DATA/.a11y_heal_pause" 2>/dev/null | tr -d ' \r\n'); case "$_hp" in ''|*[!0-9]*) echo false ;; *) [ $(( $(date +%s) - _hp )) -lt 21600 ] && echo true || echo false ;; esac)" \
         "$([ -f "$DATA/a11y_install.err" ] && echo true || echo false)" \
         "$(json_escape "$skip_ver")" "$skip_hits" \
         "$diag_block_top" "$(json_escape "$diag_block_top_white")" "$diag_leak" \
-        "$(cat "$DATA/splash_snapshot.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
+        "$(big_b64 "$DATA/splash_snapshot.txt" 6144)" \
         "$(json_escape "$diag_click_stats")" \
         "$(grep -o 'matches' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')" \
         "$(v=$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1); echo ${v:-0})" \
@@ -3189,7 +3216,7 @@ cmd_upload_issue() {
     esac
     # v3.34：被拦 Top / 漏网候选按脱敏约定不上传（剥掉字段）
     # v3.38：点击记录只留「时间+动作」并给包名打码；引擎日志整行剥掉「自动判定广告加入拦截：域名」（不上传任何域名）
-    diag_json=$(cmd_diag | sed 's/,"block_top":"[^"]*"//; s/,"leak_candidates":"[^"]*"//')
+    diag_json=$(cmd_diag_full | sed 's/,"block_top":"[^"]*"//; s/,"leak_candidates":"[^"]*"//')
     _flt_plain=$(awk '{ if (NF >= 3) print $1, $2, "[包名已脱敏]"; else print }' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 32768)
     _flt_b64=$(printf '%s' "$_flt_plain" | base64 | tr -d '\n')
     _eng_b64=$(grep -v '自动判定广告加入拦截' "$DATA/engine.log" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')
@@ -3362,7 +3389,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper|skip-rules-info|update-skip-rules) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|diag-part|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper|skip-rules-info|update-skip-rules) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -3403,6 +3430,7 @@ case "$1" in
         echo '{"ok":true,"log_auto_off":false}' ;;
     status) cmd_status ;;
     diag) cmd_diag ;;
+    diag-part) cmd_diag_part "$2" ;;
     skip-rules-info) cmd_skip_rules_info ;;
     set-skip-rules-sync)
         case "$2" in 0|1) ensure_defaults; cfg_set skip_rules_sync "$2"; echo '{"ok":true}' ;;
