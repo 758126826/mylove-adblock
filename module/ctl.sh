@@ -1868,7 +1868,7 @@ cmd_status() { # [fast|full] fast 只读快字段，慢项用上次全量缓存
     esac
     case "$cfg_ui_style" in
         jade|material|titan|miuix|aurora|glass|terminal|newspaper|hud|amp|bento) ui_style="$cfg_ui_style" ;;
-        *) ui_style=bento ;;
+        *) ui_style=titan ;;
     esac
     ui_colors=$(printf '%s' "$cfg_ui_colors" | grep -E '^((on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6}|default),?)+$' || true)
     ui_wall=$(printf '%s' "$cfg_ui_wall" | grep -E '^[0-9]{1,3}:[0-9]{1,3}:[0-9]{1,3}(:[01](:[0-9]{1,2})?)?$' || true)
@@ -4038,10 +4038,10 @@ cmd_diag_impl() {
         bo_now=$(grep -E '^lvl=' "$DATA/.a11y_backoff" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \r')
         case "$bo_now" in ''|*[!0-9]*) ;; *) diag_a11y_backoff="$bo_now" ;; esac
     fi
-    # v3.37 点击记录统计：新旧动作名全算（关闭网页弹窗/关闭应用浮层并入）
+    # v3.63 点击记录统计：只数最近30条（同bounds同action 1.5秒内去重，与WebUI一致）
     diag_click_stats="跳过 0 · 关闭广告卡 0 · 关闭弹窗广告 0 · 关闭网页弹窗 0 · 关闭应用浮层 0 · 不感兴趣 0"
     if [ -f "$FLOAT_DIR/a11y_clicks.txt" ]; then
-        diag_click_stats=$(awk '$1 ~ /^[0-9]+$/ {a=$2; sub(/-.*/,"",a); c[a]++} END{printf "跳过 %d · 关闭广告卡 %d · 关闭弹窗广告 %d · 关闭网页弹窗 %d · 关闭应用浮层 %d · 不感兴趣 %d", c["跳过"], c["关闭广告卡"], c["关闭弹窗广告"], c["关闭网页弹窗"], c["关闭应用浮层"], c["不感兴趣"]}' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
+        diag_click_stats=$(awk '$1 ~ /^[0-9]+$/ && NF>=2 {k=""; if(match($0,/bounds=[^ ]+/))k=substr($0,RSTART,RLENGTH); if(match($0,/action=[^ ]+/))k=k substr($0,RSTART,RLENGTH); if(k!="" && (k in seen) && $1-seen[k]<1500) next; if(k!="")seen[k]=$1; n++; a[n]=$2; sub(/-.*/,"",a[n])} END{st=n-29; if(st<1)st=1; for(i=st;i<=n;i++)c[a[i]]++; printf "跳过 %d · 关闭广告卡 %d · 关闭弹窗广告 %d · 关闭网页弹窗 %d · 关闭应用浮层 %d · 不感兴趣 %d", c["跳过"], c["关闭广告卡"], c["关闭弹窗广告"], c["关闭网页弹窗"], c["关闭应用浮层"], c["不感兴趣"]}' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
         [ -n "$diag_click_stats" ] || diag_click_stats="跳过 0 · 关闭广告卡 0 · 关闭弹窗广告 0 · 关闭网页弹窗 0 · 关闭应用浮层 0 · 不感兴趣 0"
     fi
     # v3.44 字段全清洗：数值/布尔只许合法字面量，字符串
@@ -4061,8 +4061,9 @@ cmd_diag_impl() {
     status_fast_ms=$(awk '{print $2+0}' "$DATA/.status_timing.fast" 2>/dev/null | head -n 1); case "$status_fast_ms" in ''|*[!0-9]*) status_fast_ms=0 ;; esac
     _bool() { case "$1" in true|false) echo "$1" ;; *) echo false ;; esac; }
     if [ "$_diag_mode" = "lite" ]; then
-        printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"boot_completed":"%s","profile":"%s","scope":"%s","response":"%s","adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
+        printf '{"ok":true,"version":"%s","version_code":%s,"running":%s,"pid":%s,"ready":%s,"autostart":%s,"boot_completed":"%s","profile":"%s","scope":"%s","response":"%s","adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
             "$(json_escape "$version")" \
+            "$(_num "$(grep -E '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r ')")" \
             "$([ -n "$pid" ] && echo true || echo false)" "$(_num "${pid:-0}")" \
             "$(_bool "$ready_ok")" "$(_num "$(cfg_bool autostart 1)")" \
             "$boot_completed" "$(profile_get)" \
@@ -4116,8 +4117,9 @@ cmd_diag_impl() {
             "$(skip_load_json_fields compact)"
         return
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","response":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
+    printf '{"ok":true,"version":"%s","version_code":%s,"running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","response":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
         "$(json_escape "$version")" \
+        "$(_num "$(grep -E '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r ')")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
         "$(cfg_bool autostart 1)" \
