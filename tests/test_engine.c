@@ -1287,6 +1287,22 @@ int main(void) {
         hl = build_client_hello(hello, "safe.ads.example.com", 0);
         CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
                                matched, sizeof(matched)) == 0);
+        /* v3.47 深度只封广告专用门：共用主域名哪怕规则误含
+           父域也不封，广告专用域名照常封 */
+        rules_add_line(&r, "weixin.qq.com", NULL);
+        rules_add_line(&r, "coolapk.com", NULL);
+        CHECK(deep_shared_main("mp.weixin.qq.com") == 1);
+        CHECK(deep_shared_main("api.coolapk.com") == 1);
+        CHECK(deep_shared_main("gdt.qq.com") == 0);
+        hl = build_client_hello(hello, "mp.weixin.qq.com", 0);
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 0);
+        hl = build_client_hello(hello, "api.coolapk.com", 0);
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 0);
+        hl = build_client_hello(hello, "ad.weixin.qq.com", 0);
+        CHECK(deep_sni_blocked(&r, hello, hl, sni, sizeof(sni),
+                               matched, sizeof(matched)) == 1);
         rules_free(&r);
     }
     /* ---- DoH IP table: v4/v6 hits and non-hits ---- */

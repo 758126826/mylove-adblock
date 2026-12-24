@@ -1298,6 +1298,35 @@ int tls_parse_sni(const uint8_t *buf, size_t len, char *out, size_t outsz) {
     strcpy(out, sni);
     return 1;
 }
+/* v3.47 深度净化加强口径（Young 拍板）：只封广告专用门，
+ * 保正常功能。正文与广告共用的主域名（公众号文章、应用
+ * 接口/登录/小程序主域名等）深度路径永不封，哪怕规则文件
+ * 里误含其父域；同域名广告只能断素材、卡位删不掉，这是
+ * 原理上限。广告专用域名（素材/统计/联盟/SDK/投放）不在
+ * 此表，SNI/DoH/CNAME 绕 DNS 路径照常封。 */
+static const char *const DEEP_SHARED_MAIN[] = {
+    "mp.weixin.qq.com", "api.weixin.qq.com", "open.weixin.qq.com",
+    "servicewechat.com", "api.coolapk.com", "www.coolapk.com",
+    "api.bilibili.com", "www.bilibili.com", "api.zhihu.com",
+    "www.zhihu.com", "api.weibo.cn", "m.weibo.cn",
+    "api.douyin.com", "www.douyin.com", "api.kuaishou.com",
+    "www.kuaishou.com", "api.taobao.com", "www.taobao.com",
+    "api.jd.com", "www.jd.com", "api.pinduoduo.com",
+    "mobile.yangkeduo.com", "api.iqiyi.com", "www.iqiyi.com",
+    "api.youku.com", "www.youku.com",
+};
+int deep_shared_main(const char *name) {
+    if (!name || !*name) return 0;
+    size_t nl = strlen(name);
+    for (size_t i = 0; i < sizeof(DEEP_SHARED_MAIN)/sizeof(*DEEP_SHARED_MAIN); i++) {
+        const char *d = DEEP_SHARED_MAIN[i];
+        size_t dl = strlen(d);
+        if (nl == dl && strcmp(name, d) == 0) return 1;
+        if (nl > dl && name[nl - dl - 1] == '.'
+                && strcmp(name + nl - dl, d) == 0) return 1;
+    }
+    return 0;
+}
 /* SNI deep decision: 1 if the ClientHello SNI hits the rule set
  * (including the mp/DoH built-in domains, which live in the same
  * Rules). sni/matched (if given) receive the parsed name and the
@@ -1309,6 +1338,7 @@ int deep_sni_blocked(const Rules *r, const uint8_t *payload, size_t len,
     char name[MAX_DOMAIN + 1];
     if (tls_parse_sni(payload, len, name, sizeof(name)) != 1) return 0;
     if (sni && sni_sz) snprintf(sni, sni_sz, "%s", name);
+    if (deep_shared_main(name)) return 0; /* 共用主域名永不封 */
     return rules_match(r, name, matched, msz);
 }
 
@@ -1482,6 +1512,7 @@ int deep_cname_blocked(const Rules *r, const uint8_t *dns, size_t len,
     if (n <= 0) return 0;
     if (info.qname[0] && rules_is_whitelisted(r, info.qname)) return 0;
     for (int i = 0; i < n; i++) {
+        if (deep_shared_main(info.targets[i])) continue;
         if (rules_match(r, info.targets[i], matched, msz)) {
             if (target && tsz) snprintf(target, tsz, "%s", info.targets[i]);
             return 1;
@@ -2364,6 +2395,14 @@ static const char *BUILTIN_BLACK[] = {
     "pangolin-sdk-toutiao-b.com", "sigmob.cn", "sigmob.com",
     "anythinktech.com", "toponad.com", "mobads.baidu.com",
     "cpro.baidu.com", "httpdns.qq.com", "httpdns.alicdn.com",
+    /* v3.47 深度加强：已知广告专用域名（素材/联盟/统计投放，
+     * 无正常正文功能），深度名单应用绕 DNS 直连也封；
+     * 共用主域名不在此列且有 DEEP_SHARED_MAIN 保护。 */
+    "doubleclick.net", "googlesyndication.com",
+    "googleadservices.com", "adservice.google.com",
+    "ads.facebook.com", "an.facebook.com",
+    "advertising.twitter.com", "ads.linkedin.com",
+    "bat.bing.com", "ads.pinterest.com",
 };
 static void rules_add_builtin_white(Rules *r) {
     for (size_t i = 0; i < sizeof(BUILTIN_BLACK)/sizeof(*BUILTIN_BLACK); i++) {

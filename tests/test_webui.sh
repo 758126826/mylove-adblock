@@ -314,6 +314,10 @@ setTimeout(async () => {
     navEl.getBoundingClientRect().width / 2 - document.documentElement.clientWidth / 2) < 3));
   document.querySelector('[data-page="settings"]').click(); await sleep(300);
   out.push('settingIcons=' + (document.querySelectorAll('.chip svg').length >= 8));
+  // v3.47 色板懒建：点开哪类才建哪类，逐个点开后每类应有 65+ 色
+  for (const k of ['on','off','accent','ambient','btn']){
+    document.querySelector('[data-color-pick="' + k + '"]').click(); await sleep(80);
+  }
   out.push('colorRows=' + (['on','off','accent','ambient','btn'].every(k =>
     document.querySelector('[data-color-pick="' + k + '"]') &&
     document.querySelectorAll('#palette-' + k + ' .swatch').length >= 65)));

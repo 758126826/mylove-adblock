@@ -900,22 +900,22 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 @media (prefers-reduced-motion:reduce){:root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="aurora"],[data-style="bento"]) .hero:after{animation:none!important}}
 /* 设置页卡顿根因：玻璃风每张卡/按钮/输入框都 backdrop-blur，
    长页滚动逐帧重算模糊。设置页只保留卡片一层模糊并降半径，
-   卡内小件不再叠模糊；离屏卡片 content-visibility 跳过渲染。 */
+   卡内小件不再叠模糊。
+   v3.47 设置页往下滑加载慢根因：旧版给设置/首页每张卡加了
+   content-visibility:auto，离屏卡片被跳过渲染只留 480px
+   占位，快速下滑时卡片进屏才现画，真机表现为下面一片空白
+   过好大一会才出来。现取消卡片级延迟渲染（卡片数量有限，
+   一次画完滚动不再空白）；日志区/应用行保留延迟渲染。 */
 :root[data-style="glass"] #page-settings .card{backdrop-filter:blur(12px) saturate(1.45);-webkit-backdrop-filter:blur(12px) saturate(1.45)}
 :root[data-style="glass"] #page-settings .btns button,
 :root[data-style="glass"] #page-settings .chip,
 :root[data-style="glass"] #page-settings input[type="text"],
 :root[data-style="glass"] #page-settings textarea,
 :root[data-style="glass"] #page-settings .switch i{backdrop-filter:none;-webkit-backdrop-filter:none}
-#page-settings .card{content-visibility:auto;contain-intrinsic-size:auto 480px}
-#page-home .card{content-visibility:auto;contain-intrinsic-size:auto 420px}
-/* v3.19 下拉遮挡根因：content-visibility:auto 带 paint containment，
-   会把伸出卡片的下拉菜单裁掉（界面风格菜单只露最后几项，
-   v3.16 设置页性能优化引入；旧 .card:has 规则特异性低于
-   #page-settings .card 压不住）。菜单打开时该卡片取消裁切并抬层，
-   关菜单自动恢复离屏跳过渲染，性能优化不丢。 */
+/* v3.19 下拉遮挡：菜单打开时该卡片取消裁切并抬层，防下拉
+   菜单被卡片 overflow 裁掉（界面风格菜单只露最后几项）。 */
 #page-settings .card:has(.pickmenu.open),#page-home .card:has(.pickmenu.open){
-  content-visibility:visible;overflow:visible;position:relative;z-index:65}
+  overflow:visible;position:relative;z-index:65}
 #logView{content-visibility:auto;contain-intrinsic-size:auto 260px}
 /* v3.17 速度选项圆润胶囊：容器与按键同圆角、跟随各风格配色变量，不突兀 */
 .seg{display:flex;gap:4px;margin-top:8px;padding:4px;border-radius:99px;background:var(--soft);border:1px solid var(--line)}
@@ -954,7 +954,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 
     <div class="actions">
       <button id="btnToggle" data-act aria-label="启动或停止去广告引擎">启动</button>
-      <button id="btnSync" data-act aria-label="同步当前档位 DNS 规则">同步DNS规则</button>
+      <button id="btnSync" data-act aria-label="一键同步轻量全量与跳过规则">同步规则</button>
       <button id="btnCustomEntry" aria-label="打开手动添加规则页">自定义规则</button>
     </div>
 
@@ -1001,22 +1001,23 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名 mp.weixin.qq.com 不拦、阅读不受影响；广告位可能空白。订阅列表广告卡若由聊天应用长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
         <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
-        <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选哪个清哪个、选浏览器点浏览器弹窗的关闭叉），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
+        <div class="d" id="a11yDesc">默认关，跳过名单默认是空的，选哪个应用就只清哪个（选浏览器点浏览器弹窗的关闭叉），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统与聊天类等有风险和正常弹窗多的应用，聊天类绝不默认勾选防检测封号）。耗电说明：只扫正在前台的名单应用，不打开名单应用就不扫，息屏或关开关不扫；若把全部应用都加进来，任何应用在前台都会高频扫描，耗电和误点都会明显增加，所以名单交给用户自己选。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
         <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button>
-        <button id="btnSkipRules" aria-label="按已填地址更新开屏跳过规则库">更新跳过规则</button>
+        <button id="btnSkipRules" aria-label="按规则库地址更新开屏跳过规则">更新跳过规则</button>
+        <button id="btnSkipRulesForce" aria-label="强制重新拉取同一版本跳过规则">强制重新拉取</button>
         <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入跳过规则</button>
         <input type="file" id="skipRulesFile" accept=".json,application/json" style="display:none"></div>
-        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用、不联网；规则库地址由你自己填（空=只用内置）。只有点「更新跳过规则」才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，只支持本项目自有格式（format=mylove-skip-rules/1），文件不合规会写明原因并保留旧规则；含支付/登录/下载等危险词的规则不会执行。</div>
-        <div class="row" style="margin-top:6px"><div class="t">规则库地址（自填，不内置第三方地址）</div>
-          <div class="d">填你信任的 https:// 规则文件地址（同目录需有 .sha256 与 .sig）。留空 = 不联网更新，只用内置离线规则。</div></div>
+        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用；规则库地址已默认填好（见下方对话框），可直接点「更新跳过规则」或「同步规则」更新，也可删掉换成别人的地址。只有点更新/同步才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，只支持本项目自有格式（format=mylove-skip-rules/1），文件不合规会写明原因并保留旧规则；含支付/登录/下载等危险词的规则不会执行。</div>
+        <div class="row" style="margin-top:6px"><div class="t">规则库地址（默认已填，可删可换）</div>
+          <div class="d">对话框里默认填的是本模块的跳过规则库地址，可直接更新；想用别人的就删掉换成你信任的 https:// 地址（同目录需有 .sha256 与 .sig）；删空保存 = 不联网更新、只用内置离线规则，默认地址不会再自动填回。</div></div>
         <div class="btns" style="margin-top:6px">
-          <input id="skipRulesUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务器/skip_rules.json" aria-label="规则库更新地址" style="flex:1 1 220px;min-width:0;box-sizing:border-box">
+          <input id="skipRulesUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json" value="https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json" aria-label="规则库更新地址" style="flex:1 1 220px;min-width:0;box-sizing:border-box">
           <button id="btnSkipRulesUrlSave" aria-label="保存规则库地址">保存地址</button>
         </div>
-        <div class="row" style="margin-top:6px"><div><div class="t">跳过规则随同步DNS规则一起更新</div>
-          <div class="d">开：点「同步DNS规则」时顺带更新跳过规则（DNS规则=拦域名，跳过规则=点跳过/关闭按钮，两套分开）（需已填 https 规则库地址）。关：只点「更新跳过规则」才更新。</div></div>
+        <div class="row" style="margin-top:6px"><div><div class="t">跳过规则随同步规则一起更新</div>
+          <div class="d">默认开：点「同步规则」时轻量+全量 DNS 规则与跳过规则一键一起更新（DNS规则=拦域名，跳过规则=点跳过/关闭按钮，两套分开；规则库地址默认已填）。关：同步规则只更新 DNS 规则，跳过规则只点「更新跳过规则」才更新。</div></div>
           <label class="switch"><input type="checkbox" id="swSkipSync" data-act aria-label="跳过规则随同步一起更新"><i></i></label></div>
         <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；原始名单为空，勾选保存后才生效。清理速度（默认极速，闪窗最短接近人眼看不到；极速档误点风险略高，介意可调稳）：</div>
         <div class="seg" id="a11ySpeedSeg" role="group" aria-label="广告清理速度">
@@ -1028,7 +1029,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div id="a11yClicks" style="display:none"></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">深度净化（模式二）</div>
-        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 度化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。同域名下发的广告卡（如聊天应用长连接同域广告）仍删不掉，只能断其素材请求。某个应用异常时先关这个排查。</div>
+        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 度化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。只封广告专用域名（素材/统计/联盟/投放），正文与广告共用的主域名绝不封、保正常功能；同域名下发的广告卡仍删不掉，只能断其素材、卡位会留着，这是原理上限。聊天类应用不会被默认或一键推荐加入名单。某个应用异常时先关这个排查。</div>
         <div class="d" id="deepStats" style="display:none"></div>
         <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页度化名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用去广告小工具的元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
         <div class="btns" style="margin-top:8px">
@@ -1077,7 +1078,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnA11yBulk" aria-label="一键勾选大部分应用并排除有风险应用">一键勾选大部分应用</button>
         <button id="btnA11yClear" aria-label="清空跳过名单勾选">清空勾选</button>
       </div>
-      <p class="d" id="a11yBulkNote" style="display:none;margin-bottom:10px">一键勾选会自动排除：系统应用、银行/支付/钱包/证券、密码/验证器、电话/短信/相机/闹钟/日历/地图/邮箱等正常弹窗多的应用；浏览器会勾上（点弹窗广告关闭叉）。勾完记得点「保存跳过名单」。</p>
+      <p class="d" id="a11yBulkNote" style="display:none;margin-bottom:10px">一键勾选会自动排除：系统应用、银行/支付/钱包/证券、密码/验证器、聊天类应用、电话/短信/相机/闹钟/日历/地图/邮箱等正常弹窗多的应用；浏览器会勾上（点弹窗广告关闭叉）。勾完记得点「保存跳过名单」。</p>
       <input type="search" id="appSearch" placeholder="搜索应用名称或包名…" aria-label="搜索应用包名">
       <p id="appCount" style="margin-top:10px">读取中…</p>
       <div id="appList"></div>
@@ -1205,15 +1206,15 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
-      <p>格式：名称|地址|类型。同步只更新当前档位，<b>点同步时合并生效</b>：
+      <p>格式：名称|地址|类型。手动点「同步规则」<b>轻量+全量两档一起同步</b>（跳过规则也顺带更新，见首页开关），<b>点同步时合并生效</b>：
         轻量档合并全部轻量清单源 + 自加规则列表（raw）源；全量档合并全部全量清单源 + 自加 raw 源，
-        合并去重后替换当前档规则（默认上游 raw 只在全量清单全失败时回退，并有防降级门槛）。
+        合并去重后替换两档规则（默认上游 raw 只在全量清单全失败时回退，并有防降级门槛）。后台自动更新仍只同步当前档位，省流量省电。
         清单源带签名验签（Ed25519）+ sha256 校验，验不过拒绝使用。
         <b>警告：raw 源无签名校验，其白名单可放行任意域名；http 明文源可被中间人篡改。
         只添加可信源，优先 https。</b></p>
       <div class="setrow"><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5a7 7 0 0 1 12-4.6"/><path d="M19 11.5a7 7 0 0 1-12 4.6"/><path d="M17.5 3v5h-5"/><path d="M6.5 21v-5h5"/></svg></span>
         <div class="grow"><div class="t">自动更新网络</div>
-        <div class="d">后台自动更新每 12 小时判定一次（分钟级检测网络，满足条件即补更），网络条件就按这里选的来（仅 WiFi / 仅流量 / 不限）；手动点同步不受间隔和网络限制。先拉几百字节清单比对，无变化不下载（轻量包约 0.2MB，全量包约 3.1MB）。</div></div>
+        <div class="d">后台自动更新每 12 小时判定一次（分钟级检测网络，满足条件即补更），网络条件就按这里选的来（仅 WiFi / 仅流量 / 不限）；手动点同步不受间隔和网络限制，一次同步轻量+全量+跳过规则。先拉几百字节清单比对，无变化不下载（轻量包约 0.2MB，全量包约 3.1MB，两档都有新版时流量约两档之和）。</div></div>
         <div class="pickwrap">
           <button type="button" class="pickbtn" id="btnNetMode" data-act
             aria-haspopup="true" aria-expanded="false"
@@ -1235,12 +1236,12 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnAddSource" data-act aria-label="一键添加规则源">一键添加规则源</button>
       </div>
       <p>粘贴链接点添加，自动识别类型（清单/轻量清单/规则列表）、校验打得开且格式对、去重后保存；
-        保存后点「立即同步」合并生效（自加规则列表源两档都合并，清单源按档位合并）。
+        保存后点「立即同步」合并生效（轻量+全量两档与跳过规则一起更新；自加规则列表源两档都合并，清单源按档位合并）。
         raw/http 源未签名，添加前确认来源可信。</p>
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
       <div class="btns">
         <button id="btnSaveSources" data-act aria-label="保存更新源">保存更新源</button>
-        <button id="btnSync2" data-act aria-label="立即同步当前档位规则">立即同步</button>
+        <button id="btnSync2" data-act aria-label="立即同步轻量全量与跳过规则">立即同步</button>
         <button id="btnReload" data-act aria-label="重载引擎">重载引擎</button>
         <button id="btnRollbackRules" data-act aria-label="回退到上一版规则">回退上一版规则</button>
       </div>
@@ -1269,7 +1270,8 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     </div>
     <div class="card pad" id="deepGuideCard">
       <h2><span class="chip" data-tone="violet" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>深度净化（模式二）操作说明</h2>
-      <p><b>这是干什么的：</b>有些应用会绕开普通拦截偷偷连广告。打开这个开关后，只对你勾选的应用多查一层，把这种偷连也断掉。没勾选的应用不受影响。</p>
+      <p><b>这是干什么的：</b>有些应用会绕开普通拦截偷偷连广告。打开这个开关后，只对你勾选的应用多查一层，只封广告专用域名（素材/统计/联盟/投放），把这种偷连也断掉；正文与广告共用的主域名绝不封，保正常功能。没勾选的应用不受影响，聊天类应用不会被默认或一键推荐加入。</p>
+      <p style="margin-top:8px"><b>上限实话：</b>广告和正文共用同一个域名时，封了正文也打不开，所以只能断掉广告素材，广告卡位删不掉、可能留空白。</p>
       <p style="margin-top:8px"><b>怎么用（照着点）：</b>① 点下面这个开关打开（会先弹一个说明框，看完点「确认开启」）；② 点「选深度应用」，把广告多的应用打勾，点保存；③ 哪个应用打开后没网/变慢，先回来把这个开关关掉试试，关掉就恢复原样。</p>
       <p style="margin-top:8px"><b>看到广告没拦住怎么办：</b>先到首页打开「流量日志」，再打开那个应用让广告出来一次，回来本页上面的流量日志区，点「查看日志」，找到不认识的地址点「标记拦截」，以后它就被拦了。标错了去「自定义规则」删掉那一行就行。</p>
       <p style="margin-top:8px"><b>网页里的弹窗：</b>看下面「浏览器里还有弹窗广告？照着点就行」那一节，照着三步点。</p>
@@ -1376,7 +1378,8 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     <p style="margin:0 0 10px"><b>能解决什么</b><br>
       · 应用硬编码 IP 直连广告/DoH 绕过 DNS：封已知 DoH 服务器 IP、看 TLS 连接头几包的 SNI 域名断广告连接；<br>
       · CNAME 伪装追踪：查 DNS 应答的 CNAME 链，伪装成正常域名的追踪/广告照样拦；<br>
-      · 与域名标记记忆配合：日志里标记过的域名，深度应用直连也拦。</p>
+      · 与域名标记记忆配合：日志里标记过的域名，深度应用直连也拦；<br>
+      · 只封广告专用域名，正文与广告共用的主域名绝不封；同域名广告只能断素材、卡位删不掉。</p>
     <p style="margin:0 0 10px"><b>可能出现的问题</b><br>
       · 误杀：个别应用直连域名被误判可能联网异常/变慢，异常先关本开关排查，关掉即完全恢复；<br>
       · DoH IP 封锁会影响走这些 IP 的服务（如把 8.8.8.8/1.1.1.1 当普通服务器用的应用）；<br>
@@ -1420,9 +1423,9 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   <div style="width:100%;max-width:440px;max-height:86vh;overflow:auto;border-radius:20px;padding:18px;background:var(--card,#fff);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)">
     <h3 style="margin:0 0 10px">打开广告清理？先看清这几条</h3>
     <p style="margin:0 0 10px"><b>它做什么</b><br>
-      · 名单默认是空的，你选哪个应用就只清哪个（选哪个清哪个、选浏览器点弹窗关闭叉），没选的应用绝不碰；<br>
+      · 名单默认是空的，你选哪个应用就只清哪个（选浏览器点弹窗关闭叉），没选的应用绝不碰，聊天类应用不会被默认勾选；<br>
       · 启动页广告自动点「跳过」，广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉；<br>
-      · 不读聊天内容、不联网、不上传任何数据。打开后先去「选跳过应用」勾选并保存，名单为空时什么都不会点。</p>
+      · 不读聊天内容、不上传任何数据（点同步/更新规则时才联网下载规则）。打开后先去「选跳过应用」勾选并保存，名单为空时什么都不会点；只扫前台名单应用，不打开名单应用就不扫，息屏或关开关不扫，不会一直耗电。</p>
     <p style="margin:0 0 10px"><b>可能出现的问题（误触）</b><br>
       · 广告卡会先出现再被点掉，可能闪一下；已尽量加快做到接近无感，但完全不闪做不到；<br>
       · 它是看屏幕文字找按钮来点，极少数情况下可能点错（比如页面上正好有写着「关闭/跳过」的正常按钮，浏览器正常弹窗的关闭叉也可能被点）；已做限制：只点小按钮、带支付/确认/登录/下载/密码/转账等字样的一律不点、点错一次不会连点、一键勾选自动排除银行/支付/密码/系统等风险应用；<br>
@@ -1469,7 +1472,7 @@ let apps = [], appsLoaded = false, appRenderLimit = 100, busy = false, lastCheck
 let appsListMode = "scope"; /* scope=放行/拦截 deep=深度 a11y=自动跳过 */
 /* v3.14 自动跳过内置名单（与 adclean 小应用一致）；没自定义过时
    应用页按这份显示勾选，保存后以勾选为准。 */
-const BUILTIN_A11Y = ["com.coolapk.market","com.tencent.mm","com.tencent.mobileqq",
+const BUILTIN_A11Y = ["com.coolapk.market",
   "com.zhihu.android","tv.danmaku.bili","com.qiyi.video","com.youku.phone",
   "com.taobao.taobao","com.jingdong.app.mall","com.xunmeng.pinduoduo",
   "com.ss.android.ugc.aweme","com.smile.gifmaker","com.netease.cloudmusic",
@@ -1591,7 +1594,7 @@ async function exec(cmd){
 function ctlTimeoutMs(args){
   const cmd = String(args).trim().split(/\s+/)[0];
   if (cmd === "sync" || cmd === "sync-auto") return 320000;
-  if (cmd === "update-skip-rules") return 90000; // shell 下载30+sha15+sig15+校验，界面90留余量
+  if (cmd === "update-skip-rules" || cmd === "update-skip-rules-force") return 90000; // shell 下载30+sha15+sig15+校验，界面90留余量
   if (cmd === "start" || cmd === "rollback-rules" || cmd === "upload-issue" ||
       cmd === "add-source" || cmd === "selfcheck") return 60000;
   return 30000;
@@ -1754,7 +1757,7 @@ function setBusy(on, label){
     b.classList.toggle("syncing", !!on);
     b.setAttribute("aria-busy", on ? "true" : "false");
     if (label) b.textContent = label;
-    else b.textContent = b.id === "btnSync" ? "同步DNS规则" : "立即同步"; });
+    else b.textContent = b.id === "btnSync" ? "同步规则" : "立即同步"; });
   updateSaveButtons();
 }
 function updateSaveButtons(){
@@ -2136,7 +2139,7 @@ async function refreshApps(){
         deep: old.deep !== undefined ? old.deep : !!a.deep,
         a11y: old.a11y !== undefined ? old.a11y : !!a.a11y}) : a;
     });
-    let a11ySet = new Set(); /* v3.16 原始名单为空，用户勾选保存后才生效 */
+    let a11ySet = new Set(); /* v3.47 名单默认空、用户自选，保存过的以文件为准 */
     try {
       const ra = await ctl("get-a11y-apps");
       const txt = ra && ra.apps ? unb64(ra.apps).trim() : "";
@@ -2225,7 +2228,7 @@ function renderAppsHead(){
   $("#appsDesc").textContent = deep
     ? "勾选的应用在开启首页「深度净化（模式二）」后被深度处理（SNI/DoH IP/CNAME）；没开深度净化时勾选不生效。保存后立即重载。"
     : a11y
-      ? "原始名单为空：勾选哪个应用就只清哪个（浏览器勾上会点弹窗广告关闭叉）；已勾选排最前面方便取消。保存后立即生效，没保存不生效。"
+      ? "原始名单为空：勾选哪个应用就只清哪个（浏览器勾上会点弹窗广告关闭叉，聊天类不会被一键勾选）；已勾选排最前面方便取消。保存后立即生效，没保存不生效。"
     : appsMode
       ? "勾选的应用进入拦截（仅直连 DNS 准，见下方归属限制）。"
       : "勾选的应用不拦截（仅直连 DNS 准，见下方归属限制）。";
@@ -2557,7 +2560,7 @@ function doSync(targetProfile){
   }
   /* 运行中又要同步另一档：排队补发，不吞点击 */
   const prof = targetProfile || state.profile || "light";
-  const profName = prof === "full" ? "全量" : "轻量";
+  const profName = targetProfile ? (prof === "full" ? "全量" : "轻量") : "轻量+全量+跳过";
   setBusy(true, "同步中…");  /* 点击即变色，哪怕排在其它操作后面 */
   toast("正在同步" + profName + "规则…");
   log("开始同步" + profName + "规则（网络差时可能需要一会儿）");
@@ -2575,15 +2578,28 @@ function doSync(targetProfile){
         r = await ctl(tp ? "sync " + tp : "sync");
       }
       let msg;
+      const skipNote = r.skip_rules_sync === "updated"
+          ? "，跳过规则新增 " + fmt(r.skip_added || 0) + " / 删除 " + fmt(r.skip_removed || 0)
+          : r.skip_rules_sync === "kept" ? "，跳过规则已是最新或更新失败保留旧规则" : "";
+      const keptNote = r.custom_kept !== undefined
+        ? "，保留自定义 " + fmt(r.custom_kept || 0) + " 条" : "";
       if (!r.ok) msg = "同步失败：" + (r.error || "未知错误");
+      else if (!tp && r.light_version !== undefined)
+        msg = "同步完成：轻量 " + fmt(r.light_black || 0) + " 条"
+          + (r.light_version ? "（" + r.light_version + "）" : "")
+          + "，全量 " + fmt(r.full_black || 0) + " 条"
+          + (r.full_version ? "（" + r.full_version + "）" : "")
+          + "，新增 " + fmt((r.light_added || 0) + (r.full_added || 0))
+          + " / 删除 " + fmt((r.light_removed || 0) + (r.full_removed || 0))
+          + keptNote + skipNote;
       else if (r.changed === false)
         msg = pn + "已是最新规则" + (r.version ? "（版本 " + r.version + "）" : "")
-          + (r.new_black ? "，共 " + fmt(r.new_black) + " 条，无变化未下载" : "，无变化未下载");
+          + (r.new_black ? "，共 " + fmt(r.new_black) + " 条，无变化未下载" : "，无变化未下载") + keptNote + skipNote;
       else if (r.new_black !== undefined)
         msg = pn + "同步完成：新增 " + fmt(r.added || 0) + " 条，清理失效 " + fmt(r.removed || 0)
           + " 条，总数 " + fmt(r.old_black || 0) + " → " + fmt(r.new_black) + " 条"
-          + (r.version ? "，版本 " + (r.old_version && r.old_version !== r.version ? r.old_version + " → " : "") + r.version : "");
-      else msg = pn + "规则已同步";
+          + (r.version ? "，版本 " + (r.old_version && r.old_version !== r.version ? r.old_version + " → " : "") + r.version : "") + keptNote + skipNote;
+      else msg = pn + "规则已同步" + skipNote;
       toast(msg); log(msg);
       return r;
     } catch(e){
@@ -2760,9 +2776,14 @@ function applyColors(persist){
     uiCtl("colors", "set-ui-colors " + parts);
   }
 }
-for (const key of Object.keys(COLOR_PALETTES)){
+/* v3.47 色板懒建：五类各 64 色共 320 个按钮旧版在脚本加载时
+   一次全建，拖慢首屏与设置页；现点开哪类才建哪类。 */
+const paletteBuilt = {};
+function buildPalette(key){
+  if (paletteBuilt[key]) return;
+  paletteBuilt[key] = true;
   const box = $("#palette-" + key);
-  if (!box) continue;
+  if (!box) return;
   for (const [name, val] of COLOR_PALETTES[key]){
     const b = document.createElement("button");
     b.type = "button"; b.className = "swatch"; b.dataset.colorVal = val;
@@ -2779,9 +2800,11 @@ for (const key of Object.keys(COLOR_PALETTES)){
     };
     box.appendChild(b);
   }
+  applyColors(false); /* 新建色板补选中态 */
 }
 document.querySelectorAll("[data-color-pick]").forEach(btn => {
   btn.onclick = () => {
+    buildPalette(btn.dataset.colorPick);
     const box = $("#palette-" + btn.dataset.colorPick);
     const willOpen = !box.classList.contains("open");
     document.querySelectorAll(".palette.open").forEach(x => x.classList.remove("open"));
@@ -3262,6 +3285,8 @@ function a11yRisky(a){
   if (a.system) return true;
   if (/^(android|com\.android\.|com\.google\.android\.(gms|gsf|packageinstaller|permissioncontroller)|com\.samsung\.android\.(incallui|dialer|messaging))/.test(pkg)) return true;
   if (/(bank|pay|wallet|alipay|unionpay|securities|stock|fund|insurance|loan|credit|authenticator|password|vpn|proxy)/i.test(pkg)) return true;
+  /* v3.47 聊天类绝不一键勾选（防检测封号），想加只能手动勾 */
+  if (pkg === "com.tencent.mm" || pkg === "com.tencent.mobileqq") return true;
   if (/(银行|支付|钱包|支付宝|云闪付|证券|股票|基金|保险|贷款|借款|信用卡|密码|验证器|令牌|电话|短信|相机|录音|闹钟|日历|计算器|文件管理|设置|安装器|备份|恢复|查找|定位|地图|导航|邮箱|通讯录|相册|时钟|天气)/.test(label)) return true;
   return false;
 }
@@ -3334,7 +3359,7 @@ if (bck) bck.onclick = async () => {
 const ba=$("#btnA11ySettings"); if(ba) ba.onclick=async()=>{try{const r=await ctl("open-a11y-settings"); toast(r&&r.ok?"已打开系统设置，找到「My Love 广告清理」打开":"打不开，请手动到系统设置→无障碍");}catch(e){toast("打不开，请手动到系统设置→无障碍");}};
 const bdr = $("#btnDeepRecommend");
 if (bdr) bdr.onclick = async () => {
-  const rec = ["com.coolapk.market","com.tencent.mm","com.tencent.mobileqq",
+  const rec = ["com.coolapk.market",
     "com.ss.android.ugc.aweme","com.smile.gifmaker","com.taobao.taobao",
     "com.jingdong.app.mall","com.xunmeng.pinduoduo","tv.danmaku.bili",
     "com.qiyi.video","com.youku.phone","com.zhihu.android","com.sina.weibo"];
@@ -4224,7 +4249,7 @@ document.addEventListener("visibilitychange", () => {
       pending.size === 0) refresh();
 });
 
-/* v3.38 规则库：默认离线；地址用户自填；仅用户点击才联网（https + sha256 + Ed25519 验签） */
+/* v3.47 规则库：地址默认填好可删可换；点更新/同步才联网（https + sha256 + Ed25519 验签） */
 window.__skipRulesUrl = "";
 async function refreshSkipRulesState(){
   try {
@@ -4234,11 +4259,11 @@ async function refreshSkipRulesState(){
       const cur = (r.url || "");
       window.__skipRulesUrl = cur;
       const inp = $("#skipRulesUrl");
-      if (inp && document.activeElement !== inp && !inp.value) inp.value = cur;
+      if (inp && document.activeElement !== inp) inp.value = cur;
       el.textContent = "开屏跳过规则：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?") + " 条，已命中 " +
         r.hits + " 次" + (r.valid === false ? "（当前规则文件校验不通过，建议重新导入）" : "") +
-        "。规则库地址：" + (cur ? cur : "未填（只用内置离线规则）") +
-        "。更新走 https + sha256 + Ed25519 验签，任何一步失败都保留旧规则；导入只支持本项目自有格式 mylove-skip-rules/1。";
+        "。规则库地址：" + (cur ? cur : "已删空（只用内置离线规则，默认地址不会再自动填回）") +
+        "。更新走 https + sha256 + Ed25519 验签，全量拉取后校验、去重、原子替换，任何一步失败都保留旧规则并有上一版备份可回滚；你自己的自定义规则与白名单同步时只读不改、优先级更高，更新后会显示新增/删除/保留自定义多少。版本没变时普通更新会被拦，点「强制重新拉取」可重拉同一版本。导入只支持本项目自有格式 mylove-skip-rules/1。";
       const sw = $("#swSkipSync"); if (sw) sw.checked = (r.sync_with_dns !== 0 && r.sync_with_dns !== false);
     }
   } catch(e) { }
@@ -4247,8 +4272,8 @@ $("#btnSkipRulesUrlSave").onclick = async (e) => {
   const btn = e.currentTarget; setBtnBusy(btn, true);
   try {
     const v = ($("#skipRulesUrl") && $("#skipRulesUrl").value || "").trim();
-    if (v && !/^https:\/\//i.test(v)){ toast("只接受 https:// 地址；http 明文源会被拒绝（留空=只用内置离线规则）"); return; }
-    const r = await act("set-skip-rules-url " + b64(v), v ? "规则库地址已保存" : "已留空，改用内置离线规则");
+    if (v && !/^https:\/\//i.test(v)){ toast("只接受 https:// 地址；http 明文源会被拒绝（删空=只用内置离线规则）"); return; }
+    const r = await act("set-skip-rules-url " + b64(v), v ? "规则库地址已保存" : "已删空，改用内置离线规则（默认地址不会再自动填回）");
     if (r && r.ok && r.set !== (v !== "")) log("规则库地址保存状态：" + JSON.stringify(r));
   } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
 };
@@ -4262,9 +4287,27 @@ $("#btnSkipRules").onclick = async (e) => {
       if (!sr || !sr.ok) return; /* act 已提示失败原因（含只接受 https 的说明） */
       window.__skipRulesUrl = v;
     }
-    if (!v){ toast("还没填规则库地址：先在「规则库地址」填入你信任的 https:// 地址并保存；不填就继续用内置离线规则"); return; }
+    if (!v){ toast("规则库地址是空的（默认地址已被删掉）：填入 https:// 地址并保存再更新；留空就继续用内置离线规则"); return; }
     const r = await act("update-skip-rules", "规则库已更新");
-    if (r && r.ok) toast("规则库已更新：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?") + " 条");
+    if (r && r.ok) toast("规则库已更新：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?")
+      + " 条，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
+      + " / 保留自定义 " + (r.custom_kept || 0) + " 条");
+  } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
+};
+$("#btnSkipRulesForce").onclick = async (e) => {
+  const btn = e.currentTarget; setBtnBusy(btn, true);
+  try {
+    const v = ($("#skipRulesUrl") && $("#skipRulesUrl").value || "").trim();
+    if (!v){ toast("规则库地址是空的：填入 https:// 地址并保存再强制拉取"); return; }
+    if (v !== window.__skipRulesUrl){
+      const sr = await act("set-skip-rules-url " + b64(v), "规则库地址已保存");
+      if (!sr || !sr.ok) return;
+      window.__skipRulesUrl = v;
+    }
+    const r = await act("update-skip-rules-force", "已强制重新拉取");
+    if (r && r.ok) toast("已强制重新拉取：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?")
+      + " 条，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
+      + " / 保留自定义 " + (r.custom_kept || 0) + " 条");
   } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
 };
 $("#swSkipSync").onchange = async (e) => {

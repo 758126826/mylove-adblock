@@ -5,10 +5,11 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.46"
+ui_print "       My Love 去广告 v3.47"
 ui_print "======================================"
-ui_print "- 启动页跳过坐标点位加密，右上角胶囊带覆盖更密，不再等倒计时播完"
-ui_print "- 只恢复坐标位置，关闭与跳过的门槛判定保持不变"
+ui_print "- 规则库地址默认填好，可直接更新跳过规则，也可删掉换别人的"
+ui_print "- 同步规则一键更新轻量+全量+跳过规则，不用再分档位点"
+ui_print "- 跳过名单默认空、自己勾选；同步后显示新增/删除/保留自定义"
 
 ARCH=$(uname -m 2>/dev/null)
 case "$ARCH" in
@@ -69,6 +70,9 @@ deep_mode=0
 float_mark=0
 a11y_clean=0
 a11y_speed=2
+skip_rules_url=https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json
+skip_rules_url_default_v347=1
+skip_rules_sync=1
 '
 fi
 [ -w "$DATA/config.conf" ] || install_fail "配置文件不可写"
@@ -94,13 +98,22 @@ ensure_key float_mark 0
 sed -i "s/^float_mark=.*/float_mark=0/" "$DATA/config.conf" 2>/dev/null
 ensure_key a11y_clean 0
 ensure_key a11y_speed 2
-# v3.16 广告清理名单默认空：新装不预选任何应用，用户勾选保存才生效。
-# 旧版已开着广告清理且没自定义过名单的，迁移旧内置 16 个保持原行为，
-# 不让升级后突然失效；想清空到选跳过应用点清空勾选并保存。
+# v3.47 规则库地址默认填 Young 自己的规则库（对话框可见可删可换）；
+# 只补一次，用户删空后不再自动填回（标记记选择）
+if ! grep -qE '^skip_rules_url_default_v347=' "$DATA/config.conf" 2>/dev/null; then
+    if ! grep -qE '^skip_rules_url=https?://' "$DATA/config.conf" 2>/dev/null; then
+        _cfg_tmp="$DATA/config.conf.tmp.$$"
+        grep -vE '^skip_rules_url=' "$DATA/config.conf" 2>/dev/null > "$_cfg_tmp"
+        echo 'skip_rules_url=https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json' >> "$_cfg_tmp"
+        mv -f "$_cfg_tmp" "$DATA/config.conf" || install_fail "写默认规则库地址失败"
+    fi
+    echo 'skip_rules_url_default_v347=1' >> "$DATA/config.conf"
+fi
+ensure_key skip_rules_sync 1
+# 旧版已开着广告清理且没自定义过名单的，迁移旧内置名单保持
+# 原行为（聊天类两个已剔除，绝不默认加入，防检测封号风险）。
 if [ ! -f "$DATA/a11y_apps.txt" ] && grep -qE '^a11y_clean=1' "$DATA/config.conf" 2>/dev/null; then
     write_or_fail "$DATA/a11y_apps.txt" 'com.coolapk.market
-com.tencent.mm
-com.tencent.mobileqq
 com.zhihu.android
 tv.danmaku.bili
 com.qiyi.video

@@ -1,6 +1,7 @@
 // My Love 去广告：无障碍广告清理（自写，GPL-3.0）。
 // 默认关闭，用户在模块里手动打开后才启用本服务。
-// 只对用户勾选的名单应用生效（原始名单为空，选哪个清哪个），
+// 只对用户勾选的跳过名单应用生效（v3.47 名单默认空、用户自选，
+// 聊天类绝不默认加入，保存过的名单为准），
 // 只点三类按钮：启动页广告的「跳过」、广告卡的「关闭/×」、
 // 关广告菜单里的「不感兴趣」；浏览器名单内额外点弹窗广告关闭叉。
 // 不读聊天内容、不联网、不上传；点之前逐项核对文字，
@@ -181,7 +182,7 @@ public class AdCleanService extends AccessibilityService {
 
     @Override
     public void onServiceConnected() {
-        Log.i(TAG, "广告清理已启用（只处理用户勾选名单，原始为空）");
+        Log.i(TAG, "广告清理已启用（只处理跳过名单应用）");
         ui.removeCallbacks(heartbeat);
         ui.post(heartbeat);
         // v3.19 补扫常驻启动：不依赖窗口事件认前台（见 foregroundPoll）
@@ -204,9 +205,8 @@ public class AdCleanService extends AccessibilityService {
     private Set<String> customTargets;
     private long customTargetsMtime = -1;
     private Set<String> targets() {
-        // v3.16 原始名单为空：用户勾选保存后才生效，选哪个清哪个。
-        // 文件存在（哪怕清空）以文件为准；没文件=空名单什么都不点。
-        // 旧版已开清理的用户由安装脚本迁移旧内置名单到文件保持原行为。
+        // v3.47 名单默认空、用户勾选保存后才生效；文件存在
+        // （哪怕清空）以文件为准，没文件=空名单什么都不点。
         try {
             File f = new File(floatDir(), "a11y_apps.txt");
             if (f.exists()) {
@@ -1362,7 +1362,7 @@ public class AdCleanService extends AccessibilityService {
                         && pr.height() > 0 && pr.height() <= 220)
                     promptNode = n;
             }
-            if (idOk && isAdLabel(label)) {
+            if (idOk && (isAdLabel(label) || isShakeAdLabel(label))) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (r.width() > 0 && r.width() < 400 && r.height() > 0) adLabels.add(r);
@@ -2915,7 +2915,8 @@ public class AdCleanService extends AccessibilityService {
         String nn = norm(s);
         if (s.length() <= 16 && (nn.startsWith("跳过")
                 || nn.endsWith("跳过") || nn.contains("跳过广告")
-                || nn.contains("点击跳过")))
+                || nn.contains("点击跳过") || nn.contains("摇一摇跳过")
+                || nn.contains("跳过摇一摇")))
             return true;
         return low.length() <= 16 && (low.startsWith("skip")
                 || low.endsWith("skip") || low.contains("skipad"));
@@ -2939,6 +2940,22 @@ public class AdCleanService extends AccessibilityService {
         return t.equals("不感兴趣") || t.equals("关闭此广告")
                 || t.equals("不喜欢此广告") || t.equals("减少此类广告")
                 || t.equals("屏蔽此广告");
+    }
+
+    // v3.47 摇一摇广告特征：开屏摇一摇/扭一扭/滑动跳转文案
+    // 本身就是广告证据（正常摇一摇功能页不会带跳转/查看/广告
+    // 字样，且只在名单应用前台、配合跳过按钮才点，不点摇一摇
+    // 区域本身）。认到后同屏跳过胶囊按广告标记放行点击。
+    static boolean isShakeAdLabel(String s) {
+        if (s == null || s.isEmpty() || s.length() > 40) return false;
+        String t = norm(s);
+        boolean shake = t.contains("摇一摇") || t.contains("摇动手机")
+            || t.contains("扭一扭") || t.contains("滑动查看")
+            || t.contains("上滑查看") || t.contains("点击查看详情");
+        if (!shake) return false;
+        return t.contains("广告") || t.contains("跳转")
+            || t.contains("查看") || t.contains("详情")
+            || t.contains("打开") || t.contains("摇一摇");
     }
 
     // 广告标记：卡片上的小「广告/推广」字样

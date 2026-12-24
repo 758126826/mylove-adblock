@@ -166,13 +166,16 @@ FILEBASE="http://127.0.0.1:$HTTP_PORT"
 
 # ---- status 基础 + 新字段 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" status) || fail status
-pycheck "$out" "d['running']==False and d['version']=='v3.46' and d['ready']==False"
+pycheck "$out" "d['running']==False and d['version']=='v3.47' and d['ready']==False"
 pycheck "$out" "d['ipv4_active']==False and d['ipv6_active']==False and d['quic_dropped']==0"
 pycheck "$out" "d['block_dot']==0 and d['tcp_strict']==0 and d['profile']=='light'"
 SEED_BLACK=$(awk '/^[[:space:]]*([#!]|@@|$)/ {next} {n++} END {print n+0}' "$MOD/seed_rules.txt")
 SEED_WHITE=$(awk '/^[[:space:]]*@@/ {n++} END {print n+0}' "$MOD/seed_rules.txt")
 pycheck "$out" "d['light_black']==$SEED_BLACK and d['black']==$SEED_BLACK and d['white']==$SEED_WHITE and d['top']==''"
 ok "status JSON 新字段 + 默认轻量种子计数 $SEED_BLACK+白$SEED_WHITE"
+# v3.47 默认规则库地址已填：同步测试先关顺带更新防真联网，后面专项再验
+grep -qx 'skip_rules_url=https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json' "$DATA/config.conf" || fail "default skip url filled v3.47"
+timeout 10 sh "$MOD/ctl.sh" set-skip-rules-sync 0 >/dev/null || fail "skip sync off for tests"
 
 # ---- manifest 验签通过更新 ----
 mkdir -p "$T/srv"
@@ -311,7 +314,7 @@ badsrcb64=$(base64 < "$T/badsrc.txt" | tr -d '\n')
 if timeout 10 sh "$MOD/ctl.sh" set-sources "$badsrcb64" | grep -q '"ok":true'; then fail "set-sources file:// accepted"; fi
 ok "一键添加规则源：http/https only、curl proto 限制、file/ftp 拒绝、去重/失败不落盘"
 
-# ---- 双档切换 + v2.2 双云规则：同步只动当前档位 ----
+# ---- 双档切换 + v3.47 手动同步两档一起 ----
 "$MOD/young_hosts" --check-domain raw-ads.example.com --data-dir "$DATA" >/dev/null 2>&1
 [ $? -eq 3 ] || fail "light should allow full-only"
 timeout 10 sh "$MOD/ctl.sh" set-profile full | grep -q '"ok":true' || fail "set-profile full"
@@ -320,7 +323,7 @@ timeout 10 sh "$MOD/ctl.sh" set-profile full | grep -q '"ok":true' || fail "set-
 "$MOD/young_hosts" --check-domain ok.example.com --data-dir "$DATA" >/dev/null 2>&1
 [ $? -eq 3 ] || fail "custom whitelist allow"
 timeout 10 sh "$MOD/ctl.sh" set-profile light >/dev/null || fail "set-profile light"
-# 轻量档同步：只拉 manifest-light，只动轻量文件，全量不动
+# 手动同步：轻量+全量一起（轻量拉 manifest-light，全量合并 raw）
 mkdir -p "$T/srvl"
 printf '||light-new.example.com^\n' > "$T/srvl/rules-light.txt"
 gzip -9 -kf "$T/srvl/rules-light.txt"
@@ -331,25 +334,26 @@ printf 'ecs-light|%s/srvl/manifest-light.json|manifest-light\nraw|%s/raw2.txt|ra
 printf '||raw2-only.example.com^\n' > "$T/raw2.txt"
 cp "$DATA/rules_full.txt" "$T/full.before2"
 out=$(timeout 30 sh "$MOD/ctl.sh" sync) || fail "sync in light"
-pycheck "$out" "d['ok']==True and d['profile']=='light' and d['changed']==True and d['version']=='lt1'"
+pycheck "$out" "d['ok']==True and d['profile']=='light' and d['changed']==True and d['version']=='lt1' and d['light_version']=='lt1' and 'full_version' in d"
 grep -qx 'light-new.example.com' "$DATA/rules_light.txt" || fail "light cloud rule missing"
 grep -qx 'light-new.example.com' "$DATA/rules.txt" || fail "light active not updated"
 grep -qx 'raw2-only.example.com' "$DATA/rules_light.txt" || fail "user raw not merged in light"
-cmp -s "$DATA/rules_full.txt" "$T/full.before2" || fail "light sync touched full"
+grep -qx 'raw2-only.example.com' "$DATA/rules_full.txt" || fail "manual sync should update full too v3.47"
 # 轻量无变化再同步：NOCHANGE
 out=$(timeout 30 sh "$MOD/ctl.sh" sync) || fail "light resync"
 pycheck "$out" "d['changed']==False and d['profile']=='light'"
-# 全量档同步：只动全量，轻量不动
+# 全量为当前档时手动同步仍两档一起：轻量也按当前源表重建
+# （ecs-light 源已移除，light-new 应消失，自加 raw 两档都在）
 timeout 10 sh "$MOD/ctl.sh" set-profile full >/dev/null || fail "set-profile full2"
-cp "$DATA/rules_light.txt" "$T/light.before2"
 printf 'raw|%s/raw2.txt|raw\n' "$FILEBASE" > "$DATA/sources.conf"
 out=$(timeout 30 sh "$MOD/ctl.sh" sync) || fail "sync in full"
 pycheck "$out" "d['ok']==True and d['profile']=='full'"
 grep -qx 'raw2-only.example.com' "$DATA/rules_full.txt" || fail "full sync missing"
-cmp -s "$DATA/rules_light.txt" "$T/light.before2" || fail "full sync touched light"
+grep -qx 'raw2-only.example.com' "$DATA/rules_light.txt" || fail "manual sync should update light too v3.47"
+if grep -qx 'light-new.example.com' "$DATA/rules_light.txt"; then fail "light source removed but stale cloud rule kept v3.47"; fi
 timeout 10 sh "$MOD/ctl.sh" set-profile light >/dev/null || fail "back to light"
 if timeout 10 sh "$MOD/ctl.sh" set-profile bogus | grep -q '"ok":true'; then fail "bad profile"; fi
-ok "双云规则：同步只动当前档位、自加 raw 两档合并、增删版本说明"
+ok "双云规则：手动同步两档一起、自加 raw 两档合并、增删版本说明"
 
 # ---- 自动更新网络三选一（v1.4）----
 out=$(timeout 10 sh "$MOD/ctl.sh" status)
@@ -621,7 +625,7 @@ printf '%s\n' \
   > "$T/data3/sources.conf"
 out=$(PATH="$T/bin3:$PATH" MODPATH="$T/custmod2" ML_DATA="$T/data3" timeout 10 sh -c \
   'ui_print(){ echo "$*"; }; export MODPATH ML_DATA; . "$MODPATH/customize.sh"' 2>&1)
-echo "$out" | grep -q 'v3.46' || fail "customize banner: $out"
+echo "$out" | grep -q 'v3.47' || fail "customize banner: $out"
 echo "$out" | grep -q '其它去广告模块' || fail "customize wording: $out"
 echo "$out" | grep -q '救砖' || fail "customize rescue text lost"
 grep -qx 'block_dot=0' "$T/data3/config.conf" || fail "migrate block_dot"
@@ -851,8 +855,8 @@ grep -q 'sys.boot_completed' "$ROOT/module/service.sh" || fail "service boot_com
 ok "默认开机自启+轻量，service 守 boot_completed"
 
 # ---- 版本与标识 ----
-grep -qx 'version=v3.46' "$ROOT/module/module.prop" || fail "module.prop version"
-grep -qx 'versionCode=69' "$ROOT/module/module.prop" || fail "module.prop code"
+grep -qx 'version=v3.47' "$ROOT/module/module.prop" || fail "module.prop version"
+grep -qx 'versionCode=70' "$ROOT/module/module.prop" || fail "module.prop code"
 grep -q 'canTakeScreenshot' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "visual screenshot config"
 grep -q 'findCapsule' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "visual capsule"
 grep -qx 'author=Young' "$ROOT/module/module.prop" || fail "module.prop author"
@@ -860,7 +864,7 @@ grep -q '签名' "$ROOT/module/sources.conf" || fail "sources.conf signature not
 if grep -q 'Y''H Hosts' "$ROOT"/module/*.sh "$ROOT/module/module.prop" "$ROOT/module/sources.conf"; then
   fail "original author identifier remains"
 fi
-ok "v3.46/versionCode 68、签名注释、无原作者标识"
+ok "v3.47/versionCode 70、签名注释、无原作者标识"
 grep -q '"added":%s,"removed":%s' "$ROOT/module/ctl.sh" || fail "sync diff fields"
 grep -q '清理失效' "$ROOT/module/webroot/index.html" || fail "webui sync diff msg"
 grep -q '已是最新规则' "$ROOT/module/webroot/index.html" || fail "webui sync latest msg"
@@ -869,8 +873,8 @@ grep -q '^updateJson=https://' "$ROOT/module/module.prop" || fail "updateJson mu
 python3 - "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update.json format"
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d['version']=='v3.46' and d['versionCode']==69, d
-assert d['zipUrl'].startswith('https://') and 'v3.46' in d['zipUrl'], d
+assert d['version']=='v3.47' and d['versionCode']==70, d
+assert d['zipUrl'].startswith('https://') and 'v3.47' in d['zipUrl'], d
 assert d['changelog'].endswith('/mylove-hosts/changelog.txt'), d
 PYEOF
 python3 - "$ROOT/module/module.prop" "$ROOT/server/mylove-hosts/update.json" <<'PYEOF' || fail "update prompt semantics"
@@ -882,7 +886,7 @@ assert remote==installed and not (remote>installed), (remote,installed)
 assert (installed+1>installed) and not (installed>installed) and not (14>installed)
 PYEOF
 ok "模块内更新口径：versionCode 严格大于已装才提示，同版/旧版不提示"
-ok "v3.46 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
+ok "v3.47 模块内更新 updateJson HTTPS 与 update.json 格式（versionCode 比较）"
 # v3.20 管理器内更新失败根因：zipUrl 指向 GitHub Releases，国内连不上
 # （真机连点三次失败、Release 下载次数 0）。zipUrl 必须走国内可达 CDN，
 # 且仓库内必须有对应 zip、sha256 与 update.json 一致，防指向不存在的文件。
@@ -890,13 +894,13 @@ python3 - "$ROOT/server/mylove-hosts/update.json" "$ROOT" <<'PYEOF' || fail "zip
 import json,sys,hashlib,os
 d=json.load(open(sys.argv[1])); root=sys.argv[2]
 assert 'github.com' not in d['zipUrl'] and 'githubusercontent.com' not in d['zipUrl'], d['zipUrl']
-assert d['zipUrl'].startswith('https://testingcf.jsdelivr.net/gh/758126826/mylove-adblock@v3.46/'), d['zipUrl']
-local=os.path.join(root,'server/mylove-hosts/mylove-adblock-v3.46.zip')
+assert d['zipUrl'].startswith('https://testingcf.jsdelivr.net/gh/758126826/mylove-adblock@v3.47/'), d['zipUrl']
+local=os.path.join(root,'server/mylove-hosts/mylove-adblock-v3.47.zip')
 assert os.path.isfile(local), local
 h=hashlib.sha256(open(local,'rb').read()).hexdigest()
 assert h==d['sha256'], (h,d['sha256'])
 PYEOF
-ok "v3.46 zipUrl 走国内 CDN 且仓库 zip 与 sha256 一致"
+ok "v3.47 zipUrl 走国内 CDN 且仓库 zip 与 sha256 一致"
 
 
 # ---- v1.4 应用名称/图标缓存：gen-apps-meta + get-apps 合并 + get-icon ----
@@ -980,7 +984,7 @@ ok "customize 升级不删运行中引擎 ready"
 
 # ---- v1.5 诊断命令 ----
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.46' and d['autostart']==1"
+pycheck "$out" "d['ok']==True and d['version']=='v3.47' and d['autostart']==1"
 out=$(timeout 10 sh "$MOD/ctl.sh" diag-part diag_meta)
 pycheck "$out" "d['meta_icons']>=1 and d['meta_autogen']==False and 'desired' in d and 'watchdog_pid' in d and 'engine_restarts' in d"
 out=$(timeout 10 sh "$MOD/ctl.sh" diag-part service_log)
@@ -1589,7 +1593,7 @@ cat > "$T/bin/pm" <<'PMEOF'
 case "$1" in
   path) [ -f "$ML_T/pm_installed" ] && echo "package:/data/app/adclean.apk" && exit 0; exit 1 ;;
   list) if [ -f "$ML_T/pm_vc" ]; then echo "package:com.mylove.adclean versionCode:$(cat "$ML_T/pm_vc")"; fi; exit 0 ;;
-  install) : > "$ML_T/pm_installed"; : > "$ML_T/pm_install_called"; echo 346 > "$ML_T/pm_vc"; echo Success; exit 0 ;;
+  install) : > "$ML_T/pm_installed"; : > "$ML_T/pm_install_called"; echo 347 > "$ML_T/pm_vc"; echo Success; exit 0 ;;
   uninstall) rm -f "$ML_T/pm_installed"; echo Success; exit 0 ;;
 esac
 exit 0
@@ -1637,7 +1641,8 @@ grep -q 'v3.21 守护卡片动态' "$ROOT/module/webroot/index.html" || fail "we
 grep -q 'data-style="bento"]) .hero:after' "$ROOT/module/webroot/index.html" || fail "webui hero sheen styles"
 if grep -q 'data-style="hud") .hero:after\|data-style="newspaper") .hero:after\|data-style="terminal") .hero:after\|data-style="amp") .hero:after' "$ROOT/module/webroot/index.html"; then fail "hero sheen must exclude hud/newspaper/terminal/amp"; fi
 grep -q 'grid-auto-rows:1fr' "$ROOT/module/webroot/index.html" || fail "webui equal cards"
-grep -q 'content-visibility:auto' "$ROOT/module/webroot/index.html" || fail "webui settings perf"
+if grep -q '#page-settings .card{content-visibility' "$ROOT/module/webroot/index.html"; then fail "webui settings scroll blank v3.47"; fi
+grep -q 'buildPalette' "$ROOT/module/webroot/index.html" || fail "webui palette lazy v3.47"
 grep -q '只显示最后 400 行' "$ROOT/module/webroot/index.html" || fail "webui log cap"
 grep -q 'btnA11yBulk' "$ROOT/module/webroot/index.html" || fail "webui a11y bulk"
 grep -q 'a11yRisky' "$ROOT/module/webroot/index.html" || fail "webui a11y risk filter"
@@ -1667,7 +1672,7 @@ grep -q 'foregroundPoll' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanServi
 grep -q 'iconNodes' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean icon close"
 grep -q 'isBrowser(pkg) ? 4000 : 1600' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean bfs cap"
 grep -q 'notificationTimeout="0"' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean notif timeout"
-grep -q 'versionCode="346"' "$ROOT/src/adclean/AndroidManifest.xml" || fail "adclean vc 339"
+grep -q 'versionCode="347"' "$ROOT/src/adclean/AndroidManifest.xml" || fail "adclean vc 339"
 grep -q 'a11ySpeedSeg' "$ROOT/module/webroot/index.html" || fail "webui speed seg"
 grep -q '.seg button.on{background:linear-gradient' "$ROOT/module/webroot/index.html" || fail "webui seg rounded on"
 grep -q '关掉再打开一次' "$ROOT/module/webroot/index.html" || fail "webui a11y reopen hint"
@@ -1705,7 +1710,7 @@ grep -q 'adclean.version' "$MOD/ctl.sh" || fail "ctl a11y install must read pack
 if grep -qE '"\$vc" -ge [0-9]' "$MOD/ctl.sh"; then fail "ctl a11y install threshold hardcoded"; fi
 manifest_vc=$(grep -o 'android:versionCode="[0-9]*"' "$ROOT/src/adclean/AndroidManifest.xml" | grep -o '[0-9]*')
 packaged_vc=$(tr -d ' \r\n' < "$ROOT/module/adclean.version")
-[ "$manifest_vc" = "346" ] && [ "$packaged_vc" = "$manifest_vc" ] || fail "adclean vc sync manifest=$manifest_vc packaged=$packaged_vc"
+[ "$manifest_vc" = "347" ] && [ "$packaged_vc" = "$manifest_vc" ] || fail "adclean vc sync manifest=$manifest_vc packaged=$packaged_vc"
 grep -q 'verifyClick' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean click verify v3.24"
 grep -q 'stillPresent' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean still present v3.24"
 grep -q 'splashFallbackCount < 10' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean fallback retry v3.24"
@@ -1716,14 +1721,14 @@ grep -q 'webIconMaxPx' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService
 for _f in flagReportViewIds flagRetrieveInteractiveWindows flagIncludeNotImportantViews; do grep -q "$_f" "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean flags unchanged v3.24"; done
 if [ -x "$ROOT/tools/android-14/aapt2" ]; then
   "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file res/xml/adclean_config.xml 2>/dev/null | grep -q 'canPerformGestures.*=true' || fail "adclean apk gestures in apk v3.24"
-  "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file AndroidManifest.xml 2>/dev/null | grep -q 'versionCode.*=346' || fail "adclean apk vc in apk v3.24"
+  "$ROOT/tools/android-14/aapt2" dump xmltree "$ROOT/module/adclean.apk" --file AndroidManifest.xml 2>/dev/null | grep -q 'versionCode.*=347' || fail "adclean apk vc in apk v3.24"
 fi
 printf '318\n' > "$T/pm_vc"; : > "$T/pm_installed"; rm -f "$T/pm_install_called"
 printf 'com.other.app/com.other.app.Svc:com.mylove.adclean/com.mylove.adclean.AdCleanService' > "$T/a11y_list"
 out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 1)
 echo "$out" | grep -q '"ok":true' || fail "set-a11y upgrade: $out"
 [ -f "$T/pm_install_called" ] || fail "old adclean 318 not upgraded"
-[ "$(cat "$T/pm_vc")" = "346" ] || fail "adclean vc after upgrade"
+[ "$(cat "$T/pm_vc")" = "347" ] || fail "adclean vc after upgrade"
 grep -q 'com.mylove.adclean/com.mylove.adclean.AdCleanService' "$T/a11y_list" || fail "a11y service not restored after upgrade"
 grep -q 'com.other.app' "$T/a11y_list" || fail "a11y other service clobbered on upgrade"
 rm -f "$T/pm_install_called"
@@ -1758,7 +1763,7 @@ out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y
 grep -qx 'com.other.app/com.other.app.Svc:com.mylove.adclean/com.mylove.adclean.AdCleanService' "$T/a11y_list" || fail "a11y disable clobbered list on read failure v3.25"
 rm -f "$T/settings_fail"
 out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['adclean_vc']==346 and d['adclean_want']==346 and d['a11y_running']==True"
+pycheck "$out" "d['adclean_vc']==347 and d['adclean_want']==347 and d['a11y_running']==True"
 out=$(ML_T="$T" PATH="$T/bin:/usr/bin:/bin" timeout 10 sh "$MOD/ctl.sh" set-a11y 0)
 grep -q 'com.other.app' "$T/a11y_list" || fail "a11y other service removed v3.25"
 if grep -q 'com.mylove.adclean' "$T/a11y_list"; then fail "a11y comp not removed v3.25"; fi
@@ -1825,7 +1830,7 @@ pycheck "$out" "d['ok']==True"
 if grep -qx 'pangolin-sdk-toutiao.com' "$DATA/custom_rules.txt"; then fail "autoblock unblock removes rule"; fi
 ok "v3.18 点关闭自动判定拦截/正常不拦/拦错恢复"
 # v3.19 下拉遮挡/浏览器补扫实际窗口/自动判定立刻处理
-grep -q 'content-visibility:visible;overflow:visible' "$ROOT/module/webroot/index.html" || fail "webui menu unclip"
+grep -q 'overflow:visible;position:relative;z-index:65' "$ROOT/module/webroot/index.html" || fail "webui menu unclip"
 grep -q 'menu.style.maxHeight' "$ROOT/module/webroot/index.html" || fail "webui menu fit height"
 grep -q 'pollScanOnce' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "adclean poll actual windows"
 grep -q 'flagRetrieveInteractiveWindows' "$ROOT/src/adclean/res/xml/adclean_config.xml" || fail "adclean windows flag"
@@ -2048,13 +2053,13 @@ ok "v3.37 rule cooldown version guard"
 
 # v3.38 规则源自填/日志就地截断/上传脱敏/诊断界面/check/浮层真实现/删说明
 grep -q 'skip_rules_url' "$ROOT/module/ctl.sh" || fail "skip rules url self-fill v3.38"
-if grep -q 'raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json' "$ROOT/module/ctl.sh"; then fail "hardcoded skip rules source v3.38"; fi
+grep -q 'DEFAULT_SKIP_RULES_URL="https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json"' "$ROOT/module/ctl.sh" || fail "default skip rules url v3.47"
 grep -q 'check-skip-rules' "$ROOT/module/ctl.sh" || fail "check skip rules ctl v3.38"
 grep -q 'check-skip-rules' "$ROOT/src/engine.c" || fail "check skip rules engine v3.38"
 grep -q '关闭应用浮层' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "float action real v3.38"
 grep -q 'cat "$_lt" > "$_lf"' "$ROOT/module/ctl.sh" || fail "log rotate in-place v3.38"
 [ ! -f "$ROOT/module/说明.txt" ] || fail "readme removed v3.38"
-ok "v3.38 self-fill source/log truncate/diag/check/float/no-readme"
+ok "v3.38 source/log truncate/diag/check/float/no-readme（默认地址 v3.47）"
 grep -q 'popup_rules' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "popup_rules parse v3.38"
 grep -q 'custom_a11y_rules.json' "$ROOT/module/ctl.sh" || fail "custom rules import v3.38"
 grep -q 'actionDanger' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "danger action layer v3.38"
@@ -2141,7 +2146,7 @@ grep -q '误判已跳过重新武装' "$ROOT/src/adclean/java/com/mylove/adclean
 grep -q 'diag_meta|diag_a11y|diag_rules' "$ROOT/module/ctl.sh" || fail "diag groups v3.44"
 grep -q 'diag_meta' "$ROOT/module/webroot/index.html" || fail "webui diag groups v3.44"
 out=$(timeout 10 sh "$MOD/ctl.sh" diag)
-pycheck "$out" "d['ok']==True and d['version']=='v3.46'"
+pycheck "$out" "d['ok']==True and d['version']=='v3.47'"
 [ "${#out}" -lt 1400 ] || fail "diag lite too long v3.44: ${#out}"
 for part in diag_meta diag_a11y diag_rules service_log splash_tree; do
   out=$(timeout 10 sh "$MOD/ctl.sh" diag-part $part)
@@ -2185,3 +2190,28 @@ grep -q 'extractRuleObjects' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanS
 grep -q '"!=".equals(op)' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "neq op v3.46"
 grep -q 'LOG_TAIL=16384; CLICK_TAIL=16384' "$ROOT/module/ctl.sh" || fail "diag tail unify v3.46"
 ok "v3.46 !=条件、matches嵌套解析、gate证据、诊断截断统一"
+
+# v3.47 默认规则库地址/同步规则一键两档+跳过/默认跳过名单/说明同步
+grep -q 'DEFAULT_SKIP_RULES_URL' "$ROOT/module/ctl.sh" || fail "default url ctl v3.47"
+grep -q 'skip_rules_url_default_v347' "$ROOT/module/ctl.sh" || fail "default url marker ctl v3.47"
+grep -q 'skip_rules_url_default_v347' "$ROOT/module/customize.sh" || fail "default url marker customize v3.47"
+grep -q 'raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json' "$ROOT/module/webroot/index.html" || fail "default url dialog v3.47"
+grep -q '>同步规则</button>' "$ROOT/module/webroot/index.html" || fail "sync button rename v3.47"
+if grep -q '同步DNS规则' "$ROOT/module/webroot/index.html"; then fail "old sync name remains v3.47"; fi
+grep -q 'cmd_sync_one manual light 0' "$ROOT/module/ctl.sh" || fail "sync both light v3.47"
+grep -q 'cmd_sync_one manual full 0' "$ROOT/module/ctl.sh" || fail "sync both full v3.47"
+if grep -q 'a11y_default_apps' "$ROOT/module/ctl.sh"; then fail "default a11y apps must be removed v3.47"; fi
+grep -q '名单默认是空的' "$ROOT/module/webroot/index.html" || fail "empty list desc v3.47"
+grep -q 'com.tencent.mm' "$ROOT/module/webroot/index.html" || fail "chat exclude v3.47"
+if grep -q 'com.tencent.mobileqq' "$ROOT/module/skip_rules.json"; then fail "chat skip rule removed v3.47"; fi
+grep -q 'custom_kept_count' "$ROOT/module/ctl.sh" || fail "hybrid custom kept v3.47"
+grep -q 'update-skip-rules-force' "$ROOT/module/ctl.sh" || fail "force repull v3.47"
+grep -q 'btnSkipRulesForce' "$ROOT/module/webroot/index.html" || fail "force button v3.47"
+grep -q 'skip_rules_dedup' "$ROOT/module/ctl.sh" || fail "skip dedup v3.47"
+grep -q '保留自定义' "$ROOT/module/webroot/index.html" || fail "hybrid counts ui v3.47"
+grep -q 'isShakeAdLabel' "$ROOT/src/adclean/java/com/mylove/adclean/AdCleanService.java" || fail "shake ad v3.47"
+grep -q '摇一摇跳过' "$ROOT/module/skip_rules.json" || fail "shake rule v3.47"
+grep -q 'deep_shared_main' "$ROOT/src/engine.c" || fail "deep shared main guard v3.47"
+grep -q 'mp.weixin.qq.com' "$ROOT/src/engine.c" || fail "deep shared list v3.47"
+grep -q '只封广告专用' "$ROOT/module/webroot/index.html" || fail "deep desc v3.47"
+ok "v3.47 默认地址/同步混合模式/名单自选聊天不加/摇一摇/深度只封广告门/设置页不空白"

@@ -32,6 +32,10 @@ SYNC_TMP=""; ADD_TMP1=""; ADD_TMP2=""
 # LOG_TAIL；点击记录诊断 full 与 get-a11y-clicks 同为 CLICK_TAIL
 #（diag-part 小包受桥上限单独更小，见 cmd_diag_part）
 LOG_TAIL=16384; CLICK_TAIL=16384
+# v3.47 跳过规则库默认地址（Young 自己的规则库，https + sha256 +
+# Ed25519 验签）：对话框默认填好，用户可直接更新，也可删掉换别人的；
+# 删掉后不再自动填回（skip_rules_url_default_v347 标记记用户选择）
+DEFAULT_SKIP_RULES_URL="https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json"
 mkdir -p "$DATA" 2>/dev/null
 
 # ---------- 并发锁（v1.3 修复真机根因） ----------
@@ -1091,8 +1095,16 @@ ensure_defaults_inner() {
     ensure_key float_mark 0
     ensure_key a11y_clean 0
     ensure_key a11y_speed 2
-    # v3.38：规则库更新源地址由用户自填（留空=只用内置离线规则，不硬编码任何第三方地址）
-    ensure_key skip_rules_url ""
+    # v3.47：规则库地址默认填 Young 自己的规则库（对话框可见，
+    # 可直接更新，也可删掉换别人的）；只补一次，标记记用户选择，
+    # 用户删空后不再自动填回。旧版空值同样补上默认地址。
+    if ! grep -qE '^skip_rules_url_default_v347=' "$DATA/config.conf" 2>/dev/null; then
+        if [ -z "$(cfg_get skip_rules_url "")" ]; then
+            cfg_set skip_rules_url "$DEFAULT_SKIP_RULES_URL"
+        fi
+        cfg_set skip_rules_url_default_v347 1
+    fi
+    ensure_key skip_rules_url "$DEFAULT_SKIP_RULES_URL"
     # v3.40 跳过规则并入同步可选（默认开；关掉则只手动更新规则库）
     ensure_key skip_rules_sync 1
     # v2.6 改名迁移：公众号去广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
@@ -1115,6 +1127,9 @@ ensure_defaults_inner() {
     [ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
     [ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt"
     [ -f "$DATA/deep_apps.txt" ] || : > "$DATA/deep_apps.txt"
+    # v3.47 跳过名单不默认加入任何应用（Young 定版）：名单为空，
+    # 交给用户自己勾选保存；保存过的名单（哪怕清空）永不覆盖。
+    # 聊天类应用更不默认加入，防检测封号风险。
     [ -f "$DATA/sources.conf" ] || cp -f "$MODDIR/sources.conf" "$DATA/sources.conf" 2>/dev/null
     # v2.2 迁移：旧 sources.conf 缺轻量云源则补一行（不覆盖用户改动）
     if [ -f "$DATA/sources.conf" ] && ! grep -q '|manifest-light' "$DATA/sources.conf" 2>/dev/null; then
@@ -1335,7 +1350,41 @@ black_list() { # rules file -> sorted black domains (v2.1 同步增删实测)
 manifest_state_get() { # key [profile]
     if [ "${2:-full}" = "light" ]; then sf="$DATA/manifest-light.state"; else sf="$DATA/manifest.state"; fi
     grep -E "^$1=" "$sf" 2>/dev/null | tail -n 1 | cut -d= -f2-; }
-cmd_sync() { # $1=manual|auto $2=可选档位覆盖（默认当前档位，只同步该档）
+
+# v3.47 混合模式：基础库全量拉取→结构校验→去重→原子替换；
+# 用户层（custom_rules.txt 白/黑名单、custom_a11y_rules.json、
+# sources.conf 自填源、规则库地址）同步时只读不改，合并时排在
+# 内置规则之后、优先级更高（引擎后加载 custom，白名单
+# $important 压过黑名单；跳过规则自定义文件后解析同名去重
+# 以先到为准、候选优先级更高）。更新后报新增/删除/保留自定义，
+# 替换前留 .prev 备份可回滚（rollback-rules 真互换）。
+custom_kept_count() {
+    _ck=0
+    if [ -f "$DATA/custom_rules.txt" ]; then
+        _ck=$(( $(count_black "$DATA/custom_rules.txt") + $(count_white "$DATA/custom_rules.txt") ))
+    fi
+    if [ -f "$DATA/custom_a11y_rules.json" ]; then
+        _ca=$(grep -o '"keywords"' "$DATA/custom_a11y_rules.json" 2>/dev/null | wc -l | tr -d ' ')
+        case "$_ca" in ''|*[!0-9]*) _ca=0 ;; esac
+        _ck=$(( _ck + _ca ))
+    fi
+    echo "$_ck"
+}
+skip_rules_count() { # file -> 规则条数（action 数，兜底 keywords 数组数）
+    [ -f "$1" ] || { echo 0; return; }
+    _sc=$(grep -o '"action"' "$1" 2>/dev/null | wc -l | tr -d ' ')
+    case "$_sc" in ''|*[!0-9]*|0)
+        _sc=$(grep -o '"keywords"' "$1" 2>/dev/null | wc -l | tr -d ' ') ;; esac
+    case "$_sc" in ''|*[!0-9]*) _sc=0 ;; esac
+    echo "$_sc"
+}
+skip_rule_words() { # file -> 排序去重的规则词（keywords/matches 内字符串）
+    [ -f "$1" ] || return 0
+    grep -oE '"(keywords|matches)"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$1" 2>/dev/null | \
+        grep -oE '"[^"]+"' | grep -vE '^"(keywords|matches)"$' | sort -u
+}
+sync_json_num() { printf '%s' "$1" | sed -n "s/.*\"$2\":\([0-9]*\).*/\1/p" | head -n 1; }
+cmd_sync_one() { # $1=manual|auto $2=档位 $3=是否顺带更新跳过规则(0/1，默认1)
     ensure_defaults
     mode="${1:-manual}"
     sync_profile="${2:-$(profile_get)}"
@@ -1404,14 +1453,100 @@ cmd_sync() { # $1=manual|auto $2=可选档位覆盖（默认当前档位，只�
     case "$removed" in ''|*[!0-9]*) removed=0 ;; esac
     new_version=$(manifest_state_get version "$sync_profile")
     # v3.40 跳过规则并入同步（可选）：开关开且填了 https 源才
-    # 跟着更新；失败/无新版不影响 DNS 同步结果，手动按钮保留
-    skip_sync="off"
-    if [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
-        if cmd_update_skip_rules >/dev/null 2>&1; then skip_sync="updated"
+    # 跟着更新；失败/无新版不影响 DNS 同步结果，手动按钮保留。
+    # v3.47 两档一起同步时跳过规则只在最后更新一次（$3=0 跳过）。
+    skip_sync="off"; skip_added=0; skip_removed=0
+    if [ "${3:-1}" = "1" ] && [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
+        _skip_out=$(cmd_update_skip_rules 2>/dev/null)
+        if [ $? -eq 0 ]; then
+            skip_sync="updated"
+            skip_added=$(sync_json_num "$_skip_out" added)
+            skip_removed=$(sync_json_num "$_skip_out" removed)
         else skip_sync="kept"; fi
     fi
-    printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s","skip_rules_sync":"%s"}\n' \
-        "$sync_profile" "$changed" "$activated" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version" "$skip_sync"
+    case "$skip_added" in ''|*[!0-9]*) skip_added=0 ;; esac
+    case "$skip_removed" in ''|*[!0-9]*) skip_removed=0 ;; esac
+    printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"custom_kept":%s,"old_version":"%s","version":"%s","skip_rules_sync":"%s","skip_added":%s,"skip_removed":%s}\n' \
+        "$sync_profile" "$changed" "$activated" "$old_black" "$new_black" "$added" "$removed" "$(custom_kept_count)" "$old_version" "$new_version" "$skip_sync" "$skip_added" "$skip_removed"
+}
+# v3.47「同步规则」一键全更：手动点同步（不指定档位）时轻量+
+# 全量 DNS 规则一起同步，再顺带更新跳过规则（开关开时），用户
+# 不用分清档位。指定档位（切换档位时）只同步该档；后台自动
+# 同步仍只同步当前档位，省流量省电。任一档失败另一档照常尝试，
+# 失败档保留旧规则，结果里如实报哪档失败。
+sync_json_num() { printf '%s' "$1" | sed -n "s/.*\"$2\":\([0-9]*\).*/\1/p" | head -n 1; }
+sync_json_bool() { printf '%s' "$1" | sed -n "s/.*\"$2\":\(true\|false\).*/\1/p" | head -n 1; }
+sync_json_str() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p" | head -n 1; }
+cmd_sync() { # $1=manual|auto $2=可选档位（空=手动两档一起）
+    if [ "${1:-manual}" != "manual" ] || [ -n "${2:-}" ]; then
+        cmd_sync_one "${1:-manual}" "$2" 1
+        return $?
+    fi
+    ensure_defaults
+    _cur=$(profile_get)
+    # 某档在 sources.conf 里没有任何适用源（用户删了该档源）时
+    # 跳过该档不报失败：没源可同步不是同步失败，保留该档旧规则
+    if grep -qE '\|(manifest-light|raw)[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
+        _out_light=$(cmd_sync_one manual light 0); _rc_light=$?
+    else
+        _out_light='{"ok":true,"profile":"light","changed":false,"activated":false,"old_black":0,"new_black":0,"added":0,"removed":0,"old_version":"","version":"","skip_rules_sync":"off"}'
+        _rc_light=0
+    fi
+    if grep -qE '\|(manifest|raw|raw-full|full-extra)[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
+        _out_full=$(cmd_sync_one manual full 0); _rc_full=$?
+    else
+        _out_full='{"ok":true,"profile":"full","changed":false,"activated":false,"old_black":0,"new_black":0,"added":0,"removed":0,"old_version":"","version":"","skip_rules_sync":"off"}'
+        _rc_full=0
+    fi
+    case "$_out_light" in *'"ok":true'*) _ok_light=1 ;; *) _ok_light=0 ;; esac
+    case "$_out_full" in *'"ok":true'*) _ok_full=1 ;; *) _ok_full=0 ;; esac
+    [ "$_rc_light" -ne 0 ] && _ok_light=0
+    [ "$_rc_full" -ne 0 ] && _ok_full=0
+    skip_sync="off"; skip_added=0; skip_removed=0
+    if [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
+        _skip_out=$(cmd_update_skip_rules 2>/dev/null)
+        if [ $? -eq 0 ]; then
+            skip_sync="updated"
+            skip_added=$(sync_json_num "$_skip_out" added)
+            skip_removed=$(sync_json_num "$_skip_out" removed)
+        else skip_sync="kept"; fi
+    fi
+    case "$skip_added" in ''|*[!0-9]*) skip_added=0 ;; esac
+    case "$skip_removed" in ''|*[!0-9]*) skip_removed=0 ;; esac
+    if [ "$_cur" = "full" ]; then _main="$_out_full"; else _main="$_out_light"; fi
+    _changed=$(sync_json_bool "$_main" changed); [ -n "$_changed" ] || _changed=false
+    # 任一档有变化都算有变化（界面提示不误报已是最新）
+    if [ "$(sync_json_bool "$_out_light" changed)" = "true" ] || \
+       [ "$(sync_json_bool "$_out_full" changed)" = "true" ]; then _changed=true; fi
+    _activated=$(sync_json_bool "$_main" activated); [ -n "$_activated" ] || _activated=false
+    _old_black=$(sync_json_num "$_main" old_black); _new_black=$(sync_json_num "$_main" new_black)
+    _added=$(sync_json_num "$_main" added); _removed=$(sync_json_num "$_main" removed)
+    for _v in _old_black _new_black _added _removed; do
+        eval "_x=\$$_v"; case "$_x" in ''|*[!0-9]*) eval "$_v=0" ;; esac
+    done
+    _old_version=$(sync_json_str "$_main" old_version)
+    _version=$(sync_json_str "$_main" version)
+    _light_version=$(sync_json_str "$_out_light" version)
+    _full_version=$(sync_json_str "$_out_full" version)
+    _light_black=$(sync_json_num "$_out_light" new_black); case "$_light_black" in ''|*[!0-9]*) _light_black=0 ;; esac
+    _full_black=$(sync_json_num "$_out_full" new_black); case "$_full_black" in ''|*[!0-9]*) _full_black=0 ;; esac
+    if [ "$_ok_light" = "1" ] && [ "$_ok_full" = "1" ]; then
+        _l_add=$(sync_json_num "$_out_light" added); _l_rm=$(sync_json_num "$_out_light" removed)
+        _f_add=$(sync_json_num "$_out_full" added); _f_rm=$(sync_json_num "$_out_full" removed)
+        for _v in _l_add _l_rm _f_add _f_rm; do eval "_x=\$$_v"; case "$_x" in ''|*[!0-9]*) eval "$_v=0" ;; esac; done
+        printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"custom_kept":%s,"old_version":"%s","version":"%s","light_version":"%s","full_version":"%s","light_black":%s,"full_black":%s,"light_added":%s,"light_removed":%s,"full_added":%s,"full_removed":%s,"skip_rules_sync":"%s","skip_added":%s,"skip_removed":%s}\n' \
+            "$_cur" "$_changed" "$_activated" "$_old_black" "$_new_black" "$_added" "$_removed" "$(custom_kept_count)" \
+            "$_old_version" "$_version" "$_light_version" "$_full_version" "$_light_black" "$_full_black" "$_l_add" "$_l_rm" "$_f_add" "$_f_rm" "$skip_sync" "$skip_added" "$skip_removed"
+        return 0
+    fi
+    _fail=""
+    [ "$_ok_light" = "1" ] || _fail="轻量"
+    if [ "$_ok_full" != "1" ]; then
+        [ -n "$_fail" ] && _fail="$_fail和全量" || _fail="全量"
+    fi
+    printf '{"ok":false,"error":"%s规则同步失败，已保留旧规则（另一档与跳过规则已照常尝试）","profile":"%s","light_version":"%s","full_version":"%s","light_black":%s,"full_black":%s,"skip_rules_sync":"%s"}\n' \
+        "$_fail" "$_cur" "$_light_version" "$_full_version" "$_light_black" "$_full_black" "$skip_sync"
+    return 1
 }
 # 回退上一版规则（P1-11）：规则线同步时保留 .prev 备份
 # （rules_light.txt.prev / rules_full.txt.prev，及 manifest/stats 的
@@ -2877,9 +3012,27 @@ skip_rules_ok_file() { # 诊断口径与导入一致：自有格式/popup/keywor
     head -c 4096 "$1" 2>/dev/null | grep -qE 'mylove-skip-rules/1|"popup_rules"|"keywords"' && return 0
     [ "$(head -c 64 "$1" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)" = "[" ]
 }
+skip_rules_dedup() { # src dst：自有格式精确重复规则对象去重（顺序不变）
+    awk 'BEGIN{RS="\0"} { s=$0; out=""; rest=s
+        while ((i=index(rest, "},{")) > 0) {
+            piece=substr(rest,1,i); rest=substr(rest,i+2)
+            if (!(piece in seen)) { seen[piece]=1; out=out piece "}," }
+        }
+        printf "%s%s", out, rest }' "$1" > "$2" 2>/dev/null
+}
 skip_rules_install_file() { # src -> 校验后原子替换 DATA 与小应用目录；失败不落盘，返回 1/2（原因在 SKIP_RULES_ERR）
     src="$1"
     skip_rules_validate "$src" || return $?
+    # v3.47 混合模式去重：精确重复规则对象去掉后再校验，
+    # 去重版不合规就用原文件（不因去重把好规则弄坏）
+    if grep -q '"mylove-skip-rules/1"' "$src" 2>/dev/null; then
+        _dd="$src.dedup.$$"
+        if skip_rules_dedup "$src" "$_dd" && [ -s "$_dd" ] && \
+           skip_rules_validate "$_dd" >/dev/null 2>&1; then
+            cp -f "$_dd" "$src" 2>/dev/null
+        fi
+        rm -f "$_dd"
+    fi
     # v3.38 引擎 --check-skip-rules 复核（坏文件不落盘）；引擎跑不起来时以 shell 校验为准
     if [ -x "$ENGINE" ]; then
         _ec=$("$ENGINE" --check-skip-rules "$src" 2>/dev/null); _erc=$?
@@ -2908,19 +3061,21 @@ cmd_skip_rules_info() {
     if [ -f "$DATA/skip_rules.json" ]; then
         skip_rules_validate "$DATA/skip_rules.json" >/dev/null 2>&1 || _si_valid=false
     fi
-    _si_cnt=$(grep -o '"matches"' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')
-    case "$_si_cnt" in ''|*[!0-9]*) _si_cnt=0 ;; esac
+    _si_cnt=$(skip_rules_count "$DATA/skip_rules.json")
     _si_err=$(head -n 1 "$FLOAT_DIR/skip_rules_error.txt" 2>/dev/null | cut -c1-200)
     printf '{"ok":true,"version":"%s","hits":%s,"rules":%s,"valid":%s,"url":"%s","rule_error":"%s","sync_with_dns":%s}\n' \
         "${meta%%|*}" "${meta##*|}" "$_si_cnt" "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")" "$(json_escape "$_si_err")" "$(cfg_bool skip_rules_sync 1)"
 }
-cmd_update_skip_rules() { # [url] 仅用户点击调用；源地址必须由用户在 config.conf(skip_rules_url)/WebUI 自填
+cmd_update_skip_rules() { # [url|force] 仅用户点击/同步调用；force=强制重拉同一版本
     ensure_defaults
-    url="${1:-$(cfg_get skip_rules_url "")}"
+    force=0
+    if [ "${1:-}" = "force" ] || [ "${3:-}" = "force" ]; then force=1; fi
+    if [ "${1:-}" = "force" ]; then url="$(cfg_get skip_rules_url "")"
+    else url="${1:-$(cfg_get skip_rules_url "")}"; fi
     url=$(printf '%s' "$url" | tr -d '\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     want="${2:-}"
     if [ -z "$url" ]; then
-        echo '{"ok":false,"error":"还没填规则库地址：先在「规则库地址」填入你自己信任的 https:// 地址并保存，再点更新；不填就继续用内置离线规则"}'
+        echo '{"ok":false,"error":"规则库地址是空的（默认地址已被删掉）：在「规则库地址」填入 https:// 地址并保存再更新；留空就继续用内置离线规则"}'
         return 1
     fi
     case "$url" in
@@ -2958,18 +3113,29 @@ cmd_update_skip_rules() { # [url] 仅用户点击调用；源地址必须由用�
     # 版本必须递增、签名必须变化，否则拒绝（防回滚/重放）
     newver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp" 2>/dev/null | head -n 1)
     oldver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DATA/skip_rules.json" 2>/dev/null | head -n 1)
-    if [ -n "$oldver" ] && [ -n "$newver" ] && [ "$(printf '%s\n%s\n' "$oldver" "$newver" | sort -V | tail -n 1)" != "$newver" ]; then
-        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则版本未递增（服务器版本不高于本地），已保留旧规则"}'; return 1
+    if [ "$force" != "1" ] && [ -n "$oldver" ] && [ -n "$newver" ] && [ "$(printf '%s\n%s\n' "$oldver" "$newver" | sort -V | tail -n 1)" != "$newver" ]; then
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则版本未递增（服务器版本不高于本地），已保留旧规则；想重拉同一版本点「强制重新拉取」"}'; return 1
     fi
     newsig=$(sha256sum "$tmp.sig" 2>/dev/null | awk '{print $1}')
     oldsig=$(cat "$DATA/.skip_rules_sig" 2>/dev/null)
-    if [ -n "$oldsig" ] && [ "$newsig" = "$oldsig" ] && [ "$newver" = "$oldver" ]; then
-        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则未变化（同一签名同一版本），已保留旧规则"}'; return 1
+    if [ "$force" != "1" ] && [ -n "$oldsig" ] && [ "$newsig" = "$oldsig" ] && [ "$newver" = "$oldver" ]; then
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则未变化（同一签名同一版本），已保留旧规则；想重拉同一版本点「强制重新拉取」"}'; return 1
     fi
     if skip_rules_validate "$tmp"; then
+        _old_words="$DATA/.skip_old_words.$$"; _new_words="$DATA/.skip_new_words.$$"
+        skip_rule_words "$DATA/skip_rules.json" > "$_old_words" 2>/dev/null
+        skip_rule_words "$tmp" > "$_new_words" 2>/dev/null
+        _s_add=$(comm -13 "$_old_words" "$_new_words" 2>/dev/null | wc -l | tr -d ' ')
+        _s_rm=$(comm -23 "$_old_words" "$_new_words" 2>/dev/null | wc -l | tr -d ' ')
+        rm -f "$_old_words" "$_new_words"
+        case "$_s_add" in ''|*[!0-9]*) _s_add=0 ;; esac
+        case "$_s_rm" in ''|*[!0-9]*) _s_rm=0 ;; esac
         if skip_rules_install_file "$tmp"; then
             printf '%s\n' "$newsig" > "$DATA/.skip_rules_sig" 2>/dev/null
-            rm -f "$tmp" "$tmp.sha" "$tmp.sig"; cmd_skip_rules_info
+            rm -f "$tmp" "$tmp.sha" "$tmp.sig"
+            _info=$(cmd_skip_rules_info)
+            printf '%s,"added":%s,"removed":%s,"custom_kept":%s,"forced":%s}\n' \
+                "${_info%\}}" "$_s_add" "$_s_rm" "$(custom_kept_count)" "$force"
         else
             rm -f "$tmp" "$tmp.sha" "$tmp.sig"; printf '{"ok":false,"error":"规则落盘失败（%s），已保留旧规则"}\n' "$SKIP_RULES_ERR"; return 1
         fi
@@ -2979,7 +3145,7 @@ cmd_update_skip_rules() { # [url] 仅用户点击调用；源地址必须由用�
         printf '{"ok":false,"error":"规则文件不合规（%s），已拒绝并保留旧规则"}\n' "$_verr"; return 1
     fi
 }
-cmd_set_skip_rules_url() { # b64(url)：用户自填规则库地址（https 或留空=只用内置离线规则）
+cmd_set_skip_rules_url() { # b64(url)：规则库地址（默认已填，可删可换；https 或留空=只用内置）
     ensure_defaults
     tmp="$DATA/.srurl.$$"
     if ! decode_limited "$1" "$tmp"; then rm -f "$tmp"; echo '{"ok":false,"error":"地址过长或解码失败"}'; return 1; fi
@@ -2994,6 +3160,8 @@ cmd_set_skip_rules_url() { # b64(url)：用户自填规则库地址（https 或�
     [ "${#val}" -gt 512 ] && { echo '{"ok":false,"error":"地址过长（上限 512 字节）"}'; return 1; }
     case "$val" in *[[:space:]]*|*\"*|*\'*) echo '{"ok":false,"error":"地址含有空白或引号，已拒绝"}'; return 1 ;; esac
     cfg_set skip_rules_url "$val"
+    # v3.47 记用户选择：删空/换地址后默认地址不再自动填回
+    cfg_set skip_rules_url_default_v347 1
     if [ "$(cfg_get skip_rules_url "")" = "$val" ]; then
         if [ -n "$val" ]; then printf '{"ok":true,"set":true}\n'; else printf '{"ok":true,"set":false}\n'; fi
     else
@@ -3518,7 +3686,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|diag-part|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper|skip-rules-info|update-skip-rules) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|diag-part|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper|skip-rules-info|update-skip-rules|update-skip-rules-force) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -3565,6 +3733,7 @@ case "$1" in
         case "$2" in 0|1) ensure_defaults; cfg_set skip_rules_sync "$2"; echo '{"ok":true}' ;;
             *) echo '{"ok":false}'; exit 1 ;; esac ;;
     update-skip-rules) cmd_update_skip_rules "$2" "$3" ;;
+    update-skip-rules-force) cmd_update_skip_rules force ;;
     set-skip-rules-url) cmd_set_skip_rules_url "$2" ;;
     import-skip-rules) cmd_import_skip_rules "$2" ;;
     selfcheck) cmd_selfcheck ;;
@@ -3698,7 +3867,7 @@ case "$1" in
     mark-block) cmd_mark_block "$2" ;;
     get-a11y-apps)
         ensure_defaults
-        # v3.16 原始名单为空：没保存过=空；保存过（哪怕清空）以文件为准
+        # v3.47 名单默认空、用户自选；保存过（哪怕清空）以文件为准
         if [ -f "$DATA/a11y_apps.txt" ]; then
             printf '{"ok":true,"custom":true,"apps":"%s"}\n' "$(base64 < "$DATA/a11y_apps.txt" | tr -d '\n')"
         else echo '{"ok":true,"custom":false,"apps":""}'; fi
