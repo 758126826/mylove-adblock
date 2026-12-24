@@ -1452,7 +1452,7 @@ cmd_sync_one() { # $1=manual|auto $2=档位 $3=是否顺带更新跳过规则(0/
     # v3.40 跳过规则并入同步（可选）：开关开且填了 https 源才
     # 跟着更新；失败/无新版不影响 DNS 同步结果，手动按钮保留。
     # v3.47 两档一起同步时跳过规则只在最后更新一次（$3=0 跳过）。
-    skip_sync="off"; skip_added=0; skip_removed=0
+    skip_sync="off"; skip_added=0; skip_removed=0; skip_custom=0
     if [ "${3:-1}" = "1" ] && [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
         _skip_out=$(cmd_update_skip_rules 2>/dev/null); _skip_rc=$?
         _skip_trial=$(sync_json_str "$_skip_out" trial_status)
@@ -1462,16 +1462,19 @@ cmd_sync_one() { # $1=manual|auto $2=档位 $3=是否顺带更新跳过规则(0/
             skip_sync="pending"
             skip_added=$(sync_json_num "$_skip_out" added)
             skip_removed=$(sync_json_num "$_skip_out" removed)
+            skip_custom=$(sync_json_num "$_skip_out" custom_kept)
         elif [ "$_skip_rc" -eq 0 ]; then
             skip_sync="updated"
             skip_added=$(sync_json_num "$_skip_out" added)
             skip_removed=$(sync_json_num "$_skip_out" removed)
+            skip_custom=$(sync_json_num "$_skip_out" custom_kept)
         else skip_sync="kept"; fi
     fi
     case "$skip_added" in ''|*[!0-9]*) skip_added=0 ;; esac
     case "$skip_removed" in ''|*[!0-9]*) skip_removed=0 ;; esac
-    printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"custom_kept":%s,"old_version":"%s","version":"%s","skip_rules_sync":"%s","skip_added":%s,"skip_removed":%s}\n' \
-        "$sync_profile" "$changed" "$activated" "$old_black" "$new_black" "$added" "$removed" "$(custom_kept_count)" "$old_version" "$new_version" "$skip_sync" "$skip_added" "$skip_removed"
+    case "$skip_custom" in ''|*[!0-9]*) skip_custom=0 ;; esac
+    printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"custom_kept":%s,"old_version":"%s","version":"%s","skip_rules_sync":"%s","skip_added":%s,"skip_removed":%s,"skip_custom_kept":%s}\n' \
+        "$sync_profile" "$changed" "$activated" "$old_black" "$new_black" "$added" "$removed" "$(custom_kept_count)" "$old_version" "$new_version" "$skip_sync" "$skip_added" "$skip_removed" "$skip_custom"
 }
 # v3.47「同步规则」一键全更：手动点同步（不指定档位）时轻量+
 # 全量 DNS 规则一起同步，再顺带更新跳过规则（开关开时），用户
@@ -1493,20 +1496,20 @@ cmd_sync() { # $1=manual|auto $2=可选档位（空=手动两档一起）
     if grep -qE '\|(manifest-light|raw)[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
         _out_light=$(cmd_sync_one manual light 0); _rc_light=$?
     else
-        _out_light='{"ok":true,"profile":"light","changed":false,"activated":false,"old_black":0,"new_black":0,"added":0,"removed":0,"old_version":"","version":"","skip_rules_sync":"off"}'
+        _out_light='{"ok":true,"profile":"light","changed":false,"activated":false,"old_black":0,"new_black":0,"added":0,"removed":0,"old_version":"","version":"","custom_kept":0,"skip_rules_sync":"off","skip_added":0,"skip_removed":0,"skip_custom_kept":0}'
         _rc_light=0
     fi
     if grep -qE '\|(manifest|raw|raw-full|full-extra)[[:space:]]*$' "$DATA/sources.conf" 2>/dev/null; then
         _out_full=$(cmd_sync_one manual full 0); _rc_full=$?
     else
-        _out_full='{"ok":true,"profile":"full","changed":false,"activated":false,"old_black":0,"new_black":0,"added":0,"removed":0,"old_version":"","version":"","skip_rules_sync":"off"}'
+        _out_full='{"ok":true,"profile":"full","changed":false,"activated":false,"old_black":0,"new_black":0,"added":0,"removed":0,"old_version":"","version":"","custom_kept":0,"skip_rules_sync":"off","skip_added":0,"skip_removed":0,"skip_custom_kept":0}'
         _rc_full=0
     fi
     case "$_out_light" in *'"ok":true'*) _ok_light=1 ;; *) _ok_light=0 ;; esac
     case "$_out_full" in *'"ok":true'*) _ok_full=1 ;; *) _ok_full=0 ;; esac
     [ "$_rc_light" -ne 0 ] && _ok_light=0
     [ "$_rc_full" -ne 0 ] && _ok_full=0
-    skip_sync="off"; skip_added=0; skip_removed=0
+    skip_sync="off"; skip_added=0; skip_removed=0; skip_custom=0
     if [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
         _skip_out=$(cmd_update_skip_rules 2>/dev/null); _skip_rc=$?
         _skip_trial=$(sync_json_str "$_skip_out" trial_status)
@@ -1516,14 +1519,17 @@ cmd_sync() { # $1=manual|auto $2=可选档位（空=手动两档一起）
             skip_sync="pending"
             skip_added=$(sync_json_num "$_skip_out" added)
             skip_removed=$(sync_json_num "$_skip_out" removed)
+            skip_custom=$(sync_json_num "$_skip_out" custom_kept)
         elif [ "$_skip_rc" -eq 0 ]; then
             skip_sync="updated"
             skip_added=$(sync_json_num "$_skip_out" added)
             skip_removed=$(sync_json_num "$_skip_out" removed)
+            skip_custom=$(sync_json_num "$_skip_out" custom_kept)
         else skip_sync="kept"; fi
     fi
     case "$skip_added" in ''|*[!0-9]*) skip_added=0 ;; esac
     case "$skip_removed" in ''|*[!0-9]*) skip_removed=0 ;; esac
+    case "$skip_custom" in ''|*[!0-9]*) skip_custom=0 ;; esac
     if [ "$_cur" = "full" ]; then _main="$_out_full"; else _main="$_out_light"; fi
     _changed=$(sync_json_bool "$_main" changed); [ -n "$_changed" ] || _changed=false
     # 任一档有变化都算有变化（界面提示不误报已是最新）
@@ -1545,9 +1551,9 @@ cmd_sync() { # $1=manual|auto $2=可选档位（空=手动两档一起）
         _l_add=$(sync_json_num "$_out_light" added); _l_rm=$(sync_json_num "$_out_light" removed)
         _f_add=$(sync_json_num "$_out_full" added); _f_rm=$(sync_json_num "$_out_full" removed)
         for _v in _l_add _l_rm _f_add _f_rm; do eval "_x=\$$_v"; case "$_x" in ''|*[!0-9]*) eval "$_v=0" ;; esac; done
-        printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"custom_kept":%s,"old_version":"%s","version":"%s","light_version":"%s","full_version":"%s","light_black":%s,"full_black":%s,"light_added":%s,"light_removed":%s,"full_added":%s,"full_removed":%s,"skip_rules_sync":"%s","skip_added":%s,"skip_removed":%s}\n' \
+        printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"custom_kept":%s,"old_version":"%s","version":"%s","light_version":"%s","full_version":"%s","light_black":%s,"full_black":%s,"light_added":%s,"light_removed":%s,"full_added":%s,"full_removed":%s,"skip_rules_sync":"%s","skip_added":%s,"skip_removed":%s,"skip_custom_kept":%s}\n' \
             "$_cur" "$_changed" "$_activated" "$_old_black" "$_new_black" "$_added" "$_removed" "$(custom_kept_count)" \
-            "$_old_version" "$_version" "$_light_version" "$_full_version" "$_light_black" "$_full_black" "$_l_add" "$_l_rm" "$_f_add" "$_f_rm" "$skip_sync" "$skip_added" "$skip_removed"
+            "$_old_version" "$_version" "$_light_version" "$_full_version" "$_light_black" "$_full_black" "$_l_add" "$_l_rm" "$_f_add" "$_f_rm" "$skip_sync" "$skip_added" "$skip_removed" "$skip_custom"
         return 0
     fi
     _fail=""
@@ -1555,8 +1561,11 @@ cmd_sync() { # $1=manual|auto $2=可选档位（空=手动两档一起）
     if [ "$_ok_full" != "1" ]; then
         [ -n "$_fail" ] && _fail="$_fail和全量" || _fail="全量"
     fi
-    printf '{"ok":false,"error":"%s规则同步失败，已保留旧规则（另一档与跳过规则已照常尝试）","profile":"%s","light_version":"%s","full_version":"%s","light_black":%s,"full_black":%s,"skip_rules_sync":"%s"}\n' \
-        "$_fail" "$_cur" "$_light_version" "$_full_version" "$_light_black" "$_full_black" "$skip_sync"
+    _l_add=$(sync_json_num "$_out_light" added); _l_rm=$(sync_json_num "$_out_light" removed)
+    _f_add=$(sync_json_num "$_out_full" added); _f_rm=$(sync_json_num "$_out_full" removed)
+    for _v in _l_add _l_rm _f_add _f_rm; do eval "_x=\$$_v"; case "$_x" in ''|*[!0-9]*) eval "$_v=0" ;; esac; done
+    printf '{"ok":false,"error":"%s规则同步失败，已保留旧规则（另一档与跳过规则已照常尝试）","profile":"%s","custom_kept":%s,"light_version":"%s","full_version":"%s","light_black":%s,"full_black":%s,"light_added":%s,"light_removed":%s,"full_added":%s,"full_removed":%s,"skip_rules_sync":"%s","skip_added":%s,"skip_removed":%s,"skip_custom_kept":%s}\n' \
+        "$_fail" "$_cur" "$(custom_kept_count)" "$_light_version" "$_full_version" "$_light_black" "$_full_black" "$_l_add" "$_l_rm" "$_f_add" "$_f_rm" "$skip_sync" "$skip_added" "$skip_removed" "$skip_custom"
     return 1
 }
 # 回退上一版规则（P1-11）：规则线同步时保留 .prev 备份
@@ -1655,7 +1664,7 @@ cmd_rollback_rules() {
     printf '%s %s
 ' "$prof" "$(date +%s)" > "$DATA/.rules_rolled_back" 2>/dev/null
     if ! activate_profile; then
-        echo '{"ok":false,"error":"上一版已恢复到档位文件，但激活失败，请点重载引擎"}'
+        echo '{"ok":false,"error":"上一版已恢复到档位文件，但激活失败，请点重新加载规则"}'
         return 1
     fi
     if ! cmd_reload >/dev/null; then
@@ -1787,14 +1796,23 @@ status_fields() {
 }
 num_or() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
 bool_or() { case "$1" in 0|1) echo "$1" ;; *) echo "$2" ;; esac; }
-cmd_status() {
+status_now_ms() {
+    _n=$(date +%s%N 2>/dev/null)
+    case "$_n" in ''|*[!0-9]*) echo $(( $(date +%s) * 1000 )) ;;
+        *) echo $(( _n / 1000000 )) ;; esac
+}
+cmd_status() { # [fast|full] fast 只读快字段，慢项用上次全量缓存
+    _status_phase="${1:-full}"; [ "$_status_phase" = "fast" ] || _status_phase=full
+    _status_t0=$(status_now_ms)
     ensure_defaults
-    a11y_autoblock_process
-    kill_legacy_watchdog
+    if [ "$_status_phase" = "full" ]; then
+        a11y_autoblock_process
+        kill_legacy_watchdog
+    fi
     pid=$(daemon_pid)
     running=false; [ -n "$pid" ] && running=true
     # P1-12：先 SIGUSR1 触发引擎写最新状态，再读。
-    if [ -n "$pid" ]; then
+    if [ "$_status_phase" = "full" ] && [ -n "$pid" ]; then
         before=$(cat "$DATA/runtime.state" 2>/dev/null)
         kill -USR1 "$pid" 2>/dev/null
         i=0; while [ $i -lt 4 ]; do
@@ -1884,9 +1902,22 @@ cmd_status() {
         fi
     fi
     status_q=$(num_or "$rt_queue" 0); [ "$status_q" -gt 0 ] || status_q=$(queue_num)
-    ipv4_active=false; stack_active "$IPT" "$status_q" && ipv4_active=true
-    ipv6_active=false; stack_active "$IP6T" "$status_q" && ipv6_active=true
-    if [ -z "$pid" ] && { [ "$ipv4_active" = "true" ] || [ "$ipv6_active" = "true" ]; }; then
+    # 慢项短时缓存：全量写入，快段只读；配置变化由全量随即校准
+    _slow_cache="$DATA/.status_slow_cache"
+    ipv4_active=false; ipv6_active=false; _quic_cached=0
+    _pdns_mode_cached=unknown; _pdns_host_cached=""; _pdns_blocked_cached=false
+    _a11y_running_cached=false; _a11y_health_cached=unknown; _a11y_speed_cached=-1
+    if [ -f "$_slow_cache" ]; then
+        _sc_age=$(( $(date +%s) - $(stat -c %Y "$_slow_cache" 2>/dev/null || echo 0) ))
+        if [ "$_sc_age" -ge 0 ] && [ "$_sc_age" -lt 300 ]; then
+            eval "$(grep -E '^(ipv4_active|ipv6_active|_quic_cached|_pdns_mode_cached|_pdns_host_cached|_pdns_blocked_cached|_a11y_running_cached|_a11y_health_cached|_a11y_speed_cached)=' "$_slow_cache" 2>/dev/null)"
+        fi
+    fi
+    if [ "$_status_phase" = "full" ]; then
+        ipv4_active=false; stack_active "$IPT" "$status_q" && ipv4_active=true
+        ipv6_active=false; stack_active "$IP6T" "$status_q" && ipv6_active=true
+    fi
+    if [ "$_status_phase" = "full" ] && [ -z "$pid" ] && { [ "$ipv4_active" = "true" ] || [ "$ipv6_active" = "true" ]; }; then
         if lock_acquire_main "清理残留链" 0; then
             if [ -z "$(daemon_pid)" ]; then
                 ipt_remove
@@ -1927,7 +1958,11 @@ cmd_status() {
     if [ "$scope" = "apps" ] && [ "$(num_or "$block_count" 0)" -eq 0 ]; then
         scope_empty=true
     fi
-    pdns=$(private_dns_info)
+    if [ "$_status_phase" = "fast" ]; then
+        pdns="$_pdns_mode_cached $_pdns_host_cached"
+    else
+        pdns=$(private_dns_info)
+    fi
     pdns_mode=${pdns%% *}; pdns_host=${pdns#* }
     [ "$pdns_host" = "$pdns" ] && pdns_host=""
     case "$pdns_mode" in off|opportunistic|hostname) ;; *) pdns_mode=unknown ;; esac
@@ -1948,15 +1983,30 @@ cmd_status() {
             done
         fi
     fi
+    [ "$_status_phase" = "fast" ] && pdns_blocked="$_pdns_blocked_cached"
     prev_avail=false; prev_available && prev_avail=true
     rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
     # v3.35：Top 榜里已被白名单覆盖的域名（每次都现读 custom_rules.txt，
     # 不缓存；用户删掉白名单后下一轮刷新即恢复普通显示）
     top_white=""
-    [ -n "$top" ] && top_white=$(printf '%s\n' "$top" | tr ',' '\n' | white_cover_list)
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"a11y_health":"%s","a11y_speed_eff":%s,"boot_ready_sec":%s,"top_white":"%s"}\n' \
+    if [ "$_status_phase" = "full" ] && [ -n "$top" ]; then
+        top_white=$(printf '%s\n' "$top" | tr ',' '\n' | white_cover_list)
+    fi
+    _quic_now="$_quic_cached"; _a11y_running_now="$_a11y_running_cached"
+    _a11y_health_now="$_a11y_health_cached"; _a11y_speed_now="$_a11y_speed_cached"
+    if [ "$_status_phase" = "full" ]; then
+        _quic_now=$(quic_dropped); _a11y_running_now=$(a11y_running)
+        _a11y_health_now=$(a11y_health); _a11y_speed_now=$(a11y_speed_eff 2>/dev/null || echo -1)
+        printf 'ipv4_active=%s\nipv6_active=%s\n_quic_cached=%s\n_pdns_mode_cached=%s\n_pdns_host_cached=%s\n_pdns_blocked_cached=%s\n_a11y_running_cached=%s\n_a11y_health_cached=%s\n_a11y_speed_cached=%s\n' \
+            "$ipv4_active" "$ipv6_active" "$_quic_now" "$pdns_mode" "$pdns_host" "$pdns_blocked" \
+            "$_a11y_running_now" "$_a11y_health_now" "$_a11y_speed_now" > "$_slow_cache.tmp.$$" 2>/dev/null && \
+            mv -f "$_slow_cache.tmp.$$" "$_slow_cache" 2>/dev/null
+    fi
+    _status_ms=$(( $(status_now_ms) - _status_t0 )); [ "$_status_ms" -ge 0 ] || _status_ms=0
+    printf '%s %s\n' "$_status_phase" "$_status_ms" > "$DATA/.status_timing" 2>/dev/null
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"a11y_health":"%s","a11y_speed_eff":%s,"boot_ready_sec":%s,"top_white":"%s","status_phase":"%s","status_ms":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
-        "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
+        "$ipv4_active" "$ipv6_active" "$_quic_now" "$black" "$white" \
         "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
         "$(num_or "$rt_enobufs" 0)" "$(num_or "$rt_verdict_errors" 0)" "$forge_ok" "$forge4" "$forge6" "$load_error" \
         "$(json_escape "$load_error_msg")" "$(json_escape "$top")" \
@@ -1976,10 +2026,10 @@ cmd_status() {
         "$(num_or "$rt_deep_blocked" 0)" "$(num_or "$rt_sni_blocked" 0)" \
         "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)" \
         0 false \
-        "$(bool_or "$cfg_a11y_clean" 0)" "$(a11y_running)" "$(num_or "$a11y_count" 0)" \
-        "$(case "$cfg_a11y_speed" in 0|1|2) echo "$cfg_a11y_speed" ;; *) echo 2 ;; esac)" "$(a11y_health)" \
-        "$(a11y_speed_eff 2>/dev/null || echo -1)" "$(boot_ready_sec)" \
-        "$(json_escape "$top_white")"
+        "$(bool_or "$cfg_a11y_clean" 0)" "$_a11y_running_now" "$(num_or "$a11y_count" 0)" \
+        "$(case "$cfg_a11y_speed" in 0|1|2) echo "$cfg_a11y_speed" ;; *) echo 2 ;; esac)" "$_a11y_health_now" \
+        "$_a11y_speed_now" "$(boot_ready_sec)" \
+        "$(json_escape "$top_white")" "$_status_phase" "$_status_ms"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -3420,16 +3470,15 @@ cmd_skip_rules_info() {
         "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")" "$(json_escape "$_si_err")" "$(cfg_bool skip_rules_sync 1)" \
         "$(skip_load_json_fields full)"
 }
-cmd_update_skip_rules() { # [url|force] 仅用户点击/同步调用；force=强制重拉同一版本
+cmd_update_skip_rules() { # [url] 自动修复：同版同内容不动、同版内容变自动换、本地坏自动重拉、服务器更低不降级
     ensure_defaults
     force=0
-    if [ "${1:-}" = "force" ] || [ "${3:-}" = "force" ]; then force=1; fi
     if [ "${1:-}" = "force" ]; then url="$(cfg_get skip_rules_url "")"
     else url="${1:-$(cfg_get skip_rules_url "")}"; fi
     url=$(printf '%s' "$url" | tr -d '\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     want="${2:-}"
     if [ -z "$url" ]; then
-        echo '{"ok":false,"error":"规则库地址是空的（默认地址已被删掉）：在「规则库地址」填入 https:// 地址并保存再更新；留空就继续用内置离线规则"}'
+        echo '{"ok":false,"error":"规则库地址是空的（默认地址已被删掉）：在「规则库地址」填入 https:// 地址（自动保存）再更新；留空就继续用内置离线规则"}'
         return 1
     fi
     case "$url" in
@@ -3464,17 +3513,42 @@ cmd_update_skip_rules() { # [url|force] 仅用户点击/同步调用；force=强
     if [ ! -s "$tmp.sig" ] || ! "$ENGINE" --verify-manifest "$tmp" "$tmp.sig" >/dev/null 2>&1; then
         rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则签名校验不通过（缺 .sig 或 Ed25519 验签失败），已保留旧规则"}'; return 1
     fi
-    # 版本必须递增、签名必须变化，否则拒绝（防回滚/重放）
+    # v3.50 自动修复（删强制按钮）：版本/内容/签名/本地健康一起判。
+    # 更高更新；同版同内容且本地健康不动；同版内容变自动替换；
+    # 本地缺失/损坏/真加载异常自动重拉；服务器更低拒绝不降级，
+    # 本地损坏时下限取最后成功版本与包内版本较高者。
     newver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp" 2>/dev/null | head -n 1)
     oldver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DATA/skip_rules.json" 2>/dev/null | head -n 1)
-    if [ "$force" != "1" ] && [ -n "$oldver" ] && [ -n "$newver" ] && [ "$(printf '%s\n%s\n' "$oldver" "$newver" | sort -V | tail -n 1)" != "$newver" ]; then
-        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则版本未递增（服务器版本不高于本地），已保留旧规则；想重拉同一版本点「强制重新拉取」"}'; return 1
-    fi
     newsig=$(sha256sum "$tmp.sig" 2>/dev/null | awk '{print $1}')
     oldsig=$(cat "$DATA/.skip_rules_sig" 2>/dev/null)
-    if [ "$force" != "1" ] && [ -n "$oldsig" ] && [ "$newsig" = "$oldsig" ] && [ "$newver" = "$oldver" ]; then
-        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则未变化（同一签名同一版本），已保留旧规则；想重拉同一版本点「强制重新拉取」"}'; return 1
+    _new_sha=$(skip_file_sha "$tmp"); _old_sha_now=$(skip_file_sha "$DATA/skip_rules.json")
+    _local_healthy=1
+    if [ ! -s "$DATA/skip_rules.json" ]; then _local_healthy=0
+    elif ! skip_rules_validate "$DATA/skip_rules.json"; then _local_healthy=0
+    elif [ "$(skip_load_state)" = "stale" ]; then _local_healthy=0
+    elif [ -f "$DATA/.skip_trial_pending" ] && grep -q 'rolled_back\|rejected' "$DATA/.skip_trial_result" 2>/dev/null; then _local_healthy=0; fi
+    _floor_ver="$oldver"
+    _last_good_ver=$(skip_kv_get "$DATA/.skip_rules_last_good" version 2>/dev/null)
+    _builtin_ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$MODDIR/skip_rules.json" 2>/dev/null | head -n 1)
+    for _cand_ver in "$_last_good_ver" "$_builtin_ver"; do
+        if [ -n "$_cand_ver" ] && { [ -z "$_floor_ver" ] || [ "$(printf '%s\n%s\n' "$_floor_ver" "$_cand_ver" | sort -V | tail -n 1)" = "$_cand_ver" ]; }; then
+            _floor_ver="$_cand_ver"
+        fi
+    done
+    _repaired=false; _unchanged=false
+    if [ -n "$newver" ] && [ -n "$_floor_ver" ] && [ "$newver" != "$_floor_ver" ] && \
+       [ "$(printf '%s\n%s\n' "$_floor_ver" "$newver" | sort -V | tail -n 1)" != "$newver" ]; then
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"
+        echo '{"ok":false,"error":"服务器跳过规则版本比本地更低，已拒绝降级并保留本地规则"}'; return 1
     fi
+    if [ "$_local_healthy" = "1" ] && [ -n "$_old_sha_now" ] && [ "$_new_sha" = "$_old_sha_now" ]; then
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"
+        _info=$(cmd_skip_rules_info)
+        printf '%s,"added":0,"removed":0,"custom_kept":%s,"unchanged":true,"repaired":false}\n' \
+            "${_info%\}}" "$(custom_kept_count)"
+        return 0
+    fi
+    [ "$_local_healthy" = "0" ] && _repaired=true
     if skip_rules_validate "$tmp"; then
         _old_words="$DATA/.skip_old_words.$$"; _new_words="$DATA/.skip_new_words.$$"
         skip_rule_words "$DATA/skip_rules.json" > "$_old_words" 2>/dev/null
@@ -3547,8 +3621,12 @@ cmd_update_skip_rules() { # [url|force] 仅用户点击/同步调用；force=强
                 fi
             fi
             _info=$(cmd_skip_rules_info)
-            printf '%s,"added":%s,"removed":%s,"custom_kept":%s,"forced":%s}\n' \
-                "${_info%\}}" "$_s_add" "$_s_rm" "$(custom_kept_count)" "$force"
+            printf 'version=%s\nsha256=%s\nsig=%s\ntime=%s\n' "$newver" \
+                "$(skip_file_sha "$DATA/skip_rules.json")" "$newsig" "$(date +%s)" \
+                > "$DATA/.skip_rules_last_good.tmp.$$" 2>/dev/null && \
+                mv -f "$DATA/.skip_rules_last_good.tmp.$$" "$DATA/.skip_rules_last_good" 2>/dev/null
+            printf '%s,"added":%s,"removed":%s,"custom_kept":%s,"unchanged":false,"repaired":%s}\n' \
+                "${_info%\}}" "$_s_add" "$_s_rm" "$(custom_kept_count)" "$_repaired"
         else
             rm -f "$tmp" "$tmp.sha" "$tmp.sig"; printf '{"ok":false,"error":"规则落盘失败（%s），已保留旧规则"}\n' "$SKIP_RULES_ERR"; return 1
         fi
@@ -3687,9 +3765,14 @@ cmd_diag_part() {
         splash_snapshot) _f="$DATA/splash_snapshot.txt" ;;
         *) echo '{"ok":false,"error":"unknown diag part"}'; return 1 ;;
     esac
-    _b=""
-    [ -f "$_f" ] && _b=$(tail -c "$_cap" "$_f" 2>/dev/null | base64 | tr -d '\n')
-    printf '{"ok":true,"part":"%s","data_b64":"%s"}\n' "$1" "$_b"
+    _b=""; _total=0
+    if [ -f "$_f" ]; then
+        _total=$(wc -c < "$_f" 2>/dev/null | tr -d ' '); case "$_total" in ''|*[!0-9]*) _total=0 ;; esac
+        _b=$(tail -c "$_cap" "$_f" 2>/dev/null | base64 | tr -d '\n')
+    fi
+    _trunc=false; [ "$_total" -gt "$_cap" ] && _trunc=true
+    _ret="$_total"; [ "$_ret" -gt "$_cap" ] && _ret="$_cap"
+    printf '{"ok":true,"part":"%s","data_b64":"%s","total_bytes":%s,"returned_bytes":%s,"truncated":%s}\n' "$1" "$_b" "$_total" "$_ret" "$_trunc"
 }
 cmd_diag_impl() {
     _diag_mode="${1:-lite}"
@@ -3839,9 +3922,22 @@ cmd_diag_impl() {
     # v3.44 字段全清洗：数值/布尔只许合法字面量，字符串
     # 全转义，任一字段坏掉都不再打坏整份 JSON
     _num() { case "$1" in ''|*[!0-9-]*) echo "${2:-0}" ;; *) echo "$1" ;; esac; }
+    # v3.50 诊断同源：复制/完整/上传共用字段清单；每段标总长与截断
+    diag_fields="core,a11y,scans,skip_rules,logs,trees,status_timing,version_linkage"
+    _fsize() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
+    service_log_total=$(_fsize "$DATA/service.log"); case "$service_log_total" in ''|*[!0-9]*) service_log_total=0 ;; esac
+    engine_log_total=$(_fsize "$DATA/engine.log"); case "$engine_log_total" in ''|*[!0-9]*) engine_log_total=0 ;; esac
+    float_log_total=$(_fsize "$FLOAT_DIR/a11y_clicks.txt"); case "$float_log_total" in ''|*[!0-9]*) float_log_total=0 ;; esac
+    service_log_truncated=false; [ "$service_log_total" -gt 1024 ] && service_log_truncated=true
+    engine_log_truncated=false; [ "$engine_log_total" -gt 1024 ] && engine_log_truncated=true
+    float_log_truncated=false; [ "$float_log_total" -gt 1024 ] && float_log_truncated=true
+    diag_truncation="分段每包尾1024B；完整/上传同源，超限只带尾部并标总长"
+    status_timing=$(cat "$DATA/.status_timing" 2>/dev/null | tr -d '\r')
+    status_ms=$(printf '%s' "$status_timing" | awk '{print $2+0}'); case "$status_ms" in ''|*[!0-9]*) status_ms=0 ;; esac
+    status_fast_ms=0; [ "$(printf '%s' "$status_timing" | awk '{print $1}')" = "fast" ] && status_fast_ms="$status_ms"
     _bool() { case "$1" in true|false) echo "$1" ;; *) echo false ;; esac; }
     if [ "$_diag_mode" = "lite" ]; then
-        printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"boot_completed":"%s","profile":"%s","scope":"%s","adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"version_linkage":"%s"}\n' \
+        printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"boot_completed":"%s","profile":"%s","scope":"%s","adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
             "$(json_escape "$version")" \
             "$([ -n "$pid" ] && echo true || echo false)" "$(_num "${pid:-0}")" \
             "$(_bool "$ready_ok")" "$(_num "$(cfg_bool autostart 1)")" \
@@ -3850,7 +3946,10 @@ cmd_diag_impl() {
             "$(_num "$adclean_vc")" "$(_num "$adclean_want")" \
             "$(_bool "$(a11y_running)")" "$(_num "$a11y_clean_now")" \
             "$(_num "$a11y_speed_now" 2)" \
-            "$(json_escape "$(version_linkage)")"
+            "$(json_escape "$(version_linkage)")" "$diag_fields" \
+            "$(json_escape "$diag_truncation")" "$service_log_total" "$service_log_truncated" \
+            "$engine_log_total" "$engine_log_truncated" "$float_log_total" "$float_log_truncated" \
+            "$status_ms" "$status_fast_ms"
         return
     fi
     if [ "$_diag_mode" = "diag_meta" ]; then
@@ -3892,7 +3991,7 @@ cmd_diag_impl() {
             "$(skip_load_json_fields compact)"
         return
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,%s,"version_linkage":"%s"}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -3931,7 +4030,10 @@ cmd_diag_impl() {
         "$(awk '{print $1}' "$DATA/.a11y_precheck" 2>/dev/null | head -n 1)" \
         "$(if command -v pm >/dev/null 2>&1 && pm list packages "$A11Y_PKG" 2>/dev/null | grep -qx "package:$A11Y_PKG"; then echo true; else echo false; fi)" \
         "$(skip_load_json_fields compact)" \
-        "$(json_escape "$(version_linkage)")"
+        "$(json_escape "$(version_linkage)")" "$diag_fields" \
+        "$(json_escape "$diag_truncation")" "$service_log_total" "$service_log_truncated" \
+        "$engine_log_total" "$engine_log_truncated" "$float_log_total" "$float_log_truncated" \
+        "$status_ms" "$status_fast_ms"
 }
 
 
@@ -4166,7 +4268,8 @@ case "$1" in
             _nk=$((_nk + 1)); [ "$_nk" -gt 3 ] && rm -rf "$_dk" 2>/dev/null
         done
         echo '{"ok":true,"log_auto_off":false}' ;;
-    status) cmd_status ;;
+    status) cmd_status full ;;
+    status-fast) cmd_status fast ;;
     diag) cmd_diag ;;
     diag-full) cmd_diag_full ;;
     diag-part) cmd_diag_part "$2" ;;
@@ -4175,7 +4278,7 @@ case "$1" in
         case "$2" in 0|1) ensure_defaults; cfg_set skip_rules_sync "$2"; echo '{"ok":true}' ;;
             *) echo '{"ok":false}'; exit 1 ;; esac ;;
     update-skip-rules) cmd_update_skip_rules "$2" "$3" ;;
-    update-skip-rules-force) cmd_update_skip_rules force ;;
+    update-skip-rules-force) cmd_update_skip_rules ;; # 旧内部命令别名，走同一自动修复逻辑
     set-skip-rules-url) cmd_set_skip_rules_url "$2" ;;
     preview-skip-rules) cmd_preview_skip_rules "$2" ;;
     cancel-preview-skip-rules) cmd_cancel_preview_skip_rules ;;

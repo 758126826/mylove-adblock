@@ -140,7 +140,7 @@ button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var
 /* v2.4：三按钮默认同色（Young 真机反馈同步按钮常驻高亮与其它不一致）；
    仅点击瞬间（:active）与同步进行中（.syncing）变色，完成恢复默认 */
 .actions button{background:var(--soft);color:var(--text);transition:background .08s,color .08s,box-shadow .08s}
-.actions button:active:not(:disabled),#btnSync.syncing,#btnSync2.syncing{
+.actions button:active:not(:disabled),#btnSync.syncing{
   background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.32)}
 /* 分区标题 */
@@ -262,12 +262,27 @@ nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2))
   background:var(--text);color:var(--bg);padding:10px 18px;border-radius:99px;opacity:0;
   pointer-events:none;transition:.25s;font-size:13px;max-width:90vw;text-align:center;z-index:10}
 #toast.show{opacity:1;transform:translateX(-50%)}
-/* ===== 界面风格（v1.6 五套）①jade 白玉嫩粉 ②material ③miuix ④aurora 极光 ⑤glass 透明反光玻璃（默认） ===== */
+/* ===== 界面风格：material 内部键保留兼容旧选择，显示为熔融银液 ===== */
 :root{--radius:20px;--on-accent:#fff}
 .hero,.card{border-radius:var(--radius)}
-:root[data-style="material"]{--press1:#5e35b1;--press2:#4527a0;--bg:#f6f2fa;--orb:#e9defc;--card:#ffffff;--card2:#f1ebfa;--soft:#efe9f8;--text:#1d1b20;--muted:#4f4a5a;--line:rgba(103,80,164,.16);--pink:#6750a4;--pink2:#9a82db;--pink-soft:rgba(103,80,164,.12);--shadow:0 1px 3px rgba(29,27,32,.10),0 4px 14px rgba(29,27,32,.06);--radius:24px}
-:root[data-style="material"][data-theme="dark"]{--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#c9c0da;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}
-@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]){--on-accent:#241a3d;--bg:#141218;--orb:#2a2438;--card:#201c28;--card2:#2a2436;--soft:#272133;--text:#e6e0f0;--muted:#c9c0da;--line:rgba(183,166,255,.18);--pink:#b7a6ff;--pink2:#d0bcff;--pink-soft:rgba(183,166,255,.16);--shadow:0 1px 3px rgba(0,0,0,.4)}}
+:root[data-style="material"]{--press1:#46566b;--press2:#26303c;--bg:#dbe1ea;--orb:#eef1f5;--card:rgba(252,253,254,.92);--card2:#e9edf2;--soft:#dfe6ef;--text:#26303c;--muted:#526174;--line:rgba(100,113,130,.42);--pink:#46566b;--pink2:#7c8da3;--pink-soft:rgba(124,141,163,.18);--shadow:0 10px 24px rgba(90,100,115,.16);--radius:24px}
+:root[data-style="material"][data-theme="dark"]{--on-accent:#f4f7fa;--bg:#2b3442;--orb:#46566b;--card:rgba(55,67,84,.94);--card2:#46566b;--soft:#3b485c;--text:#f4f7fa;--muted:#d7dee8;--line:rgba(203,213,225,.34);--pink:#cbd5e1;--pink2:#94a3b8;--pink-soft:rgba(203,213,225,.16);--shadow:0 10px 24px rgba(0,0,0,.28)}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]){--on-accent:#f4f7fa;--bg:#2b3442;--orb:#46566b;--card:rgba(55,67,84,.94);--card2:#46566b;--soft:#3b485c;--text:#f4f7fa;--muted:#d7dee8;--line:rgba(203,213,225,.34);--pink:#cbd5e1;--pink2:#94a3b8;--pink-soft:rgba(203,213,225,.16);--shadow:0 10px 24px rgba(0,0,0,.28)}}
+/* 熔融银液：商店卡片浅银底子，只增强原有银色/金属色层次；
+   无新增光影、无像素、无五彩升级。两层金属色团只用 transform/opacity
+   缓慢涌动、拉伸、变形，像金属本身在流；卡片高不透明保字。 */
+:root[data-style="material"] body{background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 28%,#aebccf 56%,#cfd7e1 82%,#e9edf2 100%) fixed}
+:root[data-style="material"][data-theme="dark"] body{background:linear-gradient(160deg,#4a586c 0%,#354254 34%,#222c3a 68%,#3d4b60 100%) fixed}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]) body{background:linear-gradient(160deg,#4a586c 0%,#354254 34%,#222c3a 68%,#3d4b60 100%) fixed}}
+:root[data-style="material"] body::before{inset:-22%;background:radial-gradient(42% 34% at 24% 28%,rgba(244,231,205,.72),transparent 70%),radial-gradient(46% 38% at 78% 24%,rgba(232,199,203,.58),transparent 72%),radial-gradient(52% 42% at 68% 82%,rgba(174,188,207,.78),transparent 74%),radial-gradient(38% 32% at 18% 84%,rgba(205,196,222,.52),transparent 72%);transform:translate3d(-2%,-1%,0) scale(1.04,1.1);transform-origin:50% 50%;will-change:transform,opacity;animation:mlSilverFlowA 46s ease-in-out infinite alternate}
+:root[data-style="material"] body::after{content:"";position:fixed;inset:-26%;z-index:0;pointer-events:none;background:radial-gradient(44% 36% at 72% 34%,rgba(226,232,240,.72),transparent 72%),radial-gradient(48% 40% at 28% 72%,rgba(190,202,218,.66),transparent 74%),radial-gradient(36% 30% at 54% 52%,rgba(239,222,196,.46),transparent 72%);transform:translate3d(2%,1%,0) scale(1.1,1.02);transform-origin:50% 50%;will-change:transform,opacity;animation:mlSilverFlowB 58s ease-in-out infinite alternate}
+@keyframes mlSilverFlowA{0%{transform:translate3d(-3%,-2%,0) scale(1.02,1.12) rotate(-2deg);opacity:.88}50%{transform:translate3d(2%,2%,0) scale(1.14,1.03) rotate(1deg);opacity:1}100%{transform:translate3d(4%,-1%,0) scale(1.05,1.16) rotate(3deg);opacity:.92}}
+@keyframes mlSilverFlowB{0%{transform:translate3d(3%,2%,0) scale(1.12,1.02) rotate(2deg);opacity:.82}50%{transform:translate3d(-2%,-2%,0) scale(1.03,1.14) rotate(-1deg);opacity:.96}100%{transform:translate3d(-4%,1%,0) scale(1.16,1.05) rotate(-3deg);opacity:.88}}
+:root[data-style="material"] .hero,:root[data-style="material"] .card,:root[data-style="material"] .choice{background:linear-gradient(160deg,rgba(252,253,254,.94),rgba(219,225,234,.90) 34%,rgba(180,191,206,.88) 62%,rgba(233,237,242,.93));border:1px solid rgba(100,113,130,.48)}
+:root[data-style="material"][data-theme="dark"] .hero,:root[data-style="material"][data-theme="dark"] .card,:root[data-style="material"][data-theme="dark"] .choice{background:linear-gradient(160deg,rgba(74,88,108,.95),rgba(53,66,84,.94) 42%,rgba(38,48,60,.95));border-color:rgba(203,213,225,.34)}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]) .hero,:root[data-style="material"]:not([data-theme="light"]) .card,:root[data-style="material"]:not([data-theme="light"]) .choice{background:linear-gradient(160deg,rgba(74,88,108,.95),rgba(53,66,84,.94) 42%,rgba(38,48,60,.95));border-color:rgba(203,213,225,.34)}}
+html[data-page-hidden="1"][data-style="material"] body::before,html[data-page-hidden="1"][data-style="material"] body::after{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){:root[data-style="material"] body::before,:root[data-style="material"] body::after{animation:none}}
 :root[data-style="miuix"]{--press1:#c2185b;--press2:#8e0e3f;--bg:#f2f2f7;--orb:#ffe3ec;--card:#ffffff;--card2:#f7f7fa;--soft:#f4f4f8;--text:#1c1c1e;--muted:#55555e;--line:rgba(0,0,0,.06);--pink:#ff5c8a;--pink2:#ff9eb8;--pink-soft:rgba(255,92,138,.12);--shadow:0 10px 30px rgba(0,0,0,.07);--radius:28px}
 :root[data-style="miuix"][data-theme="dark"]{--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#c7c7cc;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}
 @media (prefers-color-scheme:dark){:root[data-style="miuix"]:not([data-theme="light"]){--bg:#000000;--orb:#2a1620;--card:#1c1c1e;--card2:#26262a;--soft:#232327;--text:#f5f5f7;--muted:#c7c7cc;--line:rgba(255,255,255,.09);--pink:#ff7aa2;--pink2:#ffb3c6;--pink-soft:rgba(255,122,162,.16);--shadow:0 10px 30px rgba(0,0,0,.5)}}
@@ -922,6 +937,17 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 .seg button{flex:1;min-width:64px;padding:9px 6px;border-radius:99px;background:transparent;color:var(--muted);font-weight:700;transition:background .12s,color .12s,box-shadow .12s}
 .seg button.on{background:linear-gradient(135deg,var(--press1,var(--pink)) 0%,var(--press2,var(--pink)) 100%);color:#fff;font-weight:800;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 12px rgba(0,0,0,.18)}
 #a11yClicks{margin-top:8px;font-size:12.5px;color:var(--muted);white-space:pre-wrap;word-break:break-all}
+
+/* v3.50 大白话分组与单选：功能不删，只折叠高级/排查 */
+details.adv{margin-top:10px;border:1px solid var(--line);border-radius:16px;padding:10px 12px;background:var(--soft)}
+details.adv>summary{cursor:pointer;font-weight:800;padding:4px 0}
+.group-head{margin:18px 2px 8px;font-size:15px;font-weight:900}
+.radio-card{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:16px;margin-top:8px;background:var(--card2);cursor:pointer}
+.radio-card input{margin-top:3px;flex:none}
+.radio-card b{display:block}
+.radio-card small{display:block;color:var(--muted);line-height:1.55;margin-top:2px}
+.status-updating{font-size:12px;color:var(--muted);margin-top:4px}
+.unsaved-note{display:none;margin:10px 0;padding:10px 12px;border-radius:14px;background:var(--amber-soft);color:var(--text);font-weight:700}
 </style>
 </head>
 <body>
@@ -941,14 +967,14 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     <div class="hero">
       <div class="label">防护状态</div>
       <div class="big" id="statusText">读取中…</div>
-      <div class="desc" id="statusDesc">正在读取引擎状态</div>
+      <div class="desc" id="statusDesc">正在读取引擎状态</div><div class="status-updating" id="statusUpdating" style="display:none">正在更新最新状态…</div>
       <div class="metrics">
         <div class="metric"><b id="stBlack">-</b><span id="stBlackLabel">已加载规则</span></div>
         <div class="metric"><b id="stApps">- 个</b><span id="stAppsLabel">放行应用</span></div>
         <div class="metric"><b id="stQuic">-</b><span id="stQuicLabel">QUIC 阻止</span></div>
       </div>
       <div class="btns" id="retryRow" style="display:none">
-        <button id="btnRetry" aria-label="重新读取引擎状态">重新读取</button>
+        <button id="btnRetry" aria-label="重新读取状态">重新读取状态</button>
       </div>
     </div>
 
@@ -981,43 +1007,43 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <div class="row"><div><div class="t" id="scopeRowTitle">全局拦截</div>
         <div class="d" id="scopeDesc">默认处理全部 DNS；放行应用的流量绕过模块。</div></div>
         <span class="note" id="scopeRowNote" style="color:var(--muted);font-size:12px">0 个放行</span></div>
-      <div class="row"><div><div class="t">阻止 QUIC</div>
-        <div class="d" id="quicDesc">丢弃 UDP 443，防广告绕过 DNS。副作用：个别应用 HTTP/3 无回退时会变慢或失败，游戏/通话类 QUIC 流量也会被丢；异常时先关这个排查。</div></div>
+      <div class="row"><div><div class="t">阻止 QUIC 绕过</div>
+        <div class="d" id="quicDesc">丢弃 UDP 443，防广告绕过 DNS。（不良反应：个别应用可能变慢、加载失败，游戏/通话也可能受影响；异常时先关这个排查）</div></div>
         <label class="switch"><input type="checkbox" id="swQuic" data-act aria-label="阻止 QUIC"><i></i></label></div>
-      <div class="row"><div><div class="t">阻止 DoT（私人 DNS）</div>
-        <div class="d">默认关。开启丢弃 TCP/UDP 853，防加密 DNS 绕过拦截；<b>会断掉系统「私人 DNS」</b>，开了私人 DNS 的手机可能解析变慢或报错，慎开。</div></div>
+      <div class="row"><div><div class="t">阻止私人 DNS 绕过</div>
+        <div class="d">默认关。开启后堵住私人 DNS 绕过拦截（不良反应：会断掉系统「私人 DNS」，可能解析变慢或报错，慎开）。</div></div>
         <label class="switch"><input type="checkbox" id="swDot" data-act aria-label="阻止 DoT 私人 DNS"><i></i></label></div>
-      <div class="row"><div><div class="t">阻止 DoH/DoT 绕过</div>
+      <div class="row"><div><div class="t">阻止加密 DNS 绕过</div>
         <div class="d" id="dohDesc">默认开：拦已知公共 DoH/DoT 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dot.pub、dns.alidns.com 等 49 个），让走域名找加密 DNS 的应用回退普通 DNS 被拦截。<b>私人 DNS 风险：系统「私人 DNS」若填了这些主机名会被一并拦下，私人 DNS 将失效/解析报错</b>；自己在用私人 DNS 的请关掉本开关，或用 @@域名 单独放行该主机名。硬编码 IP 的应用仍拦不到。</div></div>
         <label class="switch"><input type="checkbox" id="swDoh" data-act aria-label="阻止 DoH/DoT 绕过"><i></i></label></div>
       <div class="btns" id="pdnsActions" style="display:none">
         <button id="btnPdnsAllow">一键 @@ 放行私人 DNS 主机名</button>
-        <button id="btnPdnsOff">关掉阻止 DoH/DoT 开关</button>
+        <button id="btnPdnsOff">关掉阻止加密 DNS</button>
       </div>
-      <div class="row"><div><div class="t">TCP DNS 严格模式</div>
-        <div class="d">默认关。开启后不完整/分段的 TCP 53 查询直接丢弃（不发 RST），堵分段绕过；完整 TCP 查询照常解析拦截。个别只走 TCP DNS 且分段的应用可能解析失败。</div></div>
+      <div class="row"><div><div class="t">高级：TCP 查询也严格拦截</div>
+        <div class="d">默认关。开启后分段的 TCP 查询也堵住，防绕过（不良反应：个别应用可能解析失败、打不开网络）。</div></div>
         <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
       <div class="row"><div><div class="t">公众号去广告加强</div>
-        <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名 mp.weixin.qq.com 不拦、阅读不受影响；广告位可能空白。订阅列表广告卡若由聊天应用长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
+        <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名不拦、阅读不受影响（不良反应：广告位可能留空白）。订阅列表广告卡若由聊天应用长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
         <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
         <div class="d" id="a11yDesc">默认关，跳过名单默认是空的，选哪个应用就只清哪个（选浏览器点浏览器弹窗的关闭叉），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统与聊天类等有风险和正常弹窗多的应用，聊天类绝不默认勾选防检测封号）。耗电说明：只扫正在前台的名单应用，不打开名单应用就不扫，息屏或关开关不扫；若把全部应用都加进来，任何应用在前台都会高频扫描，耗电和误点都会明显增加，所以名单交给用户自己选。作用：启动页广告自动点「跳过」（节点、视觉胶囊、坐标兜底三种识别只用于开屏），信息流广告卡与应用内弹窗靠节点和跳过规则自动点「关闭/不感兴趣」（不感兴趣菜单整行点击），浏览器弹窗广告自动点关闭叉。升级后旧跳过规则会自动更新到包内新版，你自己更新的更新版本和自定义规则不会被覆盖。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
-        <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button>
-        <button id="btnSkipRules" aria-label="按规则库地址更新开屏跳过规则">更新跳过规则</button>
-        <button id="btnSkipRulesForce" aria-label="强制重新拉取同一版本跳过规则">强制重新拉取</button>
+        <button id="btnA11yClicks" aria-label="查看自动点击记录">查看自动点击记录</button>
+        <button id="btnSkipRules" aria-label="只更新开屏跳过规则">只更新跳过规则</button>
         <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入跳过规则</button>
         <input type="file" id="skipRulesFile" accept=".json,application/json" style="display:none"></div>
-        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用；规则库地址已默认填好（见下方对话框），可直接点「更新跳过规则」或「同步规则」更新，也可删掉换成别人的地址。只有点更新/同步才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，支持本项目自有格式和已支持的自定义关键词格式；选文件后先预览总数/可执行/拒绝/重复/危险词，确认后才导入并留上一版备份，取消则当前规则不变。更新后会试加载：可执行条目异常骤降会自动退回旧规则；无障碍没开时只记待确认，不会误退回。含支付/登录/下载等危险词的按钮点前一票否决、绝不点。</div>
+        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用；规则库地址已默认填好（见下方对话框），可直接点「只更新跳过规则」或「同步规则」更新，也可删掉换成别人的地址。只有点更新/同步才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，支持本项目自有格式和已支持的自定义关键词格式；选文件后先预览总数/可执行/拒绝/重复/危险词，确认后才导入并留上一版备份，取消则当前规则不变。更新后会试加载：可执行条目异常骤降会自动退回旧规则；无障碍没开时只记待确认，不会误退回。含支付/登录/下载等危险词的按钮点前一票否决、绝不点。</div>
         <div class="row" style="margin-top:6px"><div class="t">规则库地址（默认已填，可删可换）</div>
-          <div class="d">对话框里默认填的是本模块的跳过规则库地址，可直接更新；想用别人的就删掉换成你信任的 https:// 地址（同目录需有 .sha256 与 .sig）；删空保存 = 不联网更新、只用内置离线规则，默认地址不会再自动填回。</div></div>
+          <div class="d">对话框里默认填的是本模块的跳过规则库地址，可直接更新；想用别人的就删掉换成你信任的 https:// 地址（同目录需有 .sha256 与 .sig）；删空自动保存 = 不联网更新、只用内置离线规则，默认地址不会再自动填回。</div></div>
         <div class="btns" style="margin-top:6px">
           <input id="skipRulesUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json" value="https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json" aria-label="规则库更新地址" style="flex:1 1 220px;min-width:0;box-sizing:border-box">
-          <button id="btnSkipRulesUrlSave" aria-label="保存规则库地址">保存地址</button>
+          <button id="btnSkipRulesUrlUndo" aria-label="撤销规则库地址修改" style="display:none">撤销</button>
+          <span class="d" id="skipRulesUrlState" aria-live="polite"></span>
         </div>
         <div class="row" style="margin-top:6px"><div><div class="t">跳过规则随同步规则一起更新</div>
-          <div class="d">默认开：点「同步规则」时轻量+全量 DNS 规则与跳过规则一键一起更新（DNS规则=拦域名，跳过规则=点跳过/关闭按钮，两套分开；规则库地址默认已填）。关：同步规则只更新 DNS 规则，跳过规则只点「更新跳过规则」才更新。</div></div>
+          <div class="d">默认开：点「同步规则」时轻量+全量 DNS 规则与跳过规则一键一起更新（DNS规则=拦域名，跳过规则=点跳过/关闭按钮，两套分开；规则库地址默认已填）。关：同步规则只更新 DNS 规则，跳过规则只点「只更新跳过规则」才更新。</div></div>
           <label class="switch"><input type="checkbox" id="swSkipSync" data-act aria-label="跳过规则随同步一起更新"><i></i></label></div>
         <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；原始名单为空，勾选保存后才生效。清理速度（默认极速，闪窗最短接近人眼看不到；极速档误点风险略高，介意可调稳）：</div>
         <div class="seg" id="a11ySpeedSeg" role="group" aria-label="广告清理速度">
@@ -1028,21 +1054,25 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d" id="a11ySpeedNote" style="display:none;margin-top:4px"></div>
         <div id="a11yClicks" style="display:none"></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
-      <div class="row"><div><div class="t">深度净化（模式二）</div>
-        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 度化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。只封广告专用域名（素材/统计/联盟/投放），正文与广告共用的主域名绝不封、保正常功能；同域名下发的广告卡仍删不掉，只能断其素材、卡位会留着，这是原理上限。聊天类应用不会被默认或一键推荐加入名单。某个应用异常时先关这个排查。</div>
+      <div class="row"><div><div class="t">深度净化</div>
+        <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 深度净化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。只封广告专用域名（素材/统计/联盟/投放），正文与广告共用的主域名绝不封、保正常功能；同域名下发的广告卡仍删不掉，只能断其素材、卡位会留着，这是原理上限。聊天类应用不会被默认或一键推荐加入名单。（不良反应：个别勾选应用可能没网或变慢；异常时先关这个排查）</div>
         <div class="d" id="deepStats" style="display:none"></div>
-        <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页度化名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用去广告小工具的元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
+        <div class="d" id="deepGuide" style="margin-top:6px">操作：① 打开本开关（会先弹确认说明）→ ② 点「选深度应用」到应用页深度净化名单勾选要净化的应用并保存 → ③ 某个应用异常时先关本开关排查，关掉即完全恢复。标记记忆：设置页流量日志「最近放行域名」一键标记拦截；浏览器内广告用去广告小工具的元素拾取器点选隐藏（见设置页浏览器净化引导）。</div>
         <div class="btns" style="margin-top:8px">
           <button id="btnPickDeepApps" aria-label="去应用页选择深度净化应用">选深度应用</button>
-          <button id="btnDeepRecommend" aria-label="一键勾选推荐深度净化应用">一键勾选推荐应用</button>
+          <button id="btnDeepRecommend" aria-label="一键勾选推荐深度净化应用">加入推荐应用并保存</button>
         </div></div>
         <label class="switch"><input type="checkbox" id="swDeep" data-act aria-label="深度净化（模式二）"><i></i></label></div>
       <div class="row"><div><div class="t">流量日志</div>
-        <div class="d">默认关闭。<b>隐私提醒：开启会把全部查询域名写进本机日志文件</b>，能看出你用过哪些应用/网站；只在排查误杀时开，用完关掉，<b>开启满 24 小时会自动关闭</b>防忘关。日志只存本机，不上传。</div></div>
+        <div class="d">默认关闭（不良反应：会把全部查询域名写进本机日志，能看出用过哪些应用/网站；只在排查时开，满 24 小时自动关闭，只存本机不上传）。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
-      <div class="row"><div><div class="t">拦截响应</div>
-        <div class="d" id="respDesc">返回 0.0.0.0 / ::</div></div>
-        <label class="switch"><input type="checkbox" id="swNx" data-act aria-label="拦截响应方式 NXDOMAIN"><i></i></label></div>
+      <div class="row"><div style="flex:1;min-width:0"><div class="t">广告拦截方式</div>
+        <div class="d">广告域名被拦住以后，模块怎么回复应用</div>
+        <label class="radio-card"><input type="radio" name="responseMode" id="respZero" value="zero" checked>
+          <span><b>返回假地址（默认 · 推荐）</b><small>0.0.0.0 / ::，广告连不上假地址，加载不出来（兼容性较好；个别应用广告位可能短暂转圈）</small></span></label>
+        <label class="radio-card"><input type="radio" name="responseMode" id="respNx" value="nxdomain">
+          <span><b>告诉应用域名不存在</b><small>NXDOMAIN，直接回复查不到这个域名（个别应用可能反复重试、出现加载异常或误判网络问题）</small></span></label>
+        </div></div>
       <div class="row"><div><div class="t">点击抓取刚看到的广告</div>
         <div class="d">看到没拦住的广告，马上回来点下面按钮：会自动打开流量日志（只存本机，24 小时自动关），把最近 10 分钟连过的地址列出来，标「广告」的点「标记拦截」以后就被拦住并记住；标「正常」的别点；已拦住的也会列出来并注明「已拦截」。缓存的广告、同域名广告抓不到属正常。</div>
         <div class="btns" style="margin-top:8px">
@@ -1065,8 +1095,8 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <div class="choices" id="appsListToggle" style="margin:12px 0">
         <button class="choice active" id="appsListScope" aria-label="切换到放行或拦截名单">
           <b id="appsListScopeLabel">放行名单</b><span id="appsListScopeSub">放行名单是按当前拦截范围勾选</span></button>
-        <button class="choice" id="appsListDeep" aria-label="切换到度化名单">
-          <b>度化名单</b><span>深度净化名单只处理勾选应用</span></button>
+        <button class="choice" id="appsListDeep" aria-label="切换到深度净化名单">
+          <b>深度净化名单</b><span>深度净化名单只处理勾选应用</span></button>
         <button class="choice" id="appsListA11y" aria-label="切换到跳过名单">
           <b>跳过名单</b><span>自动跳过名单是勾选含启动页及顽疾弹窗广告等应用</span></button>
       </div>
@@ -1075,12 +1105,12 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <b>可能不生效</b>；只有应用自己直连 DNS 时才准。全局拦截最可靠。
         共享 UID 的应用（多个包名共用一个 UID）会一损俱损：勾一个等于勾同组全部。</div>
       <div class="btns" id="a11yBulkRow" style="display:none;margin-bottom:10px">
-        <button id="btnA11yBulk" aria-label="一键勾选大部分应用并排除有风险应用">一键勾选大部分应用</button>
-        <button id="btnA11yClear" aria-label="清空跳过名单勾选">清空勾选</button>
+        <button id="btnA11yBulk" aria-label="一键勾选大部分应用并排除有风险应用">勾选大部分应用（保存后生效）</button>
+        <button id="btnA11yClear" aria-label="清空跳过名单勾选">清空勾选（保存后生效）</button>
       </div>
       <p class="d" id="a11yBulkNote" style="display:none;margin-bottom:10px">一键勾选会自动排除：系统应用、银行/支付/钱包/证券、密码/验证器、聊天类应用、电话/短信/相机/闹钟/日历/地图/邮箱等正常弹窗多的应用；浏览器会勾上（点弹窗广告关闭叉）。勾完记得点「保存跳过名单」。</p>
       <input type="search" id="appSearch" placeholder="搜索应用名称或包名…" aria-label="搜索应用包名">
-      <p id="appCount" style="margin-top:10px">读取中…</p>
+      <div class="unsaved-note" id="appsUnsaved">还有修改没保存，点下面保存后才生效。</div><p id="appCount" style="margin-top:10px">读取中…</p>
       <div id="appList"></div>
       <div class="btns">
         <button id="btnMoreApps" aria-label="加载更多应用">加载更多</button>
@@ -1117,11 +1147,12 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <textarea id="customText2" spellcheck="false" aria-label="自定义规则批量编辑框"
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com&#10;||tracker.example.net^"></textarea>
       <div class="btns"><button id="btnSaveCustom2" data-act
-        aria-label="保存自定义规则并生效">保存并立即生效</button></div>
+        aria-label="保存自定义规则并生效">保存自定义规则并生效</button></div>
     </div>
   </section>
 
   <section class="page" id="page-settings" aria-label="设置">
+    <div class="group-head">常用设置</div>
     <div class="card pad">
       <h2><span class="chip" data-tone="teal" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></span>域名测试</h2>
       <p>输入域名查当前规则会不会拦、命中哪条。误杀时把域名加 @@ 白名单即可放行
@@ -1131,7 +1162,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         aria-label="要测试的域名" autocomplete="off" autocapitalize="none" spellcheck="false">
       <div class="btns">
         <button id="btnCheck" data-act aria-label="测试域名是否被拦截">测试</button>
-        <button id="btnAddWhite" data-act aria-label="把测试域名加入白名单" style="display:none">加入白名单</button>
+        <button id="btnAddWhite" data-act aria-label="把测试域名加入白名单并自动保存" style="display:none">加入白名单并自动保存</button>
       </div>
       <div class="check-result" id="checkResult" aria-live="polite"></div>
     </div>
@@ -1141,7 +1172,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <div class="errbox" id="customErr" style="display:none"></div>
       <textarea id="customText" spellcheck="false" aria-label="自定义规则编辑框"
         placeholder="# 例：&#10;ads.example.com&#10;@@good.example.com"></textarea>
-      <div class="btns"><button id="btnSaveCustom" data-act aria-label="保存自定义规则">保存自定义规则</button><button id="btnClearCustomSettings" data-act aria-label="一键清空全部自定义规则">一键清空全部</button></div>
+      <div class="btns"><button id="btnSaveCustom" data-act aria-label="保存自定义规则并生效">保存自定义规则并生效</button><button id="btnClearCustomSettings" data-act aria-label="一键清空全部自定义规则">一键清空全部</button></div>
     </div>
     <div class="card">
       <div class="setrow"><span class="chip" data-tone="orange" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></svg></span>
@@ -1158,7 +1189,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <div class="pickmenu" id="styleMenu" role="radiogroup" aria-label="界面风格选项">
             <button type="button" class="pickopt" data-style-opt="glass" role="radio" aria-checked="false"><span><b>透明反光玻璃</b><small>图标同款光泽，克制保字（推荐）</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="jade" role="radio" aria-checked="false"><span><b>白玉嫩粉</b><small>白玉底、嫩粉强调、柔和阴影</small></span><span class="tick">✓</span></button>
-            <button type="button" class="pickopt" data-style-opt="material" role="radio" aria-checked="false"><span><b>Material</b><small>淡紫强调、扁平卡片</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-style-opt="material" role="radio" aria-checked="false"><span><b>熔融银液</b><small>浅银金属缓慢涌动变形，不晃眼</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="miuix" role="radio" aria-checked="false"><span><b>Miuix</b><small>大圆角、柔和阴影、简洁层级</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="aurora" role="radio" aria-checked="false"><span><b>极光渐变</b><small>紫粉青渐变、辉光，最华丽</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="terminal" role="radio" aria-checked="false"><span><b>终端台账</b><small>竖排导航、等宽台账、极客绿</small></span><span class="tick">✓</span></button>
@@ -1204,6 +1235,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           aria-label="选择按键颜色"><span class="cur" id="label-btn">默认</span><span class="caret" aria-hidden="true">▾</span></button></div>
       <div class="palette" id="palette-btn" role="radiogroup" aria-label="按键颜色色板"></div>
     </div>
+    <div class="group-head">规则与同步</div>
     <div class="card pad">
       <h2><span class="chip" data-tone="blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 1 1 .8-8.9A6 6 0 0 1 19.4 11 3.8 3.8 0 0 1 18 18H7z"/><path d="M12 12v7M9 16l3 3 3-3"/></svg></span>规则更新源</h2>
       <p>格式：名称|地址|类型。手动点「同步规则」<b>轻量+全量两档一起同步</b>（跳过规则也顺带更新，见首页开关），<b>点同步时合并生效</b>：
@@ -1233,20 +1265,20 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <input type="text" id="sourceUrl" placeholder="粘贴规则源链接，例：https://example.com/list.txt"
         aria-label="规则源链接" autocomplete="off" spellcheck="false">
       <div class="btns">
-        <button id="btnAddSource" data-act aria-label="一键添加规则源">一键添加规则源</button>
+        <button id="btnAddSource" data-act aria-label="添加并同步">添加并同步</button>
       </div>
       <p>粘贴链接点添加，自动识别类型（清单/轻量清单/规则列表）、校验打得开且格式对、去重后保存；
-        保存后点「立即同步」合并生效（轻量+全量两档与跳过规则一起更新；自加规则列表源两档都合并，清单源按档位合并）。
+        保存后回首页点「同步规则」合并生效（轻量+全量两档与跳过规则一起更新；自加规则列表源两档都合并，清单源按档位合并）。
         raw/http 源未签名，添加前确认来源可信。</p>
       <textarea id="sourcesText" spellcheck="false" aria-label="规则更新源编辑框"></textarea>
       <div class="btns">
         <button id="btnSaveSources" data-act aria-label="保存更新源">保存更新源</button>
-        <button id="btnSync2" data-act aria-label="立即同步轻量全量与跳过规则">立即同步</button>
-        <button id="btnReload" data-act aria-label="重载引擎">重载引擎</button>
-        <button id="btnRollbackRules" data-act aria-label="回退到上一版规则">回退上一版规则</button>
+        <button id="btnReload" data-act aria-label="重新加载规则">重新加载规则</button>
+        <button id="btnRollbackRules" data-act aria-label="恢复上一版规则">恢复上一版规则</button>
       </div>
       <p id="rollbackNote" style="margin-top:8px">新版规则误杀严重时可回退到同步前的上一版（同步过一次后才有备份）。回退后与云端版本不一致，自动同步会暂停防坏规则装回；手动点同步即恢复云端最新。</p>
     </div>
+    <div class="group-head">问题排查</div>
     <div class="card pad">
       <h2><span class="chip" data-tone="amber" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg></span>流量日志查看</h2>
       <p>日志含全部查询域名，属隐私信息，只存本机。查看/复制只取<b>最后 64KB</b>，复制前会弹窗提醒确认。排查完建议关掉流量日志开关（开启满 24 小时也会自动关）。</p>
@@ -1324,14 +1356,14 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <div class="btns">
         <button id="btnBrowserStep1" aria-label="第一步打开去广告小工具安装页">① 打开安装页（装小工具）</button>
         <button id="btnBrowserStep2" aria-label="第二步一键复制两个过滤清单地址">② 一键复制名单</button>
-        <button id="btnBrowserStep3" aria-label="第三步复制后打开安装页">③ 复制名单并打开安装页</button>
+        <button id="btnBrowserStep3" aria-label="复制名单并打开安装页" style="font-weight:900">复制名单并打开安装页（推荐）</button>
       </div>
       <p style="margin-top:10px"><b>还有个别广告没删掉怎么办？</b>在那个网页里，点浏览器右下角「⋮」→「扩展程序」→ 红色盾牌小工具，会弹出一个小面板。面板下面有一排小图标，找到像<b>吸管/滴管</b>的那个（就是取色吸管的样子），点它，然后点一下页面上那个广告，它会变色，再点「创建」，这个广告以后在这个网站就不再出现。</p>
       <p style="margin-top:8px">实话：这个小工具只管支持扩展的浏览器里打开的网页。<b>聊天应用里面打开的页面（文章、小程序）它管不到</b>，其它应用里面的网页也管不到。弹窗特别多时，再去浏览器设置里把「弹窗与重定向」关掉，网站问「允许通知吗」一律点拒绝。</p>
-      <div class="btns">
+      <details class="adv"><summary>单独复制名单（兜底）</summary><div class="btns">
         <button id="btnCopyBrowserFilters" aria-label="复制 My Love 浏览器过滤清单地址">只复制本模块名单</button>
         <button id="btnCopyEasylistChina" aria-label="复制中文过滤清单地址">只复制中文名单</button>
-      </div>
+      </div></details>
     </div>
     <div class="card pad">
       <h2><span class="chip" data-tone="green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg></span>诊断（出问题截图发我）</h2>
@@ -1340,9 +1372,9 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
       <div class="btns">
         <button id="btnDiag" aria-label="刷新诊断信息">刷新诊断</button>
         <button id="btnDiagCopy" aria-label="复制全部诊断内容">复制诊断</button>
-        <button id="btnSelfcheck" aria-label="一键上传问题到服务器">一键上传问题</button>
+        <button id="btnSelfcheck" aria-label="上传问题到服务器">上传问题</button>
       </div>
-      <p style="margin-top:6px">点「一键上传问题」只弹出对话框填写问题；点发送时才收集诊断，并与问题说明一起上传（不含流量日志域名）。<b>如实说明：上传走未加密的 HTTP 明文</b>（暂无域名做 HTTPS），途中可能被看到；服务器会记录你的 IP 地址用于防滥用，报告保留 90 天后自动删除。不想上传可点对话框「不上传，只复制诊断」自己发。</p>
+      <p style="margin-top:6px">点「上传问题」只弹出对话框填写问题；点发送时才收集诊断，并与问题说明一起上传（不含流量日志域名）。<b>如实说明：上传走未加密的 HTTP 明文</b>（暂无域名做 HTTPS），途中可能被看到；服务器会记录你的 IP 地址用于防滥用，报告保留 90 天后自动删除。不想上传可点对话框「不上传，只复制诊断」自己发。</p>
       <div class="console" id="diagView" style="margin-top:10px;user-select:text;-webkit-user-select:text"
         aria-label="诊断信息">点「刷新诊断」查看</div>
       <div id="diagTopWrap" style="margin-top:10px;display:none">
@@ -1350,7 +1382,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div id="diagTopList"></div>
       </div>
       <div id="diagLeakWrap" style="margin-top:10px;display:none">
-        <p style="margin:0 0 6px"><b>漏网候选</b>（最近日志里放行了、但看着像广告的域名；点「拦截」= 加进黑名单）</p>
+        <p style="margin:0 0 6px"><b>可能漏掉的广告域名</b>（最近日志里放行了、但看着像广告的域名；点「拦截」= 加进黑名单）</p>
         <div id="diagLeakList"></div>
       </div>
     </div>
@@ -1383,7 +1415,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
     <p style="margin:0 0 10px"><b>可能出现的问题</b><br>
       · 误杀：个别应用直连域名被误判可能联网异常/变慢，异常先关本开关排查，关掉即完全恢复；<br>
       · DoH IP 封锁会影响走这些 IP 的服务（如把 8.8.8.8/1.1.1.1 当普通服务器用的应用）；<br>
-      · 名单为空不生效：开启后还要到应用页「度化名单」勾选应用并保存。</p>
+      · 名单为空不生效：开启后还要到应用页「深度净化名单」勾选应用并保存。</p>
     <p style="margin:0 0 6px"><b>检测面如实说明</b><br>
       不注入、不开 VPN、不装证书，新增检测面极小；但手机已有 root/模块/iptables 痕迹，任何方案都不能保证绝对不被检测到 root。介意者不要开。</p>
     <div class="btns" style="margin-top:14px">
@@ -1482,13 +1514,24 @@ let customRev = "";  /* v3.7 版本冲突防覆盖 */
 let editorDirty = {custom:false, sources:false, custom2:false};
 /* 编辑脏标记顶层注册（P1-4）：旧版误嵌在主题按钮 onclick 内，
    没点过深浅切换前编辑不标脏，切页回来被文件内容覆盖丢失。 */
-$("#customText").addEventListener("input", () => { editorDirty.custom = true; });
-$("#customText2").addEventListener("input", () => { editorDirty.custom2 = true; });
+function syncCustomDraft(fromId){
+  const from = $(fromId), other = $(fromId === "#customText" ? "#customText2" : "#customText");
+  if (other && other.value !== from.value) other.value = from.value;
+  editorDirty.custom = true; editorDirty.custom2 = true;
+  try { localStorage.setItem("ml-custom-draft", from.value); } catch(e){}
+}
+$("#customText").addEventListener("input", () => syncCustomDraft("#customText"));
+$("#customText2").addEventListener("input", () => syncCustomDraft("#customText2"));
 $("#sourcesText").addEventListener("input", () => { editorDirty.sources = true; });
 let previewMode = false;
 /* 底部导航最先绑定（v1.3 真机修复）：不依赖后续任何初始化/状态请求，
    点击立即切换页面，数据加载异步进行，绝不被状态轮询或忙碌禁用阻塞。 */
+let currentPage = "home";
 function goPage(name){
+  currentPage = name;
+  const _curApps = document.querySelector("#page-apps.active");
+  if (_curApps && name !== "apps" && typeof appsDraftDirty !== "undefined" && appsDraftDirty)
+    toast("名单还有修改没保存，已存草稿；回来点保存才生效");
   document.querySelectorAll("nav button").forEach(x =>
     x.classList.toggle("active", x.dataset.page === name));
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
@@ -1501,10 +1544,14 @@ function goPage(name){
   const load = () => {
     if (name === "apps" && typeof loadApps === "function") loadApps();
     if (name === "settings" && typeof loadSettings === "function") loadSettings();
-    if (name === "settings" && typeof loadDiag === "function" && !window.__diagLoaded){
-      window.__diagLoaded = true; loadDiag();
+    if (name === "settings" && typeof refreshSkipRulesState === "function")
+      setTimeout(() => { if (currentPage === "settings") refreshSkipRulesState(); }, 0);
+    if (name === "settings" && typeof loadDiag === "function"){
+      window.__diagLoaded = true;
+      /* 先画设置页，诊断延后自动刷新，不挡切页；60秒内不重复跑十余个 diag-part */
+      setTimeout(() => { if (currentPage === "settings") loadDiag(false); }, 0);
     }
-    if (name === "custom" && typeof loadCustom === "function") loadCustom(true);
+    if (name === "custom" && typeof loadCustom === "function") loadCustom();
   };
   let loadDone = false;
   const runLoad = () => { if (loadDone) return; loadDone = true; load(); };
@@ -1594,7 +1641,7 @@ async function exec(cmd){
 function ctlTimeoutMs(args){
   const cmd = String(args).trim().split(/\s+/)[0];
   if (cmd === "sync" || cmd === "sync-auto") return 320000;
-  if (cmd === "update-skip-rules" || cmd === "update-skip-rules-force") return 90000; // shell 下载30+sha15+sig15+校验，界面90留余量
+  if (cmd === "update-skip-rules") return 90000; // shell 下载30+sha15+sig15+校验，界面90留余量
   if (cmd === "start" || cmd === "rollback-rules" || cmd === "upload-issue" ||
       cmd === "add-source" || cmd === "selfcheck") return 60000;
   return 30000;
@@ -1752,12 +1799,12 @@ function uiCtl(kind, args){
   })();
 }
 function setBusy(on, label){
-  const syncBtns = [$("#btnSync"), $("#btnSync2")];
+  const syncBtns = [$("#btnSync")];
   syncBtns.forEach(b => { if (!b) return;
     b.classList.toggle("syncing", !!on);
     b.setAttribute("aria-busy", on ? "true" : "false");
     if (label) b.textContent = label;
-    else b.textContent = b.id === "btnSync" ? "同步规则" : "立即同步"; });
+    else b.textContent = "同步规则"; });
   updateSaveButtons();
 }
 function updateSaveButtons(){
@@ -1822,58 +1869,96 @@ async function refresh(force){
   });
   return refreshInFlight;
 }
+function loadCachedStatus(){
+  try {
+    const raw = localStorage.getItem("ml-last-status");
+    if (!raw) return false;
+    const cached = JSON.parse(raw);
+    if (!cached || typeof cached !== "object" || !cached.version) return false;
+    state = Object.assign({}, cached, {__updating:true, __cached:true});
+    renderStatus("");
+    return true;
+  } catch(e){ return false; }
+}
+function saveCachedStatus(fresh){
+  try {
+    const copy = Object.assign({}, fresh);
+    delete copy.__updating; delete copy.__cached;
+    localStorage.setItem("ml-last-status", JSON.stringify(copy));
+  } catch(e){}
+}
+function applyFreshStatus(fresh, phase){
+  for (const key of pending.keys())
+    for (const f of (PENDING_FIELDS[key] || []))
+      if (state[f] !== undefined) fresh[f] = state[f];
+  const merged = Object.assign({}, state, fresh, {__updating:phase !== "full", __cached:false});
+  state = merged;
+  if (fresh.ui_style && !uiCtlPending.has("style") &&
+      typeof applyStyle === "function" &&
+      document.documentElement.dataset.style !== fresh.ui_style){
+    applyStyle(fresh.ui_style, false);
+    try { localStorage.setItem("ml-style", fresh.ui_style); } catch(e){}
+  }
+  if (typeof restoreWallpaper === "function") restoreWallpaper(fresh);
+  if (fresh.log_auto_off){
+    toast("流量日志已开启满 24 小时，已自动关闭");
+    log("流量日志开启满 24 小时，已自动关闭");
+  }
+  if (fresh.ui_colors && !uiCtlPending.has("colors") &&
+      !localStorage.getItem("ml-colors")){
+    const parsed = {};
+    String(fresh.ui_colors).split(",").forEach(kv => {
+      const m = kv.match(/^(on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6})$/);
+      if (m) parsed[m[1]] = m[2].toLowerCase(); });
+    if (Object.keys(parsed).length && typeof applyColors === "function"){
+      uiColors = parsed; applyColors(false); }
+  }
+  renderStatus("");
+  if (phase === "full") saveCachedStatus(fresh);
+}
+async function ctlStatusWithRetry(cmd, timeoutMs){
+  let lastErr = null;
+  for (let i = 0; i < 3; i++){
+    try {
+      return await Promise.race([ctl(cmd),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("状态读取超时")), timeoutMs))]);
+    } catch(e){
+      lastErr = e;
+      if (i < 2) await new Promise(res => setTimeout(res, 350 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
 async function refreshInner(){
   previewMode = !hasBridge();
   let error = "";
   if (previewMode){
-    state = Object.assign({}, PREVIEW_STATE);
-  } else {
-    try {
-      const fresh = await Promise.race([ctl("status"),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("状态读取超时")), 15000))]);
-      /* v1.5：操作进行中时不让旧状态覆盖乐观界面（点完闪回旧状态
-         是真机「点击延迟/没反应」感的来源之一） */
-      for (const key of pending.keys())
-        for (const f of (PENDING_FIELDS[key] || []))
-          if (state[f] !== undefined) fresh[f] = state[f];
-      state = fresh;
-      /* ui_style 从 ctl 配置读回（P2）：清了 localStorage 也能恢复，
-         ctl 为准并回写 localStorage 供下次首屏无闪烁。 */
-      if (fresh.ui_style && !uiCtlPending.has("style") &&
-          typeof applyStyle === "function" &&
-          document.documentElement.dataset.style !== fresh.ui_style){
-        applyStyle(fresh.ui_style, false);
-        try { localStorage.setItem("ml-style", fresh.ui_style); } catch(e){}
-      }
-      if (typeof restoreWallpaper === "function") restoreWallpaper(fresh);
-      if (fresh.log_auto_off){
-        toast("流量日志已开启满 24 小时，已自动关闭");
-        log("流量日志开启满 24 小时，已自动关闭");
-      }
-      if (fresh.ui_colors && !uiCtlPending.has("colors") &&
-          !localStorage.getItem("ml-colors")){
-        const parsed = {};
-        String(fresh.ui_colors).split(",").forEach(kv => {
-          const m = kv.match(/^(on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6})$/);
-          if (m) parsed[m[1]] = m[2].toLowerCase(); });
-        if (Object.keys(parsed).length && typeof applyColors === "function"){
-          uiColors = parsed; applyColors(false); }
-      }
-    }
-    catch(e){
-      if (pending.size){
-        /* 操作进行中刷新失败：保留乐观界面，不把开关/状态全闪回，
-           只记日志，操作完成后的对账刷新会再读。 */
-        log("读取状态失败（保留当前界面）：" + (e && e.message || e));
-      } else {
-        /* 管理器内 ctl 失败：显示真实错误，绝不填假守护数据 */
-        error = String(e && e.message || e);
-        state = {scope:state.scope||"global", profile:state.profile||"light"};
-        log("读取状态失败：" + error);
-      }
+    state = Object.assign({}, PREVIEW_STATE, {__updating:false});
+    renderStatus("");
+    return;
+  }
+  if (!state.version) loadCachedStatus();
+  else { state.__updating = true; renderStatus(""); }
+  try {
+    const fast = await ctlStatusWithRetry("status-fast", 8000);
+    applyFreshStatus(fast, "fast");
+    const full = await ctlStatusWithRetry("status", 15000);
+    applyFreshStatus(full, "full");
+  } catch(e){
+    if (pending.size || state.version){
+      log("读取状态失败（保留上次真实状态）： " + (e && e.message || e));
+      state.__updating = false;
+      renderStatus("");
+      const u = $("#statusUpdating");
+      if (u){ u.style.display = ""; u.textContent = "最新状态读取失败，已显示上次状态，可点重新读取状态"; }
+      const rr = $("#retryRow"); if (rr) rr.style.display = "";
+    } else {
+      error = String(e && e.message || e);
+      state = {scope:state.scope||"global", profile:state.profile||"light", __updating:false};
+      log("读取状态失败：" + error);
+      renderStatus(error);
     }
   }
-  renderStatus(error);
 }
 function renderStatus(error){
   const full = state.profile === "full";
@@ -1917,6 +2002,11 @@ function renderStatus(error){
   }
   $("#statusDesc").textContent = desc;
   $("#retryRow").style.display = error ? "" : "none";
+  const _upd = $("#statusUpdating");
+  if (_upd){
+    _upd.style.display = state.__updating ? "" : "none";
+    if (state.__updating) _upd.textContent = state.__cached ? "已显示上次状态，正在更新最新状态…" : "正在更新最新状态…";
+  }
   $("#stBlack").textContent = error ? "-" : fmt(state.black);
   $("#stBlackLabel").textContent = "已加载 · " + (full ? "全量" : "轻量") +
     (state.white ? " · 白名单 " + fmt(state.white) : "");
@@ -1929,7 +2019,7 @@ function renderStatus(error){
   $("#quicDesc").textContent =
     "丢弃 UDP 443，防广告绕过 DNS" +
     (state.quic_dropped !== undefined ? "（本次已丢弃 " + fmt(state.quic_dropped) + " 个包）" : "") +
-    "。副作用：个别应用 HTTP/3 无回退时会变慢或失败，游戏/通话类 QUIC 流量也会被丢；异常时先关这个排查。";
+    "。（不良反应：个别应用可能变慢、加载失败，游戏/通话也可能受影响；异常时先关这个排查）";
   $("#profileLight").classList.toggle("active", !full);
   $("#profileFull").classList.toggle("active", full);
   $("#lightCount").textContent = state.light_black
@@ -2001,25 +2091,28 @@ function renderStatus(error){
   renderSpeedNote();
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
-    "当前已开启，只对度化名单勾选的应用生效；异常先关这里排查" :
+    "当前已开启，只对深度净化名单勾选的应用生效；异常先关这里排查" :
     "当前已关闭，点右边开关开启（会先弹确认说明）";
   const deepStats = $("#deepStats");
   if (deepStats){
     if (state.deep_count !== undefined || state.deep_blocked !== undefined){
       deepStats.style.display = "";
-      deepStats.textContent = "度化名单 " + fmt(state.deep_count) + " 个应用 · 已深度拦截 " +
+      deepStats.textContent = "深度净化名单 " + fmt(state.deep_count) + " 个应用 · 已深度拦截 " +
         fmt(state.deep_blocked) + " 次" +
         ((state.sni_blocked !== undefined || state.cname_blocked !== undefined ||
           state.doh_ip_blocked !== undefined)
           ? "（SNI " + fmt(state.sni_blocked) + " · CNAME " + fmt(state.cname_blocked) +
             " · DoH IP " + fmt(state.doh_ip_blocked) + "）" : "") +
         (state.deep_mode && !state.deep_count
-          ? "。名单为空，请到应用页切换「度化名单」勾选应用" : "");
+          ? "。名单为空，请到应用页切换「深度净化名单」勾选应用" : "");
     } else deepStats.style.display = "none";
   }
-  setSwitch("#swNx", "set-response", state.response === "nxdomain");
-  $("#respDesc").textContent = state.response === "nxdomain"
-    ? "返回 NXDOMAIN" : "返回 0.0.0.0 / ::";
+  if (!pending.has("set-response")){
+    const _nx = state.response === "nxdomain";
+    const _rz = $("#respZero"), _rn = $("#respNx");
+    if (_rz) _rz.checked = !_nx;
+    if (_rn) _rn.checked = _nx;
+  }
   $("#statsNote").textContent = error ? ""
     : "查询 " + fmt(state.queries) + " · 已拦截 " + fmt(state.blocked) +
       (state.queries ? "（拦截率 " + (state.blocked * 100 / state.queries).toFixed(1) + "%）" : "") +
@@ -2032,13 +2125,13 @@ function renderStatus(error){
     + (state.rules_version ? " · 规则版本 " + state.rules_version : "")
     + " · " + (full ? "全量" : "轻量") + "规则包 " + mb
     + " · 清单仅几百字节，无变化不下载"
-    + (state.rolled_back ? " · 已回退上一版（与云端不一致，自动同步暂停，手动同步恢复云端最新）" : "")
+    + (state.rolled_back ? " · 已恢复上一版（与云端不一致，自动同步暂停，手动同步恢复云端最新）" : "")
     + (state.sync_degraded ? " · ⚠ 上次同步降级：" + (state.sync_reason || "清单源不可用，已保留/回退规则") : "")
     + (state.unsigned_sources ? " · 含 " + state.unsigned_sources + " 个未签名 raw 源" : "");
   const rb = $("#btnRollbackRules");
   if (rb){
     rb.disabled = !state.prev_available;
-    rb.textContent = state.prev_available ? "回退上一版规则" : "回退上一版规则（无备份）";
+    rb.textContent = state.prev_available ? "恢复上一版规则" : "恢复上一版规则（无备份）";
   }
   renderTop();
 }
@@ -2184,7 +2277,7 @@ async function refreshApps(){
     }
   }
   apps.forEach(a => { a.deep = !!a.deep; a.a11y = !!a.a11y; });
-  if (appsLoaded){ appsLoadedAt = Date.now(); appsVersion++; }
+  if (appsLoaded){ appsLoadedAt = Date.now(); appsVersion++; restoreAppsDrafts(); }
   appRenderLimit = Math.max(appRenderLimit, 100);
   renderApps();
 }
@@ -2195,6 +2288,30 @@ function appMatches(a, q){
   return a._q.includes(q);
 }
 let lastAppRender = {q:null, key:null, shown:0};
+let appsSavedSnapshot = {}, appsDraftDirty = false;
+function appsSnapshot(key){ return apps.filter(a => a[key]).map(a => a.pkg).sort().join("\n"); }
+function markAppsDraft(){
+  const key = appsKey();
+  const cur = appsSnapshot(key);
+  appsDraftDirty = appsSavedSnapshot[key] !== undefined && cur !== appsSavedSnapshot[key];
+  try {
+    if (appsDraftDirty) localStorage.setItem("ml-apps-draft-" + key, cur);
+    else localStorage.removeItem("ml-apps-draft-" + key);
+  } catch(e){}
+  const n = $("#appsUnsaved"); if (n) n.style.display = appsDraftDirty ? "" : "none";
+}
+function restoreAppsDrafts(){
+  ["allow","block","deep","a11y"].forEach(key => {
+    if (appsSavedSnapshot[key] === undefined) appsSavedSnapshot[key] = appsSnapshot(key);
+    let draft = null;
+    try { draft = localStorage.getItem("ml-apps-draft-" + key); } catch(e){}
+    if (draft !== null && draft !== appsSavedSnapshot[key]){
+      const set = new Set(draft.split("\n").filter(Boolean));
+      apps.forEach(a => { a[key] = set.has(a.pkg); });
+    }
+  });
+  markAppsDraft();
+}
 function appsKey(){
   return appsListMode === "deep" ? "deep"
     : appsListMode === "a11y" ? "a11y"
@@ -2214,7 +2331,7 @@ function renderAppsHead(){
   if (a11yBtn) a11yBtn.classList.toggle("active", a11y);
   const scopeLabel = $("#appsListScopeLabel");
   if (scopeLabel) scopeLabel.textContent = appsMode ? "拦截名单" : "放行名单";
-  const listName = deep ? "度化名单"
+  const listName = deep ? "深度净化名单"
     : a11y ? "跳过名单"
     : (appsMode ? "拦截名单" : "放行名单");
   $("#appsTitle").textContent = listName;
@@ -2236,7 +2353,7 @@ function renderAppsHead(){
   if (bulk) bulk.style.display = a11y ? "" : "none";
   if (bulkNote) bulkNote.style.display = a11y ? "" : "none";
   const saveBtn = $("#btnSaveApps");
-  if (saveBtn) saveBtn.textContent = deep ? "保存深度名单" : a11y ? "保存跳过名单" : "保存名单";
+  if (saveBtn) saveBtn.textContent = deep ? "保存深度净化名单" : a11y ? "保存跳过名单" : "保存名单";
 }
 function renderApps(){
   const q = $("#appSearch").value.trim().toLowerCase();
@@ -2300,6 +2417,7 @@ function renderApps(){
       if (!cb.dataset || !cb.dataset.pkg) return;
       const a = apps.find(x => x.pkg === cb.dataset.pkg);
       if (a) a[appsKey()] = cb.checked;  /* 勾选瞬间生效，保存时落盘 */
+      markAppsDraft();
       renderAppsCountOnly();
     });
   }
@@ -2378,7 +2496,18 @@ function renderAppsCountOnly(){
     (matched.length > shown ? "（点「加载更多」继续）" : "");
 }
 
-async function loadSettings(){
+let settingsLoadInFlight = null, settingsLoadedAt = 0;
+async function loadSettings(force){
+  if (settingsLoadInFlight) return settingsLoadInFlight;
+  if (!force && settingsLoaded.custom && settingsLoaded.sources &&
+      Date.now() - settingsLoadedAt < 60000) return;
+  settingsLoadInFlight = loadSettingsInner().finally(() => {
+    settingsLoadInFlight = null;
+    if (settingsLoaded.custom && settingsLoaded.sources) settingsLoadedAt = Date.now();
+  });
+  return settingsLoadInFlight;
+}
+async function loadSettingsInner(){
   if (!hasBridge()){
     settingsLoaded = {custom:true, sources:true};
     if (!$("#customText").value)
@@ -2394,7 +2523,11 @@ async function loadSettings(){
     const _gc = await ctl("get-custom");
     const customVal = unb64(_gc.custom || "");
     if (_gc.rev) customRev = _gc.rev;
-    if (!editorDirty.custom) $("#customText").value = customVal;
+    let _draft = ""; try { _draft = localStorage.getItem("ml-custom-draft") || ""; } catch(e){}
+    if (_draft && _draft !== customVal){
+      $("#customText").value = _draft; $("#customText2").value = _draft;
+      editorDirty.custom = true; editorDirty.custom2 = true;
+    } else if (!editorDirty.custom) { $("#customText").value = customVal; $("#customText2").value = customVal; }
     settingsLoaded.custom = true;
     $("#customErr").style.display = "none";
   } catch(e){
@@ -2579,21 +2712,21 @@ function doSync(targetProfile){
       }
       let msg;
       const skipNote = r.skip_rules_sync === "updated"
-          ? "，跳过规则新增 " + fmt(r.skip_added || 0) + " / 删除 " + fmt(r.skip_removed || 0)
+          ? "，跳过规则新增 " + fmt(r.skip_added || 0) + " / 删除 " + fmt(r.skip_removed || 0) +
+            " / 保留自定义 " + fmt(r.skip_custom_kept != null ? r.skip_custom_kept : (r.custom_kept || 0))
           : r.skip_rules_sync === "pending" ? "，跳过规则已更新，真加载待确认（打开广告清理或刷新界面会自动复核）"
           : r.skip_rules_sync === "rolled_back" ? "，新跳过规则试加载异常，已自动退回旧规则"
           : r.skip_rules_sync === "kept" ? "，跳过规则已是最新或更新失败保留旧规则" : "";
       const keptNote = r.custom_kept !== undefined
         ? "，保留自定义 " + fmt(r.custom_kept || 0) + " 条" : "";
-      if (!r.ok) msg = "同步失败：" + (r.error || "未知错误");
+      if (!r.ok) msg = "同步失败：" + (r.error || "未知错误") +
+        (r.light_black !== undefined ? "；轻量共 " + fmt(r.light_black || 0) + " 条，全量共 " + fmt(r.full_black || 0) + " 条" : "") + keptNote + skipNote;
       else if (!tp && r.light_version !== undefined)
-        msg = "同步完成：轻量 " + fmt(r.light_black || 0) + " 条"
-          + (r.light_version ? "（" + r.light_version + "）" : "")
-          + "，全量 " + fmt(r.full_black || 0) + " 条"
-          + (r.full_version ? "（" + r.full_version + "）" : "")
-          + "，新增 " + fmt((r.light_added || 0) + (r.full_added || 0))
-          + " / 删除 " + fmt((r.light_removed || 0) + (r.full_removed || 0))
-          + keptNote + skipNote;
+        msg = "同步完成：轻量新增 " + fmt(r.light_added || 0) + " / 删除 " + fmt(r.light_removed || 0) +
+          "（共 " + fmt(r.light_black || 0) + " 条" + (r.light_version ? "，" + r.light_version : "") + "）" +
+          "，全量新增 " + fmt(r.full_added || 0) + " / 删除 " + fmt(r.full_removed || 0) +
+          "（共 " + fmt(r.full_black || 0) + " 条" + (r.full_version ? "，" + r.full_version : "") + "）" +
+          keptNote + skipNote;
       else if (r.changed === false)
         msg = pn + "已是最新规则" + (r.version ? "（版本 " + r.version + "）" : "")
           + (r.new_black ? "，共 " + fmt(r.new_black) + " 条，无变化未下载" : "，无变化未下载") + keptNote + skipNote;
@@ -2636,7 +2769,7 @@ themeLabel();
 
 /* 界面风格十套（旧五套不变 + v3.2 五骨架）：点击瞬间切换，双持久化 */
 const UI_STYLES = ["jade","material","miuix","aurora","glass","terminal","newspaper","hud","amp","bento"];
-const STYLE_LABELS = {glass:"透明反光玻璃", jade:"白玉嫩粉", material:"Material",
+const STYLE_LABELS = {glass:"透明反光玻璃", jade:"白玉嫩粉", material:"熔融银液",
   miuix:"Miuix", aurora:"极光渐变", terminal:"终端台账", newspaper:"报纸头版",
   hud:"机甲 HUD", amp:"拟物音响", bento:"泡泡便当"};
 function applyStyle(name, persist){
@@ -2830,11 +2963,10 @@ $("#btnToggle").onclick = (e) => {
 $("#btnReload").onclick = (e) => act("reload", "已重载", {btn:e.currentTarget});
 $("#btnRollbackRules").onclick = (e) => {
   if (!confirm("确定回退到上一版规则吗？\n\n回退后与云端版本不一致，自动同步会暂停（防坏规则重新装回）；手动点同步即恢复云端最新。再点一次回退可换回当前版。")) return;
-  act("rollback-rules", "已回退上一版规则并生效", {btn:e.currentTarget});
+  act("rollback-rules", "已恢复上一版规则并生效", {btn:e.currentTarget});
 };
 $("#btnRetry").onclick = () => refresh();
 $("#btnSync").onclick = () => doSync();
-$("#btnSync2").onclick = () => doSync();
 let profileIntent = 0;
 $("#profileLight").onclick = (e) => {
   profileIntent++;
@@ -3026,13 +3158,39 @@ $("#swLog").onchange = e => {
   switchAct(e.target, "set-log " + (e.target.checked?1:0), "日志设置已保存",
     v => { state.log = v ? 1 : 0; });
 };
-$("#swNx").onchange = e => switchAct(e.target,
-  "set-response " + (e.target.checked?"nxdomain":"zero"), "响应方式已保存",
-  v => { state.response = v ? "nxdomain" : "zero"; renderStatus(""); });
+document.querySelectorAll('input[name="responseMode"]').forEach(radio => {
+  radio.onchange = () => {
+    if (!radio.checked) return;
+    const prev = state.response || "zero";
+    const next = radio.value === "nxdomain" ? "nxdomain" : "zero";
+    if (next === prev) return;
+    act("set-response " + next, "广告拦截方式已保存", {key:"set-response",
+      optimistic:() => { state.response = next; renderStatus(""); },
+      rollback:() => { state.response = prev; renderStatus(""); }});
+  };
+});
 let searchTimer = null;
 $("#appSearch").oninput = () => { clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { appRenderLimit = 100; renderApps(); }, 80); };
 $("#btnMoreApps").onclick = () => { appRenderLimit += 200; renderApps(); };
+let appsAutoLoadBusy = false;
+let appsScrollQueued = false;
+window.addEventListener("scroll", () => {
+  if (appsScrollQueued || appsAutoLoadBusy) return;
+  appsScrollQueued = true;
+  const run = () => {
+    appsScrollQueued = false;
+    const page = $("#page-apps");
+    if (!page || !page.classList.contains("active") || appsAutoLoadBusy) return;
+    const more = $("#btnMoreApps");
+    if (!more || more.style.display === "none") return;
+    if (window.innerHeight + window.scrollY < document.body.scrollHeight - 700) return;
+    appsAutoLoadBusy = true;
+    appRenderLimit += 200; renderApps();
+    setTimeout(() => { appsAutoLoadBusy = false; }, 120);
+  };
+  if (window.requestAnimationFrame) requestAnimationFrame(run); else setTimeout(run, 16);
+}, {passive:true});
 $("#appsListScope").onclick = () => {
   if (appsListMode === "scope") return;
   appsListMode = "scope"; renderAppsHead(); scheduleRenderApps();
@@ -3051,11 +3209,16 @@ $("#btnSaveApps").onclick = async () => {
   const key = appsKey();
   const list = apps.filter(a => a[key]).map(a => a.pkg).join("\n") + "\n";
   toast("正在保存名单…");
-  act(key === "a11y" ? "set-a11y-apps " + b64(list)
+  const r = await act(key === "a11y" ? "set-a11y-apps " + b64(list)
                      : "set-apps " + key + " " + b64(list),
-    key === "deep" ? "度化名单已保存"
+    key === "deep" ? "深度净化名单已保存"
        : key === "a11y" ? "跳过名单已保存" : "名单已保存",
     {key:"save-apps", btn:$("#btnSaveApps")});
+  if (r && r.ok){
+    appsSavedSnapshot[key] = appsSnapshot(key);
+    try { localStorage.removeItem("ml-apps-draft-" + key); } catch(e){}
+    markAppsDraft();
+  }
 };
 
 /* v3.15 悬浮标记已取消，只保留「点击抓取刚看到的广告」 */
@@ -3297,13 +3460,13 @@ if (bab) bab.onclick = () => {
   if (!appsLoaded){ toast("应用列表还没读完，等一下再点"); return; }
   let n = 0, skip = 0;
   apps.forEach(a => { if (a11yRisky(a)){ skip++; } else { a.a11y = true; n++; } });
-  renderApps();
+  markAppsDraft(); renderApps();
   toast("已勾选 " + n + " 个应用（排除有风险/正常弹窗多的 " + skip + " 个），点「保存跳过名单」生效");
 };
 const bac = $("#btnA11yClear");
 if (bac) bac.onclick = () => {
   apps.forEach(a => { a.a11y = false; });
-  renderApps();
+  markAppsDraft(); renderApps();
   toast("已清空勾选，点「保存跳过名单」生效");
 };
 document.querySelectorAll("#a11ySpeedSeg button").forEach(b => {
@@ -3369,7 +3532,7 @@ if (bdr) bdr.onclick = async () => {
     const cur = await ctl("get-app-lists");
     const merged = Array.from(new Set([...(cur.deep || []), ...rec]));
     const r = await ctl("set-apps deep " + b64(merged.join("\n") + "\n"));
-    toast(r && r.ok ? "已勾选推荐应用（度化名单共 " + merged.length + " 个），打开深度净化开关生效"
+    toast(r && r.ok ? "已加入推荐应用并保存（深度净化名单共 " + merged.length + " 个），打开深度净化开关生效"
                     : "勾选失败");
     scheduleRefresh();
   } catch(e){ toast("勾选失败：" + (e.message || e)); }
@@ -3540,14 +3703,14 @@ $("#btnSaveCustom").onclick = (e) => {
   if (!confirmSave("自定义规则", $("#customText").value)) return;
   act("set-custom " + b64($("#customText").value) + (customRev ? " " + customRev : ""),
     "自定义规则已保存", {btn:e.currentTarget})
-    .then(r => { if (r && r.ok){ editorDirty.custom = false; if (r.rev) customRev = r.rev; }
+    .then(r => { if (r && r.ok){ editorDirty.custom = false; editorDirty.custom2 = false; $("#customText2").value = $("#customText").value; try { localStorage.removeItem("ml-custom-draft"); } catch(e){} if (r.rev) customRev = r.rev; }
                  if (r && r.conflict){ customCacheLoaded = false; loadCustom(true); } });
 };
 $("#btnAddSource").onclick = async (e) => {
   const url = $("#sourceUrl").value.trim();
   if (!/^https?:\/\/[^\s|]+$/.test(url)){ toast("先粘贴 http/https 规则源链接"); return; }
   const isRaw = !/manifest(-light)?\.json/.test(url);
-  if (isRaw && !confirm("raw 源没有签名校验，里面的白名单能放行任意域名。确认来源可信并添加吗？")) return;
+  if (isRaw && !confirm("未签名规则列表没有签名校验，里面的白名单能放行任意域名。确认来源可信并添加吗？")) return;
   /* v3.35：http 明文 + 未签名 raw 由后端默认拒绝（中间人可换整份内容）。
      用户确认后才带 confirm=1 重发，确认痕迹写进来源列表的警告里。 */
   let insecure = "";
@@ -3562,12 +3725,14 @@ $("#btnAddSource").onclick = async (e) => {
       .then(markAdded);
   }
   return markAdded(r0);
-  function markAdded(r){
+  async function markAdded(r){
     if (r && r.ok){
       $("#sourceUrl").value = "";
       log("已添加规则源 " + (r.name || "") + "（" + (r.type || "") +
-        "），点立即同步合并生效" + (r.warning ? "。警告：" + r.warning : ""));
-      editorDirty.sources = false; loadSettings();
+        "），正在自动同步合并生效" + (r.warning ? "。警告：" + r.warning : ""));
+      editorDirty.sources = false;
+      await loadSettings(true);
+      await doSync(document.querySelector("#btnSync"));
     }
   }
 };
@@ -3609,7 +3774,7 @@ $("#btnCheck").onclick = async (e) => {
     box.innerHTML = "<code>" + esc(r.domain || domain) + "</code> → " +
       (blocked ? '<span class="hit">会被拦截</span>' : '<span class="pass">放行</span>') +
       (r.matched ? "，命中规则 <code>" + esc(r.matched) + "</code>" : "，未命中任何规则") +
-      (blocked ? "。误杀可点「加入白名单」。" : "");
+      (blocked ? "。误杀可点「加入白名单并自动保存」。" : "");
     $("#btnAddWhite").style.display = blocked ? "" : "none";
     log("域名测试 " + domain + "：" + (blocked ? "拦截" : "放行") +
         (r.matched ? "（命中 " + r.matched + "）" : ""));
@@ -3617,23 +3782,21 @@ $("#btnCheck").onclick = async (e) => {
     box.innerHTML = '<span class="hit">测试失败</span>：' + esc(e.message || e);
   } finally { setBtnBusy(checkBtn, false); }
 };
-$("#btnAddWhite").onclick = () => {
+$("#btnAddWhite").onclick = async (e) => {
   if (!lastCheckDomain) return;
-  if (!settingsLoaded.custom){
-    toast("自定义规则还没读取成功，先等设置页加载完再加白");
-    loadSettings();
-    return;
-  }
-  const ta = $("#customText");
+  await loadCustom();
+  if (!settingsLoaded.custom){ toast("自定义规则还没读取成功，已禁止加白防误清空"); return; }
   const line = "@@" + lastCheckDomain + "$important";
-  if (ta.value.split("\n").some(l => customKey(l) === customKey(line))){
-    toast("白名单里已有 " + line);
-    return;
+  if (customLines.some(x => customKey(x) === customKey(line))){
+    toast("白名单里已有 " + lastCheckDomain); return;
   }
-  ta.value = ta.value.replace(/\n*$/, "\n") + line + "\n";
-  toast("已写入自定义规则框，点「保存自定义规则」生效");
-  log("已把 " + line + " 写入自定义规则框（未保存）");
-  ta.scrollIntoView({behavior:"smooth", block:"center"});
+  setBtnBusy(e.currentTarget, true);
+  customLines.push(line); renderCustomList();
+  try {
+    const r = await saveCustomLines("已加入白名单并自动保存生效");
+    if (!r || !r.ok) customLines = customLines.filter(x => x !== line);
+    else $("#btnAddWhite").style.display = "none";
+  } finally { setBtnBusy(e.currentTarget, false); renderCustomList(); }
 };
 
 /* 手动添加规则页 */
@@ -3678,8 +3841,13 @@ function renderCustomList(){
     if (!r || !r.ok){ customLines.push(removed); renderCustomList(); }
   });
 }
-let customCacheLoaded = false;
+let customCacheLoaded = false, customLoadInFlight = null;
 async function loadCustom(force){
+  if (customLoadInFlight) return customLoadInFlight;
+  customLoadInFlight = loadCustomInner(force).finally(() => { customLoadInFlight = null; });
+  return customLoadInFlight;
+}
+async function loadCustomInner(force){
   if (!force && customCacheLoaded && !editorDirty.custom &&
       !editorDirty.custom2){ renderCustomList(); return; }
   if (!hasBridge()){
@@ -3691,7 +3859,12 @@ async function loadCustom(force){
     const _gc3 = await ctl("get-custom");
     const text = unb64(_gc3.custom || "");
     if (_gc3.rev) customRev = _gc3.rev;
-    if (!editorDirty.custom2 && !editorDirty.custom){
+    let _draft2 = ""; try { _draft2 = localStorage.getItem("ml-custom-draft") || ""; } catch(e){}
+    if (_draft2 && _draft2 !== text){
+      customLines = parseCustomFull(text);
+      $("#customText2").value = _draft2; $("#customText").value = _draft2;
+      editorDirty.custom = true; editorDirty.custom2 = true;
+    } else if (!editorDirty.custom2 && !editorDirty.custom){
       customLines = parseCustomFull(text);
       $("#customText2").value = text;
       $("#customText").value = text;
@@ -3717,6 +3890,7 @@ async function saveCustomLines(okMsg){
     customCacheLoaded = true;
     if (r.rev) customRev = r.rev;
     editorDirty.custom = false; editorDirty.custom2 = false;
+    try { localStorage.removeItem("ml-custom-draft"); } catch(e){}
     $("#customText2").value = text; $("#customText").value = text;
     renderCustomList();
     toast((okMsg || "已生效") + "，共 " + customLines.length + " 条");
@@ -4005,7 +4179,16 @@ function renderDiagInsights(d){
     else { b.disabled = false; b.textContent = "拦截"; }
   });
 }
-async function loadDiag(){
+let diagLoadInFlight = null, diagLoadedAt = 0;
+async function loadDiag(force){
+  if (diagLoadInFlight) return diagLoadInFlight;
+  if (force === false && window.__diagText && Date.now() - diagLoadedAt < 60000) return;
+  diagLoadInFlight = loadDiagInner().finally(() => {
+    diagLoadInFlight = null; diagLoadedAt = Date.now();
+  });
+  return diagLoadInFlight;
+}
+async function loadDiagInner(){
   const view = $("#diagView");
   view.textContent = "检测中…";
   const lines = [];
@@ -4045,6 +4228,10 @@ async function loadDiag(){
             if (r && r.ok && r.data_b64) d[part] = r.data_b64; } catch(e){}
     }
     try { renderDiagInsights(d); } catch(e){}
+    window.__diagObject = d;
+    if (d.diag_fields) lines.push("诊断字段清单: " + d.diag_fields);
+    if (d.status_ms !== undefined) lines.push("状态读取耗时: " + d.status_ms + "ms（快段 " + (d.status_fast_ms || 0) + "ms）");
+    if (d.diag_truncation) lines.push("诊断截断说明: " + d.diag_truncation);
     const dec = s => s ? unb64Loose(s) : "（空）";
     lines.push("模块版本: " + d.version + "，引擎运行: " + d.running +
       "，pid=" + d.pid + "，ready=" + d.ready);
@@ -4101,7 +4288,7 @@ async function loadDiag(){
           rejected:"异常已保留旧规则", stale:"记录已作废", none:"无"}[d.skip_trial_status] || "无") +
         "，点击统计=" + (d.a11y_click_stats || "（暂无）"));
     if (d.block_top) lines.push("被拦最多(最近日志/引擎): " + d.block_top);
-    if (d.leak_candidates) lines.push("漏网候选(最近日志允许): " + d.leak_candidates);
+    if (d.leak_candidates) lines.push("可能漏掉的广告域名(最近日志允许): " + d.leak_candidates);
     lines.push("开机自启: " + (d.autostart ? "开" : "关") +
       "，关闭标记: " + (d.autostart_off_marker ? "有" : "无") +
       "，boot_completed=" + d.boot_completed);
@@ -4118,9 +4305,9 @@ async function loadDiag(){
     lines.push("--- engine.exit（最近退出原因）---");
     lines.push(dec(d.last_exit));
     if (d.tools) lines.push("工具:" + d.tools);
-    lines.push("--- service.log（自启）---");
+    lines.push("--- service.log（自启" + (d.service_log_total ? "，总长 " + d.service_log_total + " 字节" + (d.service_log_truncated ? "，已截断只带尾部" : "") : "") + "）---");
     lines.push(dec(d.service_log));
-    lines.push("--- engine.log（引擎）---");
+    lines.push("--- engine.log（引擎" + (d.engine_log_total ? "，总长 " + d.engine_log_total + " 字节" + (d.engine_log_truncated ? "，已截断只带尾部" : "") : "") + "）---");
     lines.push(dec(d.engine_log));
     if (d.splash_tree) {
       lines.push("--- splash_tree（启动页节点树摘要，脱敏）---");
@@ -4138,7 +4325,7 @@ async function loadDiag(){
       lines.push("--- browser_windows（全部窗口节点树摘要，脱敏）---");
       lines.push(dec(d.browser_windows));
     }
-    lines.push("--- a11y_clicks（自动点跳过/关闭记录）---");
+    lines.push("--- a11y_clicks（自动点跳过/关闭记录" + (d.float_log_total ? "，总长 " + d.float_log_total + " 字节" + (d.float_log_truncated ? "，已截断只带尾部" : "") : "") + "）---");
     lines.push((dec(d.float_log) || "（无）"));
   } catch(e){
     lines.push("ctl diag 失败：" + (e.message || e));
@@ -4178,8 +4365,8 @@ async function collectIssueDiag(){
     await loadDiag();
     text = window.__diagText || $("#diagView").textContent || "";
   }
-  __issueLines = ["=== 一键上传问题（发送时收集诊断） ==="].concat(
-    String(text).split("\n").slice(0, 40));
+  __issueLines = ["=== 一键上传问题（与复制/完整诊断同源字段，上传时后端脱敏） ==="].concat(
+    String(text).split("\n"));
   __issueCopied = await copyText(__issueLines.join("\n"));
   return __issueLines;
 }
@@ -4245,6 +4432,7 @@ $("#btnIssueSend").onclick = async () => {
     $("#btnSelfcheck").classList.remove("pressing");
   }
 };
+loadCachedStatus();
 refresh().then(() => {
   if (previewMode) log("预览模式（未连接引擎，显示的是演示数据）");
   else log("已读取引擎状态");
@@ -4256,6 +4444,8 @@ setInterval(() => {
       pending.size === 0) refresh();
 }, window.__refreshIntervalMs);
 document.addEventListener("visibilitychange", () => {
+  document.documentElement.dataset.pageHidden =
+    document.visibilityState === "visible" ? "0" : "1";
   if (document.visibilityState === "visible" && hasBridge() &&
       pending.size === 0) refresh();
 });
@@ -4272,7 +4462,16 @@ function skipReasonText(reasons){
     return i > 0 ? (names[x.slice(0,i)] || x.slice(0,i)) + " " + x.slice(i+1) : x;
   }).join("、");
 }
-async function refreshSkipRulesState(){
+let skipStateInFlight = null, skipStateLoadedAt = 0;
+async function refreshSkipRulesState(force){
+  if (skipStateInFlight) return skipStateInFlight;
+  if (!force && skipStateLoadedAt && Date.now() - skipStateLoadedAt < 30000) return;
+  skipStateInFlight = refreshSkipRulesStateInner().finally(() => {
+    skipStateInFlight = null; skipStateLoadedAt = Date.now();
+  });
+  return skipStateInFlight;
+}
+async function refreshSkipRulesStateInner(){
   try {
     /* 先复核待确认的试加载：报告到了且异常会自动退回旧规则 */
     try { await ctl("recheck-skip-rules-trial"); } catch(e) { }
@@ -4307,49 +4506,65 @@ async function refreshSkipRulesState(){
     }
   } catch(e) { }
 }
-$("#btnSkipRulesUrlSave").onclick = async (e) => {
-  const btn = e.currentTarget; setBtnBusy(btn, true);
+let skipUrlSaveTimer = null, skipUrlPrev = "", skipUrlSaving = false;
+async function saveSkipRulesUrlAuto(){
+  const inp = $("#skipRulesUrl"), note = $("#skipRulesUrlState"), undo = $("#btnSkipRulesUrlUndo");
+  if (!inp || skipUrlSaving) return;
+  const v = inp.value.trim();
+  if (v === window.__skipRulesUrl){ if (note) note.textContent = "已保存"; return; }
+  if (v && !/^https:\/\//i.test(v)){
+    if (note) note.textContent = "只接受 https:// 地址，未保存";
+    toast("只接受 https:// 地址；http 明文源会被拒绝（删空=只用内置离线规则）");
+    return;
+  }
+  skipUrlSaving = true;
+  if (note) note.textContent = "正在自动保存…";
+  const prev = window.__skipRulesUrl || "";
   try {
-    const v = ($("#skipRulesUrl") && $("#skipRulesUrl").value || "").trim();
-    if (v && !/^https:\/\//i.test(v)){ toast("只接受 https:// 地址；http 明文源会被拒绝（删空=只用内置离线规则）"); return; }
-    const r = await act("set-skip-rules-url " + b64(v), v ? "规则库地址已保存" : "已删空，改用内置离线规则（默认地址不会再自动填回）");
-    if (r && r.ok && r.set !== (v !== "")) log("规则库地址保存状态：" + JSON.stringify(r));
-  } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
+    const r = await act("set-skip-rules-url " + b64(v),
+      v ? "规则库地址已自动保存" : "已删空，改用内置离线规则（默认地址不会再自动填回）");
+    if (r && r.ok){
+      skipUrlPrev = prev; window.__skipRulesUrl = v;
+      if (note) note.textContent = "已保存";
+      if (undo) undo.style.display = prev !== v ? "" : "none";
+    } else {
+      inp.value = prev;
+      if (note) note.textContent = "保存失败，已恢复旧地址";
+    }
+  } catch(e){
+    inp.value = prev;
+    if (note) note.textContent = "保存失败，已恢复旧地址";
+  } finally { skipUrlSaving = false; }
+}
+function scheduleSkipUrlSave(){
+  clearTimeout(skipUrlSaveTimer);
+  const note = $("#skipRulesUrlState");
+  if (note) note.textContent = "停顿后自动保存…";
+  skipUrlSaveTimer = setTimeout(saveSkipRulesUrlAuto, 800);
+}
+$("#skipRulesUrl").addEventListener("input", scheduleSkipUrlSave);
+$("#skipRulesUrl").addEventListener("blur", () => {
+  clearTimeout(skipUrlSaveTimer); saveSkipRulesUrlAuto();
+});
+$("#btnSkipRulesUrlUndo").onclick = async () => {
+  const inp = $("#skipRulesUrl");
+  inp.value = skipUrlPrev;
+  $("#btnSkipRulesUrlUndo").style.display = "none";
+  await saveSkipRulesUrlAuto();
 };
 $("#btnSkipRules").onclick = async (e) => {
   const btn = e.currentTarget; setBtnBusy(btn, true);
   try {
+    clearTimeout(skipUrlSaveTimer);
+    await saveSkipRulesUrlAuto();
     const v = ($("#skipRulesUrl") && $("#skipRulesUrl").value || "").trim();
-    if (v && !/^https:\/\//i.test(v)){ toast("规则库地址只接受 https://，请先改正再更新"); return; }
-    if (v !== window.__skipRulesUrl){
-      const sr = await act("set-skip-rules-url " + b64(v), "规则库地址已保存");
-      if (!sr || !sr.ok) return; /* act 已提示失败原因（含只接受 https 的说明） */
-      window.__skipRulesUrl = v;
-    }
-    if (!v){ toast("规则库地址是空的（默认地址已被删掉）：填入 https:// 地址并保存再更新；留空就继续用内置离线规则"); return; }
-    const r = await act("update-skip-rules", "规则库已更新");
-    if (r && r.ok) toast("规则库已更新：版本 " + r.version + "，规则对象 " + (r.count != null ? r.count : "?")
+    if (!v){ toast("规则库地址是空的（默认地址已被删掉）：填入 https:// 地址，自动保存后再更新；留空就继续用内置离线规则"); return; }
+    const r = await act("update-skip-rules", "跳过规则已自动检查更新");
+    if (r && r.ok) toast((r.unchanged ? "跳过规则已是最新：" : "跳过规则已更新：") + "版本 " + r.version + "，规则对象 " + (r.count != null ? r.count : "?")
       + " 个，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
       + " / 保留自定义 " + (r.custom_kept || 0) + " 条"
       + (r.trial_status === "pending" ? "；真加载待确认" : ""));
-  } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
-};
-$("#btnSkipRulesForce").onclick = async (e) => {
-  const btn = e.currentTarget; setBtnBusy(btn, true);
-  try {
-    const v = ($("#skipRulesUrl") && $("#skipRulesUrl").value || "").trim();
-    if (!v){ toast("规则库地址是空的：填入 https:// 地址并保存再强制拉取"); return; }
-    if (v !== window.__skipRulesUrl){
-      const sr = await act("set-skip-rules-url " + b64(v), "规则库地址已保存");
-      if (!sr || !sr.ok) return;
-      window.__skipRulesUrl = v;
-    }
-    const r = await act("update-skip-rules-force", "已强制重新拉取");
-    if (r && r.ok) toast("已强制重新拉取：版本 " + r.version + "，规则对象 " + (r.count != null ? r.count : "?")
-      + " 个，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
-      + " / 保留自定义 " + (r.custom_kept || 0) + " 条"
-      + (r.trial_status === "pending" ? "；真加载待确认" : ""));
-  } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
+  } finally { setBtnBusy(btn, false); refreshSkipRulesState(true); }
 };
 $("#swSkipSync").onchange = async (e) => {
   const r = await act("set-skip-rules-sync " + (e.target.checked ? "1" : "0"),
@@ -4365,7 +4580,7 @@ $("#skipRulesFile").onchange = async (e) => {
   const pv = await ctl("preview-skip-rules " + b64(text));
   if (!pv || !pv.ok){
     toast("预览失败：" + ((pv && pv.error) || "未知错误") + "，当前规则不变");
-    refreshSkipRulesState(); return;
+    refreshSkipRulesState(true); return;
   }
   const targetTxt = pv.target === "custom" ? "自定义规则" : "内置规则库";
   const msg = "导入预览（还没导入，当前规则不变）\n" +
@@ -4379,14 +4594,13 @@ $("#skipRulesFile").onchange = async (e) => {
   if (!confirm(msg)){
     try { await ctl("cancel-preview-skip-rules"); } catch(err) { }
     toast("已取消导入，当前规则不变");
-    refreshSkipRulesState(); return;
+    refreshSkipRulesState(true); return;
   }
   const r = await act("import-skip-rules " + b64(text) + " " + pv.candidate_sha256, "规则已导入");
   if (r && r.ok) toast("规则已导入：版本 " + (r.version || "未知") + "，规则对象 " +
     (r.count != null ? r.count : "?") + " 个");
-  refreshSkipRulesState();
+  refreshSkipRulesState(true);
 };
-refreshSkipRulesState();
 </script>
 </body>
 </html>

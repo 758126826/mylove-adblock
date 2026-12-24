@@ -255,7 +255,7 @@ setTimeout(async () => {
   out.push('styleMenuOpen=' + document.querySelector('#styleMenu').classList.contains('open'));
   document.querySelector('[data-style-opt="material"]').click(); await sleep(150);
   out.push('styleMenuClosed=' + !document.querySelector('#styleMenu').classList.contains('open'));
-  out.push('styleLabelMaterial=' + (document.querySelector('#styleLabel').textContent === 'Material'));
+  out.push('styleLabelMaterial=' + (document.querySelector('#styleLabel').textContent === '熔融银液'));
   for (const st of ['jade','material','miuix','aurora','glass','terminal','newspaper','hud','amp','bento']){
     document.querySelector('[data-style-opt="' + st + '"]').click(); await sleep(150);
     out.push('style_' + st + '=' + (document.documentElement.dataset.style === st &&
@@ -277,7 +277,7 @@ setTimeout(async () => {
   document.head.appendChild(noTrans);
   await sleep(100);
   const bgOf = id => getComputedStyle(document.querySelector(id)).backgroundColor;
-  out.push('btnGroupSameColor=' + (bgOf('#btnSaveSources') === bgOf('#btnSync2') &&
+  out.push('btnGroupSameColor=' + (bgOf('#btnSaveSources') === bgOf('#btnReload') &&
     bgOf('#btnDiag') === bgOf('#btnDiagCopy') && bgOf('#btnDiag') === bgOf('#btnSelfcheck')));
   // v2.7 点击只弹窗：不收集/不复制诊断，弹窗延迟量化；发送才收集
   const callsBefore = window.__calls.filter(c => c.includes(' selfcheck')).length;
@@ -378,7 +378,7 @@ setTimeout(async () => {
   out.push('rollbackBtnEnabled=' + (!!rbBtn && !rbBtn.disabled));
   rbBtn.click(); await sleep(600);
   out.push('rollbackCall=' + window.__calls.some(c => c.includes('rollback-rules')));
-  out.push('rollbackToast=' + document.querySelector('#toast').textContent.includes('回退'));
+  out.push('rollbackToast=' + document.querySelector('#toast').textContent.includes('恢复上一版'));
   // 上传弹窗明示明文/IP/保留期 + 只复制不上传
   const uploadBefore = window.__calls.filter(c => c.includes(' upload-issue')).length;
   document.querySelector('#btnSelfcheck').click(); await sleep(200);
@@ -552,6 +552,30 @@ setTimeout(async () => {
   out.push('cleanHideRevoke=' + !!document.querySelector('#cleanHideList'));
   applyStyle('glass', false);
   delete document.documentElement.dataset.theme;
+  out.push('singleSyncBtn=' + (document.querySelectorAll('#btnSync').length === 1 &&
+    !document.querySelector('#btnSync2') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('立即同步'))));
+  out.push('noForceSkipBtn=' + ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('强制重新拉取')));
+  await loadDiag(true); await refreshSkipRulesState(true);
+  const perfCalls0 = window.__calls.length;
+  document.querySelector('[data-page="settings"]').click(); await sleep(250);
+  document.querySelector('[data-page="home"]').click(); await sleep(100);
+  document.querySelector('[data-page="settings"]').click(); await sleep(250);
+  const perfNew = window.__calls.slice(perfCalls0);
+  out.push('settingsRepeatNoCtl=' + !perfNew.some(c =>
+    c.includes(' get-custom') || c.includes(' get-sources') ||
+    c.includes(' diag') || c.includes(' skip-rules-info')));
+  const customCalls0 = window.__calls.filter(c => c.includes(' get-custom')).length;
+  document.querySelector('#btnCustomEntry').click(); await sleep(200);
+  document.querySelector('[data-page="home"]').click(); await sleep(100);
+  document.querySelector('#btnCustomEntry').click(); await sleep(200);
+  out.push('customRepeatNoCtl=' +
+    (window.__calls.filter(c => c.includes(' get-custom')).length === customCalls0));
+  localStorage.setItem('ml-last-status', JSON.stringify(Object.assign({}, state,
+    {running:true, ready:true, version:'v3.50', block_quic:1})));
+  out.push('cachedStatusFirst=' + (loadCachedStatus() &&
+    document.querySelector('#btnToggle').textContent === '停止' &&
+    document.querySelector('#swQuic').checked &&
+    document.querySelector('#statusUpdating').textContent.includes('上次状态')));
   document.title = 'RESULT ' + out.join(' ');
 }, 100);
 </script></body>'''
@@ -564,7 +588,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'style_terminal=true' 'style_newspaper=true' 'style_hud=true' 'style_amp=true' 'style_bento=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorNavOnly=true' 'choiceAmbientBadge=true' 'choiceOldStyleRestored=true' 'switchFlipBackSync=true' 'switchFlipBackFinal=true' 'switchFlipBackCtl=true' 'toggleBackSync=true' 'toggleNotDisabledPending=true' 'toggleBackFinal=true' 'scopeOptimisticSync=true' 'scopeNotDisabledPending=true' 'scopeBackSync=true' 'scopeBackFinal=true' 'profileFullOptimisticSync=true' 'profileFullAfterSync=true' 'styleRapidVisualSync=true' 'styleRapidCtlCoalesced=true' 'newspaperMenuReadable=true' 'hudCardNotClipped=true' 'terminalNoBrackets=true' 'floatMarkCard=true' 'floatSwitches=true' 'cleanBrowseCard=true' 'cleanHideRevoke=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'style_terminal=true' 'style_newspaper=true' 'style_hud=true' 'style_amp=true' 'style_bento=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorNavOnly=true' 'choiceAmbientBadge=true' 'choiceOldStyleRestored=true' 'switchFlipBackSync=true' 'switchFlipBackFinal=true' 'switchFlipBackCtl=true' 'toggleBackSync=true' 'toggleNotDisabledPending=true' 'toggleBackFinal=true' 'scopeOptimisticSync=true' 'scopeNotDisabledPending=true' 'scopeBackSync=true' 'scopeBackFinal=true' 'profileFullOptimisticSync=true' 'profileFullAfterSync=true' 'styleRapidVisualSync=true' 'styleRapidCtlCoalesced=true' 'newspaperMenuReadable=true' 'hudCardNotClipped=true' 'terminalNoBrackets=true' 'floatMarkCard=true' 'floatSwitches=true' 'cleanBrowseCard=true' 'cleanHideRevoke=true' 'singleSyncBtn=true' 'noForceSkipBtn=true' 'settingsRepeatNoCtl=true' 'customRepeatNoCtl=true' 'cachedStatusFirst=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"
