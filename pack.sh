@@ -35,22 +35,11 @@ grep -q "android:versionCode=\"$adclean_vc_want\"" src/adclean/AndroidManifest.x
 OUT="${1:-$HOME/workspace/your_files/MyLove-去广告-$version.zip}"
 mkdir -p "$(dirname "$OUT")"
 
-# GPL 对应源补齐：build.sh + 种子源随 source/ 入包；NOTICE 与仓库根同步
-cp NOTICE module/NOTICE
-cp build.sh module/source/build.sh
-cp data/seed_source.txt module/source/seed_source.txt
-cp data/captcha_whitelist.txt module/source/captcha_whitelist.txt
-cp data/image_cdn_whitelist.txt module/source/image_cdn_whitelist.txt
-cp data/functional_whitelist.txt module/source/functional_whitelist.txt
-cp data/pcdn_blacklist.txt module/source/pcdn_blacklist.txt
-cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
-# v3.32 小应用源码树带进包（清单/配置/资源/构建脚本）
-mkdir -p module/source/adclean/java/com/mylove/adclean module/source/adclean/res/xml module/source/adclean/res/values
-cp src/adclean/AndroidManifest.xml module/source/adclean/AndroidManifest.xml
-cp src/adclean/build_apk.sh module/source/adclean/build_apk.sh
-cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/adclean/java/com/mylove/adclean/AdCleanService.java
-cp src/adclean/res/xml/adclean_config.xml module/source/adclean/res/xml/adclean_config.xml
-cp src/adclean/res/values/strings.xml module/source/adclean/res/values/strings.xml
+# v3.43 正式包只留运行必需文件：source/ 与救砖清单不进包，
+# 对应源码在同仓库同版本标签公开（NOTICE 已写明）。
+# module/ 下若残留这两样直接拒绝出包，防手工混入。
+[ ! -d module/source ] || { echo "错误：module/source 残留，正式包不带源码目录，先删掉再打包" >&2; exit 1; }
+[ ! -f "module/救砖与春秋测试清单.txt" ] || { echo "错误：救砖清单不应放在 module/ 内（会进包）" >&2; exit 1; }
 # v3.24 包内小应用版本门槛与源码清单同步生成，防写死旧数字
 adclean_vc_gen=$(grep -o 'android:versionCode="[0-9]*"' src/adclean/AndroidManifest.xml | grep -o '[0-9]*' | head -n 1)
 case "$adclean_vc_gen" in ''|*[!0-9]*)
@@ -63,7 +52,7 @@ printf '%s\n' "$adclean_vc_gen" > module/adclean.version
 python3 - "$OUT" <<'PYEOF'
 import os, sys, zipfile
 out = sys.argv[1]
-# 白名单：路径 -> 权限。运行时必需 + 许可证（LICENSE/NOTICE/source）
+# 白名单：路径 -> 权限。运行时必需 + 许可证（LICENSE/NOTICE）
 files = {
     "module.prop": 0o644, "customize.sh": 0o755, "service.sh": 0o755,
 "uninstall.sh": 0o755, "ctl.sh": 0o755,
@@ -74,22 +63,6 @@ files = {
     "META-INF/com/google/android/update-binary": 0o755,
     "META-INF/com/google/android/updater-script": 0o644,
     "LICENSE": 0o644, "NOTICE": 0o644,
-    "source/engine.c": 0o644, "source/AppMeta.java": 0o644,
-    "source/AdCleanService.java": 0o644,
-    "source/adclean/AndroidManifest.xml": 0o644,
-    "source/adclean/build_apk.sh": 0o755,
-    "source/adclean/java/com/mylove/adclean/AdCleanService.java": 0o644,
-    "source/adclean/res/xml/adclean_config.xml": 0o644,
-    "source/adclean/res/values/strings.xml": 0o644,
-    "source/build.sh": 0o755, "source/seed_source.txt": 0o644,
-    "source/captcha_whitelist.txt": 0o644,
-    "source/image_cdn_whitelist.txt": 0o644,
-    "source/functional_whitelist.txt": 0o644,
-    "source/pcdn_blacklist.txt": 0o644,
-    "source/vendor/ed25519_verify.c": 0o644,
-    "source/vendor/ed25519_verify.h": 0o644,
-    "source/vendor/LICENSE": 0o644,
-    "救砖与春秋测试清单.txt": 0o644,
 }
 for rel in files:
     if not os.path.isfile(os.path.join("module", rel)):
@@ -105,7 +78,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
 with zipfile.ZipFile(out) as z:
     names = z.namelist()
 assert sorted(names) == sorted(files), (names, sorted(files))
-assert not any("对比文档" in n for n in names)
+assert not any("对比文档" in n or n.startswith("source/") or "救砖" in n or "说明.txt" in n for n in names), names
 print(f"打包完成：{out}（{os.path.getsize(out)} 字节，{len(names)} 个文件）")
 for n in names:
     print(" ", n)

@@ -52,10 +52,7 @@ else
     echo "警告：已跳过 zig 哈希校验（SKIP_ZIG_HASH=1），仅校验版本号 $ver" >&2
 fi
 
-mkdir -p build module module/source/vendor
-cp src/engine.c module/source/engine.c
-cp src/AppMeta.java module/source/AppMeta.java
-cp src/adclean/java/com/mylove/adclean/AdCleanService.java module/source/AdCleanService.java
+mkdir -p build module
 # 应用名称/图标辅助程序 dex：有 JDK17+d8 时从源码重建，
 # 否则用仓库内已提交的 module/appmeta.dex（源码在 src/AppMeta.java）。
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ] && [ -n "${D8_JAR:-}" ]; then
@@ -90,7 +87,6 @@ case "$adclean_vc_gen" in ''|*[!0-9]*)
     echo "错误：读不到 adclean versionCode（src/adclean/AndroidManifest.xml），拒绝继续" >&2; exit 1 ;;
 esac
 printf '%s\n' "$adclean_vc_gen" > module/adclean.version
-cp src/vendor/* module/source/vendor/ 2>/dev/null || true
 cp LICENSE NOTICE module/ 2>/dev/null || true
 ML_VER="$(grep -E '^version=' module/module.prop | cut -d= -f2 | sed 's/^v//')"
 case "$ML_VER" in ''|*[!0-9.]*) echo "错误：module.prop version 异常：$ML_VER" >&2; exit 1 ;; esac

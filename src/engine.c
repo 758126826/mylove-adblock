@@ -3742,30 +3742,277 @@ int verify_manifest_files(const char *manifest_path, const char *sig_path) {
 }
 
 
-/* v3.38 校验开屏跳过规则文件（自有格式）：合规返回 0 并打印条数，
- * 不合规返回 1 并打印原因；只读校验，绝不写文件，坏文件不落盘
- * 由调用方（ctl.sh）在校验通过后才原子替换。 */
+/* v3.43 真 JSON 解析校验开屏跳过规则文件：递归下降解析完整
+ * JSON 语法（字符串转义/数字/字面量/嵌套/尾随垃圾全查），
+ * 并核对结构：format 若有必须为 mylove-skip-rules/1 且带
+ * version；无 format 的自定义文件必须带 popup_rules 或
+ * keywords；rules/popup_rules/keywords 必须是数组；
+ * matches/keywords 必须是非空字符串数组；popup_rules 必须
+ * 是非空对象数组。坏文件返回 1 并报出错字节位置，调用方
+ * 保留旧规则不落盘。只读校验，绝不写文件。 */
+typedef struct {
+    const char *t; size_t len; size_t pos;
+    int err; size_t err_pos; const char *err_msg;
+    int seen_format_ok, seen_version, seen_popup, seen_keywords;
+    int exec_arrays, popup_objs, rule_objs;
+} JsonCheck;
+static void jc_fail(JsonCheck *j, const char *msg) {
+    if (!j->err) { j->err = 1; j->err_pos = j->pos; j->err_msg = msg; }
+}
+static void jc_ws(JsonCheck *j) {
+    while (j->pos < j->len) {
+        char c = j->t[j->pos];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') j->pos++;
+        else break;
+    }
+}
+/* 解析字符串，解码写入 out（截断标记 *trunc），返回 1 成功 */
+static int jc_string(JsonCheck *j, char *out, size_t outsz, int *trunc) {
+    if (trunc) *trunc = 0;
+    if (out && outsz) out[0] = 0;
+    if (j->pos >= j->len || j->t[j->pos] != '"') { jc_fail(j, "应为字符串"); return 0; }
+    j->pos++;
+    size_t o = 0;
+    while (j->pos < j->len) {
+        unsigned char c = (unsigned char)j->t[j->pos++];
+        if (c == '"') { if (out && outsz) out[o < outsz ? o : outsz - 1] = 0; return 1; }
+        if (c < 0x20) { jc_fail(j, "字符串含控制字符"); return 0; }
+        char buf[4]; int bl = 0;
+        if (c == '\\') {
+            if (j->pos >= j->len) break;
+            char e = j->t[j->pos++];
+            switch (e) {
+            case '"': buf[bl++] = '"'; break;
+            case '\\': buf[bl++] = '\\'; break;
+            case '/': buf[bl++] = '/'; break;
+            case 'b': buf[bl++] = '\b'; break;
+            case 'f': buf[bl++] = '\f'; break;
+            case 'n': buf[bl++] = '\n'; break;
+            case 'r': buf[bl++] = '\r'; break;
+            case 't': buf[bl++] = '\t'; break;
+            case 'u': {
+                if (j->pos + 4 > j->len) { jc_fail(j, "\\u 转义不完整"); return 0; }
+                unsigned cp = 0;
+                for (int i = 0; i < 4; i++) {
+                    char h = j->t[j->pos++];
+                    cp <<= 4;
+                    if (h >= '0' && h <= '9') cp += (unsigned)(h - '0');
+                    else if (h >= 'a' && h <= 'f') cp += (unsigned)(h - 'a' + 10);
+                    else if (h >= 'A' && h <= 'F') cp += (unsigned)(h - 'A' + 10);
+                    else { jc_fail(j, "\\u 转义非法"); return 0; }
+                }
+                if (cp >= 0xD800 && cp <= 0xDBFF
+                        && j->pos + 6 <= j->len
+                        && j->t[j->pos] == '\\' && j->t[j->pos + 1] == 'u') {
+                    unsigned lo = 0; int oklo = 1;
+                    for (int i = 0; i < 4; i++) {
+                        char h = j->t[j->pos + 2 + i]; lo <<= 4;
+                        if (h >= '0' && h <= '9') lo += (unsigned)(h - '0');
+                        else if (h >= 'a' && h <= 'f') lo += (unsigned)(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') lo += (unsigned)(h - 'A' + 10);
+                        else oklo = 0;
+                    }
+                    if (oklo && lo >= 0xDC00 && lo <= 0xDFFF) {
+                        j->pos += 6;
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    }
+                }
+                if (cp < 0x80) buf[bl++] = (char)cp;
+                else if (cp < 0x800) {
+                    buf[bl++] = (char)(0xC0 | (cp >> 6));
+                    buf[bl++] = (char)(0x80 | (cp & 0x3F));
+                } else if (cp < 0x10000) {
+                    buf[bl++] = (char)(0xE0 | (cp >> 12));
+                    buf[bl++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    buf[bl++] = (char)(0x80 | (cp & 0x3F));
+                } else {
+                    buf[bl++] = (char)(0xF0 | (cp >> 18));
+                    buf[bl++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                    buf[bl++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    buf[bl++] = (char)(0x80 | (cp & 0x3F));
+                }
+                break;
+            }
+            default: jc_fail(j, "非法转义"); return 0;
+            }
+        } else buf[bl++] = (char)c;
+        for (int i = 0; i < bl; i++) {
+            if (out && o + 1 < outsz) out[o++] = buf[i];
+            else if (trunc) *trunc = 1;
+        }
+    }
+    jc_fail(j, "字符串没有闭合");
+    return 0;
+}
+static int jc_value(JsonCheck *j, int depth, const char *key);
+static int jc_array(JsonCheck *j, int depth, const char *key) {
+    /* j->t[j->pos] == '[' */
+    j->pos++; jc_ws(j);
+    int is_exec = key && (strcmp(key, "matches") == 0
+                          || strcmp(key, "keywords") == 0);
+    int is_popup = key && strcmp(key, "popup_rules") == 0;
+    int is_rules = key && strcmp(key, "rules") == 0;
+    if (key && (is_rules || is_popup || strcmp(key, "keywords") == 0)) {
+        if (is_popup) j->seen_popup = 1;
+        if (key && strcmp(key, "keywords") == 0) j->seen_keywords = 1;
+    }
+    int count = 0;
+    if (j->pos < j->len && j->t[j->pos] == ']') {
+        j->pos++;
+        if (is_exec || is_popup || is_rules) {
+            jc_fail(j, "规则数组为空"); return 0;
+        }
+        return 1;
+    }
+    for (;;) {
+        jc_ws(j);
+        if (is_exec) {
+            char tmp[8]; int tr = 0;
+            size_t save = j->pos;
+            if (!jc_string(j, tmp, sizeof(tmp), &tr)) return 0;
+            if (tmp[0] == 0 && !tr) {
+                j->pos = save; jc_fail(j, "matches/keywords 含空字符串");
+                return 0;
+            }
+        } else if (is_popup || is_rules) {
+            if (j->pos >= j->len || j->t[j->pos] != '{') {
+                jc_fail(j, "rules/popup_rules 元素应为对象"); return 0;
+            }
+            if (!jc_value(j, depth + 1, NULL)) return 0;
+            if (is_popup) j->popup_objs++; else j->rule_objs++;
+        } else {
+            if (!jc_value(j, depth + 1, NULL)) return 0;
+        }
+        count++;
+        jc_ws(j);
+        if (j->pos < j->len && j->t[j->pos] == ',') { j->pos++; continue; }
+        if (j->pos < j->len && j->t[j->pos] == ']') { j->pos++; break; }
+        jc_fail(j, "数组缺逗号或右方括号"); return 0;
+    }
+    if (is_exec) j->exec_arrays++;
+    (void)count;
+    return 1;
+}
+static int jc_object(JsonCheck *j, int depth) {
+    j->pos++; jc_ws(j); /* consume '{' */
+    if (j->pos < j->len && j->t[j->pos] == '}') { j->pos++; return 1; }
+    for (;;) {
+        jc_ws(j);
+        char key[64]; int ktr = 0;
+        if (!jc_string(j, key, sizeof(key), &ktr)) return 0;
+        if (ktr) key[0] = 0; /* 超长键不参与结构判断 */
+        jc_ws(j);
+        if (j->pos >= j->len || j->t[j->pos] != ':') {
+            jc_fail(j, "对象缺冒号"); return 0;
+        }
+        j->pos++;
+        if (!jc_value(j, depth + 1, key[0] ? key : NULL)) return 0;
+        jc_ws(j);
+        if (j->pos < j->len && j->t[j->pos] == ',') { j->pos++; continue; }
+        if (j->pos < j->len && j->t[j->pos] == '}') { j->pos++; break; }
+        jc_fail(j, "对象缺逗号或右花括号"); return 0;
+    }
+    return 1;
+}
+static int jc_value(JsonCheck *j, int depth, const char *key) {
+    if (depth > 32) { jc_fail(j, "嵌套过深"); return 0; }
+    jc_ws(j);
+    if (j->pos >= j->len) { jc_fail(j, "文件意外结束"); return 0; }
+    char c = j->t[j->pos];
+    int struct_arr = key && (strcmp(key, "rules") == 0
+        || strcmp(key, "popup_rules") == 0
+        || strcmp(key, "keywords") == 0
+        || strcmp(key, "matches") == 0);
+    if (struct_arr && c != '[') {
+        jc_fail(j, "rules/popup_rules/keywords/matches 应为数组");
+        return 0;
+    }
+    if (c == '{') return jc_object(j, depth);
+    if (c == '[') return jc_array(j, depth, key);
+    if (c == '"') {
+        char val[128]; int tr = 0;
+        if (!jc_string(j, val, sizeof(val), &tr)) return 0;
+        if (key && strcmp(key, "format") == 0) {
+            if (!tr && strcmp(val, "mylove-skip-rules/1") == 0)
+                j->seen_format_ok = 1;
+            else { jc_fail(j, "format 不是 mylove-skip-rules/1"); return 0; }
+        }
+        if (key && strcmp(key, "version") == 0 && val[0])
+            j->seen_version = 1;
+        return 1;
+    }
+    if (c == 't' && j->pos + 4 <= j->len
+            && memcmp(j->t + j->pos, "true", 4) == 0) { j->pos += 4; return 1; }
+    if (c == 'f' && j->pos + 5 <= j->len
+            && memcmp(j->t + j->pos, "false", 5) == 0) { j->pos += 5; return 1; }
+    if (c == 'n' && j->pos + 4 <= j->len
+            && memcmp(j->t + j->pos, "null", 4) == 0) { j->pos += 4; return 1; }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+        size_t i = j->pos;
+        if (j->t[i] == '-') i++;
+        if (i >= j->len) { jc_fail(j, "数字不完整"); return 0; }
+        if (j->t[i] == '0') i++;
+        else if (j->t[i] >= '1' && j->t[i] <= '9')
+            while (i < j->len && j->t[i] >= '0' && j->t[i] <= '9') i++;
+        else { jc_fail(j, "数字非法"); return 0; }
+        if (i < j->len && j->t[i] == '.') {
+            i++;
+            if (i >= j->len || j->t[i] < '0' || j->t[i] > '9') {
+                jc_fail(j, "小数部分非法"); return 0;
+            }
+            while (i < j->len && j->t[i] >= '0' && j->t[i] <= '9') i++;
+        }
+        if (i < j->len && (j->t[i] == 'e' || j->t[i] == 'E')) {
+            i++;
+            if (i < j->len && (j->t[i] == '+' || j->t[i] == '-')) i++;
+            if (i >= j->len || j->t[i] < '0' || j->t[i] > '9') {
+                jc_fail(j, "指数部分非法"); return 0;
+            }
+            while (i < j->len && j->t[i] >= '0' && j->t[i] <= '9') i++;
+        }
+        j->pos = i;
+        return 1;
+    }
+    jc_fail(j, "非法 JSON 值");
+    return 0;
+}
 static int check_skip_rules_file(const char *path) {
     size_t len = 0;
     uint8_t *buf = read_file_capped(path, 65536, &len);
     if (!buf || len == 0) { printf("bad: 规则文件不存在/为空/超过64KB\n"); free(buf); return 1; }
-    const char *t = (const char *)buf;
-    if (!strstr(t, "\"mylove-skip-rules/1\"") && !strstr(t, "\"popup_rules\"")) { printf("bad: 不是 mylove-skip-rules/1 格式\n"); free(buf); return 1; }
-    if (!strstr(t, "\"rules\"") && !strstr(t, "\"popup_rules\"")) { printf("bad: 缺 rules/popup_rules 数组\n"); free(buf); return 1; }
-    if (!strstr(t, "\"version\"")) { printf("bad: 缺 version 字段\n"); free(buf); return 1; }
-    int d1 = 0, d2 = 0, inq = 0, esc = 0, matches = 0;
-    for (size_t i = 0; i < len; i++) {
-        char ch = t[i];
-        if (inq) { if (esc) esc = 0; else if (ch == '\\') esc = 1; else if (ch == '"') inq = 0; continue; }
-        if (ch == '"') { inq = 1; if (strncmp(t + i, "\"matches\"", 9) == 0 || strncmp(t + i, "\"keywords\"", 10) == 0) matches++; continue; }
-        if (ch == '{') d1++; else if (ch == '}') d1--;
-        else if (ch == '[') d2++; else if (ch == ']') d2--;
-        if (d1 < 0 || d2 < 0) { printf("bad: 括号不配对\n"); free(buf); return 1; }
+    JsonCheck j; memset(&j, 0, sizeof(j));
+    j.t = (const char *)buf; j.len = len;
+    jc_ws(&j);
+    if (j.pos >= j.len || j.t[j.pos] != '{') {
+        printf("bad: 顶层应为 JSON 对象（位置 %zu）\n", j.pos);
+        free(buf); return 1;
     }
-    if (inq || d1 != 0 || d2 != 0) { printf("bad: 引号/括号不配对（文件可能被截断）\n"); free(buf); return 1; }
-    if (matches < 1) { printf("bad: 没有可执行规则（缺 matches）\n"); free(buf); return 1; }
-    if (matches > 2000) { printf("bad: 规则条数超过2000上限\n"); free(buf); return 1; }
-    printf("ok rules=%d\n", matches);
+    if (!jc_value(&j, 0, NULL)) {
+        printf("bad: JSON 解析失败（位置 %zu：%s）\n",
+               j.err_pos, j.err_msg ? j.err_msg : "语法错误");
+        free(buf); return 1;
+    }
+    jc_ws(&j);
+    if (j.pos != j.len) {
+        printf("bad: JSON 后有尾随内容（位置 %zu）\n", j.pos);
+        free(buf); return 1;
+    }
+    if (j.seen_format_ok && !j.seen_version) {
+        printf("bad: 缺 version 字段\n"); free(buf); return 1;
+    }
+    if (!j.seen_format_ok && !j.seen_popup && !j.seen_keywords) {
+        printf("bad: 不是 mylove-skip-rules/1 格式（缺 format/popup_rules/keywords）\n");
+        free(buf); return 1;
+    }
+    int total = j.exec_arrays + j.popup_objs;
+    if (total < 1) {
+        printf("bad: 没有可执行规则（缺 matches/keywords/popup_rules）\n");
+        free(buf); return 1;
+    }
+    if (total > 2000) {
+        printf("bad: 规则条数超过2000上限\n"); free(buf); return 1;
+    }
+    printf("ok rules=%d\n", total);
     free(buf);
     return 0;
 }

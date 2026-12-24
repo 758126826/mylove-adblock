@@ -5,12 +5,12 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.42"
+ui_print "       My Love 去广告 v3.43"
 ui_print "======================================"
-ui_print "- 修复：浏览器扫描退避乱降清理速度（离开浏览器仍卡在快档）"
-ui_print "- 修复：小应用按 sha256 判定，同版本号但内容旧的也会覆盖安装"
-ui_print "- 新增：诊断区分「配置速度 / 实际生效速度」"
-ui_print "- 新增：拦截 Top 榜里仍在白名单的域名持久标记「已加白」"
+ui_print "- 修复版本一致性误报：装完被删的刷入脚本不再参与比对"
+ui_print "- 修复应用内关闭广告被启动页门槛挡住，评论区等页面也能关"
+ui_print "- 修复一键上传：默认地址与服务器实际协议对齐，内容不再超限被拒"
+ui_print "- 正式包只留运行必需文件，连续开屏与无倒计时关闭不再漏"
 
 ARCH=$(uname -m 2>/dev/null)
 case "$ARCH" in
@@ -236,6 +236,9 @@ if command -v settings >/dev/null 2>&1; then
         ui_print "- 清理速度运行时值已按配置同步为 $a11y_cfg 档"
 fi
 rm -f "$DATA/a11y_install.err" 2>/dev/null
+# 版本标记真接：记录本次装入版本，回滚时读它核对；卸载随数据目录全删不留残留
+printf '%s %s\n' "$(grep -E '^version=' "$MODPATH/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)" "$(date +%s)" > "$DATA/.installed_version" 2>/dev/null
+rm -f "$DATA/.uninstall_version" 2>/dev/null
 # .prev/.bak 是回退上一版规则的备份（P1-11），升级绝不删除
 
 ui_print "✅ 安装完成，重启后默认自动启动引擎（默认轻量规则，WebUI 可切全量）"

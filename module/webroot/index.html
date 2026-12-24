@@ -4035,7 +4035,7 @@ async function loadDiag(){
         "，当前前后台=" + (d.a11y_fg || "（取不到）") +
         "，屏幕=" + (d.a11y_screen || "?"));
     if (d.version_linkage !== undefined)
-      lines.push("版本一致性: " + (d.version_linkage === "ok" ? "一致（模块/刷入/小应用/引擎）" : "不一致，已拒绝启用：" + d.version_linkage));
+      lines.push("版本一致性: " + (d.version_linkage === "ok" ? "一致（模块/小应用/引擎）" : "不一致：" + d.version_linkage + "（请更新或重刷同版本包）"));
     if (d.a11y_precheck !== undefined) {
       const pcTxt = ({same:"已装指纹=包内（无需重装）", diff:"已装指纹≠包内（会覆盖装；签名冲突就保留旧版只提示）",
         unknown:"已装但取不到指纹（退回版本号判断）", stale_record:"包记录残存但安装包已丢（看护会清记录重装）",

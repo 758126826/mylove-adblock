@@ -1450,6 +1450,8 @@ cmd_rollback_rules() {
     # 一起退回（skip_rules.json.prev 互换、旧快照丢弃重抓），
     # 不留半新半旧
     _rb_prev=$(cat "$DATA/.rollback_version" 2>/dev/null | head -n 1)
+    _rb_uninst=$(cat "$DATA/.uninstall_version" 2>/dev/null | head -n 1)
+    _rb_inst=$(cat "$DATA/.installed_version" 2>/dev/null | head -n 1)
     if [ -f "$DATA/skip_rules.json.prev" ]; then
         cp -f "$DATA/skip_rules.json" "$DATA/.skip_swap.$$" 2>/dev/null
         cp -f "$DATA/skip_rules.json.prev" "$DATA/skip_rules.json" 2>/dev/null
@@ -1457,9 +1459,21 @@ cmd_rollback_rules() {
         mkdir -p "$FLOAT_DIR" 2>/dev/null
         cp -f "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null
         chmod 666 "$FLOAT_DIR/skip_rules.json" 2>/dev/null
-        rm -f "$FLOAT_DIR/splash_tree.txt" "$FLOAT_DIR/browser_tree.txt" \
-            "$FLOAT_DIR/browser_windows.txt" "$FLOAT_DIR/splash_snapshot.txt" 2>/dev/null
     fi
+    # 快照与自定义规则不论跳过规则有没有上一版都一起退/丢弃重抓，
+    # 不留新版本快照配旧规则（.uninstall_version 一并清，防卸载标记残留误导回滚）
+    if [ -f "$DATA/custom_a11y_rules.json.prev" ]; then
+        cp -f "$DATA/custom_a11y_rules.json" "$DATA/.custom_swap.$$" 2>/dev/null
+        cp -f "$DATA/custom_a11y_rules.json.prev" "$DATA/custom_a11y_rules.json" 2>/dev/null
+        [ -f "$DATA/.custom_swap.$$" ] && mv -f "$DATA/.custom_swap.$$" "$DATA/custom_a11y_rules.json.prev" 2>/dev/null
+        mkdir -p "$FLOAT_DIR" 2>/dev/null
+        cp -f "$DATA/custom_a11y_rules.json" "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null
+        chmod 666 "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null
+    fi
+    rm -f "$FLOAT_DIR/splash_tree.txt" "$FLOAT_DIR/browser_tree.txt" \
+        "$FLOAT_DIR/browser_windows.txt" "$FLOAT_DIR/splash_snapshot.txt" \
+        "$DATA/splash_snapshot.txt" 2>/dev/null
+    [ -n "$_rb_uninst" ] && rm -f "$DATA/.uninstall_version" 2>/dev/null
     printf '%s %s prev=%s\n' "$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)" "$(date +%s)" "${_rb_prev:-none}" > "$DATA/.rollback_version" 2>/dev/null
     # manifest/stats 的 .prev 一并互换（版本显示与防重放口径一致）
     for f in "$statef" "$statsf"; do
@@ -2080,7 +2094,7 @@ cmd_get_log() {
     total=$(wc -c < "$logf" | tr -d ' ')
     case "$total" in ''|*[!0-9]*) total=0 ;; esac
     truncated=false; [ "$total" -gt 32768 ] && truncated=true
-    b64=$(tail -c 32768 "$logf" 2>/dev/null | base64 | tr -d '\n')
+    b64=$(tail -c 8192 "$logf" 2>/dev/null | base64 | tr -d '\n')
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
 }
 
@@ -2770,7 +2784,7 @@ skip_rules_balanced() { # $1 文件：引号/花括号/方括号配对检查，�
     awk '
         { s = s $0 "\n" }
         END {
-            n = length(s); d1 = 0; d2 = 0; inq = 0; esc = 0; bad = ""
+            n = length(s); d1 = 0; d2 = 0; inq = 0; esc = 0; bad = ""; st = ""
             for (i = 1; i <= n; i++) {
                 ch = substr(s, i, 1)
                 if (inq) {
@@ -2780,10 +2794,10 @@ skip_rules_balanced() { # $1 文件：引号/花括号/方括号配对检查，�
                     continue
                 }
                 if (ch == "\"") { inq = 1; continue }
-                if (ch == "{") d1++
-                else if (ch == "}") { d1--; if (d1 < 0 && bad == "") bad = "右花括号多出" }
-                else if (ch == "[") d2++
-                else if (ch == "]") { d2--; if (d2 < 0 && bad == "") bad = "右方括号多出" }
+                if (ch == "{") { d1++; st = st "{" }
+                else if (ch == "}") { d1--; if (substr(st, length(st), 1) != "{") { if (bad == "") bad = "花括号与方括号交叉错位" } else st = substr(st, 1, length(st) - 1); if (d1 < 0 && bad == "") bad = "右花括号多出" }
+                else if (ch == "[") { d2++; st = st "[" }
+                else if (ch == "]") { d2--; if (substr(st, length(st), 1) != "[") { if (bad == "") bad = "方括号与花括号交叉错位" } else st = substr(st, 1, length(st) - 1); if (d2 < 0 && bad == "") bad = "右方括号多出" }
             }
             if (bad == "" && inq) bad = "字符串引号没有闭合"
             if (bad == "" && d1 != 0) bad = "花括号不配对（文件可能被截断）"
@@ -2809,7 +2823,11 @@ skip_rules_validate() { # v3.38 $1 候选规则文件；0=合规。不合规时�
     fi
     _sv_cnt=$(grep -oE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[' "$_sv_src" 2>/dev/null | wc -l | tr -d ' ')
     case "$_sv_cnt" in ''|*[!0-9]*) _sv_cnt=0 ;; esac
-    [ "$_sv_cnt" -ge 1 ] || { SKIP_RULES_ERR='缺少 matches 数组（没有可执行规则）'; return 1; }
+    # v3.43 popup_rules 纯 id/text 规则没有 matches/keywords 数组也算可执行
+    if [ "$_sv_cnt" -lt 1 ]; then
+        grep -qE '"popup_rules"[[:space:]]*:[[:space:]]*\[[[:space:]]*\{' "$_sv_src" 2>/dev/null \
+            || { SKIP_RULES_ERR='缺少 matches 数组（没有可执行规则）'; return 1; }
+    fi
     [ "$_sv_cnt" -gt 2000 ] && { SKIP_RULES_ERR="规则条数 ${_sv_cnt} 超过 2000 上限"; return 2; }
     _sv_tot=$(grep -oE '"(matches|keywords)"' "$_sv_src" 2>/dev/null | wc -l | tr -d ' ')
     [ "$_sv_tot" = "$_sv_cnt" ] || { SKIP_RULES_ERR="有规则缺 matches 数组或写坏了（matches 出现 ${_sv_tot} 次，数组 ${_sv_cnt} 个）"; return 1; }
@@ -2952,6 +2970,12 @@ cmd_import_skip_rules() { # b64(json)：只支持本项目自有格式 mylove-sk
         || { grep -q '"keywords"[[:space:]]*:' "$tmp" 2>/dev/null \
              && ! grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$tmp" 2>/dev/null; }; then
         if skip_rules_validate "$tmp"; then
+            if [ -x "$ENGINE" ]; then
+                _ec=$("$ENGINE" --check-skip-rules "$tmp" 2>/dev/null)
+                case "$_ec" in bad:*) _verr="${_ec#bad: }"; rm -f "$tmp"
+                    printf '{"ok":false,"error":"自定义规则文件不合规（%s），已拒绝并保留旧规则"}\n' "$_verr"; return 1 ;; esac
+            fi
+            cp -f "$DATA/custom_a11y_rules.json" "$DATA/custom_a11y_rules.json.prev" 2>/dev/null
             cp -f "$tmp" "$DATA/custom_a11y_rules.json" 2>/dev/null
             mkdir -p "$FLOAT_DIR" 2>/dev/null
             cp -f "$tmp" "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null; chmod 666 "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null
@@ -2966,12 +2990,14 @@ cmd_import_skip_rules() { # b64(json)：只支持本项目自有格式 mylove-sk
 ' "${_verr:-格式不对}"; return 1
     fi
 }
-version_linkage() { # 输出 ok|bad:原因；版本号全联动：prop/customize/adclean/engine
+version_linkage() { # 输出 ok|bad:原因；版本号全联动：prop/adclean/engine（customize 装完被管理器删，存在才比对）
     _vp=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r ')
     _vc=$(grep -E '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r ')
     case "$_vp" in v[0-9]*) ;; *) echo "bad:module.prop版本号异常"; return;; esac
     case "$_vc" in ''|*[!0-9]*) echo "bad:versionCode异常"; return;; esac
-    grep -q "My Love 去广告 $_vp" "$MODDIR/customize.sh" 2>/dev/null || { echo "bad:customize版本与prop不一致"; return; }
+    if [ -f "$MODDIR/customize.sh" ]; then
+        grep -q "My Love 去广告 $_vp" "$MODDIR/customize.sh" 2>/dev/null || { echo "bad:customize版本与prop不一致"; return; }
+    fi
     _av=$(tr -d ' \r\n' < "$MODDIR/adclean.version" 2>/dev/null)
     case "$_av" in ''|*[!0-9]*) echo "bad:adclean.version异常"; return;; esac
     # v3.39 单一来源：adclean.version 必须等于模块 versionCode 推导值
@@ -3206,13 +3232,14 @@ cmd_upload_issue() {
     desc_b64="${1:-}"
     case "$desc_b64" in *[!A-Za-z0-9+/=]*) desc_b64="" ;; esac
     [ "${#desc_b64}" -gt 4096 ] && desc_b64=$(printf '%s' "$desc_b64" | cut -c1-4096)
-    # v3.40 上传默认 https；http 明文只允许用户自己显式填
-    # ML_ISSUE_URL 时使用，不能作为默认值
-    url="${ML_ISSUE_URL:-https://121.43.61.114:8789/report}"
+    # v3.43 上传默认与服务器实际协议对齐：8789 是明文 HTTP
+    # （暂无域名做 HTTPS，WebUI 已如实告知明文+记录IP+保留90天），
+    # 旧默认 https 打到明文端口必失败。用户自填 ML_ISSUE_URL
+    # 可用 https（自有加密接收端）或 http。
+    url="${ML_ISSUE_URL:-http://121.43.61.114:8789/report}"
     case "$url" in
-        https://*) ;;
-        http://*) [ -n "${ML_ISSUE_URL:-}" ] || { echo '{"ok":false,"error":"上传地址默认只允许 https"}'; return 1; } ;;
-        *) echo '{"ok":false,"error":"上传地址必须以 https:// 开头"}'; return 1 ;;
+        https://*|http://*) ;;
+        *) echo '{"ok":false,"error":"上传地址必须以 http:// 或 https:// 开头"}'; return 1 ;;
     esac
     # v3.34：被拦 Top / 漏网候选按脱敏约定不上传（剥掉字段）
     # v3.38：点击记录只留「时间+动作」并给包名打码；引擎日志整行剥掉「自动判定广告加入拦截：域名」（不上传任何域名）
