@@ -736,7 +736,7 @@ public class AdCleanService extends AccessibilityService {
     }
 
 
-    // v3.35 开屏跳过规则引擎（借鉴李跳跳识别方式，格式兼容其 JSON）：
+    // v3.35 自研开屏跳过规则引擎（自有格式 mylove-skip-rules/1）：
     // 按包名匹配，文字/描述/控件 id/位置支持包含/开头/结尾/全等，
     // & 多条件组合；只点跳过语义小按钮，危险词规则整条不执行，
     // 支付/银行/系统权限类应用不启用。规则文件 skip_rules.json
@@ -745,6 +745,19 @@ public class AdCleanService extends AccessibilityService {
         "支付","付款","登录","下载","安装","授权","删除","确认支付",
         "立即下载","卸载","转账","提现","密码","验证码","同意","允许"};
     private static class SkipRule { String pkg; String match; }
+    // 正则预编译：扫描热路径不重复 compile
+    private static final Pattern RULE_VERSION_RE = Pattern.compile(
+        "\"version\"\\s*:\\s*\"([^\"]{1,40})\"");
+    private static final Pattern RULE_OBJ_RE = Pattern.compile(
+        "\\{[^{}]*\"matches\"\\s*:\\s*\\[[^\\]]*\\][^{}]*\\}");
+    private static final Pattern RULE_PKG_RE = Pattern.compile(
+        "\"(?:package|pkg|packageName)\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern RULE_MATCHES_RE = Pattern.compile(
+        "\"matches\"\\s*:\\s*\\[([^\\]]*)\\]");
+    private static final Pattern RULE_STR_RE = Pattern.compile(
+        "\"((?:\\\\.|[^\"\\\\])*)\"");
+    private static final Pattern RULE_COND_RE = Pattern.compile(
+        "^(text|desc|id|bounds)(\\*=|\\^=|\\$=|=)(.+)$");
     private java.util.List<SkipRule> skipRulesCache = null;
     private long skipRulesMtime = -1;
     private String skipRulesVersion = "builtin";
@@ -778,25 +791,26 @@ public class AdCleanService extends AccessibilityService {
                 json = new String(buf, 0, n, "UTF-8");
             }
             if (json.isEmpty()) {
-                json = "{\"version\":\"builtin\",\"rules\":["
+                json = "{\"format\":\"mylove-skip-rules/1\",\"version\":\"builtin\",\"rules\":["
                     + "{\"package\":\"*\",\"matches\":[\"text*=跳过\"]},"
                     + "{\"package\":\"*\",\"matches\":[\"text=关闭广告\",\"desc=关闭广告\"]},"
                     + "{\"package\":\"*\",\"matches\":[\"id*=skip&text*=跳过\"]}]}";
             }
-            Matcher vm = Pattern.compile(
-                "\"version\"\\s*:\\s*\"([^\"]{1,40})\"").matcher(json);
+            if (!json.contains("\"mylove-skip-rules/1\"")) {
+                skipRulesCache = out; return out; // 只支持自有格式
+            }
+            Matcher vm = RULE_VERSION_RE.matcher(json);
             if (vm.find()) skipRulesVersion = vm.group(1);
-            Matcher mm = Pattern.compile(
-                "\"matches\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(json);
-            while (mm.find() && out.size() < 2000) {
-                String before = json.substring(0, mm.start());
+            // 按规则对象解析：package 在 matches 前后都行，顺序无关
+            Matcher om = RULE_OBJ_RE.matcher(json);
+            while (om.find() && out.size() < 2000) {
+                String obj = om.group();
                 String pkg = "*";
-                Matcher pm = Pattern.compile(
-                    "\"(?:package|pkg|packageName)\"\\s*:\\s*\"([^\"]*)\"")
-                    .matcher(before);
-                while (pm.find()) pkg = pm.group(1);
-                Matcher sm = Pattern.compile("\"((?:\\\\.|[^\"\\\\])*)\"")
-                    .matcher(mm.group(1));
+                Matcher pm = RULE_PKG_RE.matcher(obj);
+                if (pm.find()) pkg = pm.group(1);
+                Matcher mm = RULE_MATCHES_RE.matcher(obj);
+                if (!mm.find()) continue;
+                Matcher sm = RULE_STR_RE.matcher(mm.group(1));
                 while (sm.find() && out.size() < 2000) {
                     String m = sm.group(1).replace("\\\"", "\"")
                         .replace("\\\\", "\\").trim();
@@ -832,9 +846,7 @@ public class AdCleanService extends AccessibilityService {
             cond = cond.trim();
             if (cond.isEmpty()) return false;
             String field = "text", op = "*=", want = cond;
-            Matcher cm = Pattern.compile(
-                "^(text|desc|id|bounds)(\\*=|\\^=|\\$=|=)(.+)$")
-                .matcher(cond);
+            Matcher cm = RULE_COND_RE.matcher(cond);
             if (cm.matches()) {
                 field = cm.group(1); op = cm.group(2); want = cm.group(3);
             }
@@ -846,10 +858,18 @@ public class AdCleanService extends AccessibilityService {
                 String[] p = want.split(",");
                 if (p.length != 4) return false;
                 try {
-                    ok = Math.abs(r.left - Integer.parseInt(p[0].trim())) <= 40
-                        && Math.abs(r.top - Integer.parseInt(p[1].trim())) <= 40
-                        && Math.abs(r.right - Integer.parseInt(p[2].trim())) <= 40
-                        && Math.abs(r.bottom - Integer.parseInt(p[3].trim())) <= 40;
+                    // bounds 归一化：0~1 占根窗口比例，非绝对像素，
+                    // 不同分辨率/密度同一规则通用，容差 4%
+                    double rw = Math.max(1, rootRect.width());
+                    double rh = Math.max(1, rootRect.height());
+                    ok = Math.abs((r.left - rootRect.left) / rw
+                            - Double.parseDouble(p[0].trim())) <= 0.04
+                        && Math.abs((r.top - rootRect.top) / rh
+                            - Double.parseDouble(p[1].trim())) <= 0.04
+                        && Math.abs((r.right - rootRect.left) / rw
+                            - Double.parseDouble(p[2].trim())) <= 0.04
+                        && Math.abs((r.bottom - rootRect.top) / rh
+                            - Double.parseDouble(p[3].trim())) <= 0.04;
                 } catch (Throwable e) { return false; }
             } else ok = condMatch(text, op, want)
                     || condMatch(desc, op, want);

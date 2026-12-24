@@ -236,6 +236,13 @@ textarea{min-height:150px;resize:vertical;margin-top:10px}
 .toprow:last-child{border-bottom:0}
 .toprow .dom{word-break:break-all}
 .toprow .cnt{color:var(--pink);font-weight:800;flex:none}
+/* v3.35：Top 榜「已加白」持久标记（在白名单里就一直显示，删掉即复原） */
+.toprow.wl .dom{color:var(--muted)}
+.toprow.wl .cnt{color:var(--muted);font-weight:700}
+.badge-wl{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:99px;
+  background:var(--green-soft);color:var(--green);font-size:11px;font-weight:800;
+  vertical-align:1px;white-space:nowrap}
+.mini-white.on{opacity:.72;pointer-events:none}
 #logView{display:none;max-height:320px;overflow:auto;margin-top:10px}
 .check-result{margin-top:10px;font-size:13px}
 .check-result .hit{color:var(--red);font-weight:800}
@@ -1001,13 +1008,14 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnSkipRules" aria-label="更新开屏跳过规则库">更新规则库</button>
         <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入规则</button>
         <input type="file" id="skipRulesFile" accept=".json,application/json" style="display:none"></div>
-        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则（识别方式借鉴李跳跳，格式兼容其 JSON；导入社区规则保留原作者署名与协议）。点「更新规则库」才联网下载并校验，失败保留旧规则；导入规则含支付/登录/下载等词的不会执行。</div>
+        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：自研引擎与内置离线规则，导入只支持本项目自有格式（format=mylove-skip-rules/1）。点「更新规则库」才联网下载并校验，失败保留旧规则；导入规则含支付/登录/下载等词的不会执行。</div>
         <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；原始名单为空，勾选保存后才生效。清理速度（默认极速，闪窗最短接近人眼看不到；极速档误点风险略高，介意可调稳）：</div>
         <div class="seg" id="a11ySpeedSeg" role="group" aria-label="广告清理速度">
           <button type="button" data-speed="0" aria-label="清理速度稳">稳</button>
           <button type="button" data-speed="1" aria-label="清理速度快">快</button>
           <button type="button" data-speed="2" aria-label="清理速度极速">极速（默认）</button>
         </div>
+        <div class="d" id="a11ySpeedNote" style="display:none;margin-top:4px"></div>
         <div id="a11yClicks" style="display:none"></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
       <div class="row"><div><div class="t">深度净化（模式二）</div>
@@ -1575,7 +1583,8 @@ function ctlTimeoutMs(args){
   const cmd = String(args).trim().split(/\s+/)[0];
   if (cmd === "sync" || cmd === "sync-auto") return 320000;
   if (cmd === "start" || cmd === "rollback-rules" || cmd === "upload-issue" ||
-      cmd === "add-source" || cmd === "selfcheck") return 60000;
+      cmd === "add-source" || cmd === "selfcheck" ||
+      cmd === "update-skip-rules") return 60000; // shell 下载30+校验15，界面60一致
   return 30000;
 }
 window.__ctlTimeoutMs = ctlTimeoutMs;
@@ -1739,6 +1748,20 @@ function updateSaveButtons(){
   if (cc) cc.disabled = !settingsLoaded.custom;
   if (cs) cs.disabled = !settingsLoaded.custom;
   $("#btnSaveSources").disabled = !settingsLoaded.sources;
+}
+
+const SPEED_NAME = v => (Number(v) === 0 ? "稳" : Number(v) === 1 ? "快" : "极速");
+/* v3.35 配置速度与实际生效速度分开显示：config.conf 只是配置，
+   小应用真正读的是 Settings.Global，退避/系统拒写都会让两者不同 */
+function renderSpeedNote(){
+  const el = $("#a11ySpeedNote");
+  if (!el) return;
+  const cfg = state.a11y_speed == null ? 2 : Number(state.a11y_speed);
+  const eff = (state.a11y_speed_eff == null ? -1 : Number(state.a11y_speed_eff));
+  if (eff < 0 || eff === cfg){ el.textContent = ""; el.style.display = "none"; return; }
+  el.style.display = "";
+  el.textContent = "配置 " + SPEED_NAME(cfg) + " 档 · 实际生效 " + SPEED_NAME(eff) +
+    " 档（临时降档省电，离开浏览器/点速度档立即恢复；一直不变可重启模块）";
 }
 
 const PREVIEW_STATE = {running:true, ready:true, version:"预览", black:0, white:0,
@@ -1950,8 +1973,14 @@ function renderStatus(error){
         : state.a11y_count
           ? "健康：已选 " + fmt(state.a11y_count) + " 个应用，会自动点跳过/关闭"
           : "已开启但名单是空的（不会清理任何应用）：先点「选跳过应用」勾选并保存";
+  if (as && state.a11y_clean && state.a11y_speed_eff != null && state.a11y_speed_eff >= 0 &&
+      Number(state.a11y_speed_eff) !== (state.a11y_speed == null ? 2 : Number(state.a11y_speed)))
+    as.textContent += "（运行时临时是 " + SPEED_NAME(state.a11y_speed_eff) +
+      " 档：浏览器页面长时间没变化时自动省电降档，离开浏览器立刻回到你选的 " +
+      SPEED_NAME(state.a11y_speed == null ? 2 : state.a11y_speed) + " 档；手动点速度档可立即恢复）";
   document.querySelectorAll("#a11ySpeedSeg button").forEach(b =>
     b.classList.toggle("on", Number(b.dataset.speed) === (state.a11y_speed == null ? 2 : Number(state.a11y_speed))));
+  renderSpeedNote();
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
     "当前已开启，只对度化名单勾选的应用生效；异常先关这里排查" :
@@ -1995,6 +2024,18 @@ function renderStatus(error){
   }
   renderTop();
 }
+/* v3.35：Top 榜「已加白」是**持久**状态，不是刚加入时的一次性提示。
+   后端每次 status 都现读 custom_rules.txt（丢 @@/||/^/$important，
+   按引擎同序 @@$important > 黑$important > @@ > 黑 做后缀匹配，
+   父域白名单覆盖子域），把命中的域名放在 state.top_white。
+   所以只要域名还在白名单里，每次渲染都显示「已加白」；一旦从白名单
+   删掉，下一轮刷新 top_white 里没有它，立刻恢复普通「加白」按钮。 */
+function topWhiteSet(){
+  const raw = String((state && state.top_white) || "");
+  const set = new Set();
+  raw.split(",").forEach(x => { x = x.trim().toLowerCase(); if (x) set.add(x); });
+  return set;
+}
 function renderTop(){
   let top = state.top;
   if (typeof top === "string")
@@ -2003,42 +2044,40 @@ function renderTop(){
       return i > 0 ? {domain:x.slice(0,i), count:Number(x.slice(i+1))||0} : {domain:x,count:""};
     });
   if (!Array.isArray(top)) top = [];
+  const wl = topWhiteSet();
   /* Top 未变不重建 DOM/不重绑按钮：renderStatus 每次乐观点击
-     与轮询都跑，innerHTML 重建是其中最贵的一步。 */
-  if (!window.__whiteLoaded && typeof loadCustom === "function"){
-    window.__whiteLoaded = true; loadCustom();
-  }
-  const whiteSet = window.__whiteSet || new Set();
-  const topSig = JSON.stringify(top.slice(0, 10)) + "|" +
-    top.slice(0, 10).map(x => whiteSet.has(x.domain) ? 1 : 0).join("");
+     与轮询都跑，innerHTML 重建是其中最贵的一步。
+     签名里必须带上白名单状态，否则「加白/取消」后不重绘。 */
+  const topSig = JSON.stringify(top.slice(0, 10)) + "|w:" + Array.from(wl).sort().join(",");
   if (renderTop._sig === topSig) return;
   renderTop._sig = topSig;
   $("#topList").innerHTML = top.length
     ? top.slice(0,10).map(t => {
         const d = typeof t === "string" ? t : (t.domain || t.name || "");
         const c = typeof t === "string" ? "" : (t.count != null ? t.count : (t.hits != null ? t.hits : ""));
-        return '<div class="toprow"><span class="dom">' + esc(d) + '</span>' +
+        const isWl = wl.has(String(d).toLowerCase());
+        return '<div class="toprow' + (isWl ? " wl" : "") + '"><span class="dom">' + esc(d) +
+          (isWl ? '<span class="badge-wl">已加白</span>' : "") + '</span>' +
           (c === "" ? "" : '<span class="cnt">' + fmt(c) + " 次</span>") +
-          ((window.__whiteSet || new Set()).has(d)
-            ? '<button type="button" class="mini-white" disabled aria-label="' +
-              esc(d) + ' 已在白名单">已加白</button>'
+          (isWl
+            ? '<span class="mini-white on" aria-label="' + esc(d) + ' 已在白名单，当前为放行">已加白</span>'
             : '<button type="button" class="mini-white" data-topwhite="' + esc(d) +
-              '" aria-label="把 ' + esc(d) + ' 加入白名单">加白</button>') + '</div>';
+              '" aria-label="把 ' + esc(d) + ' 加入白名单">加白</button>') +
+          '</div>';
       }).join("")
     : '<p style="padding:12px 0">暂无拦截记录。</p>';
   document.querySelectorAll("[data-topwhite]").forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "加白中…";  /* 点击即反馈，不等 ctl */
     await loadCustom();
     const line = "@@" + b.dataset.topwhite + "$important";
-    if (customLines.some(x => customKey(x) === customKey(line))){
-      toast("白名单里已有 " + b.dataset.topwhite);
-      b.textContent = "已加白"; return; }
-    customLines.push(line);
-    const r = await saveCustomLines("已加白名单并生效");
-    if (r && r.ok){ b.textContent = "已加白"; b.disabled = true;
-      if (!window.__whiteSet) window.__whiteSet = new Set();
-      window.__whiteSet.add(b.dataset.topwhite); }
-    else { b.disabled = false; b.textContent = "加白"; }
+    if (!customLines.some(x => customKey(x) === customKey(line))){
+      customLines.push(line);
+      await saveCustomLines("已加白名单并生效");
+    } else toast("白名单里已有 " + b.dataset.topwhite);
+    /* 不在这里留一次性文案：重新拉状态，由 top_white 决定这一行显示
+       「已加白」，并因此持久保持；取消白名单后自动恢复。 */
+    renderTop._sig = null;
+    await refresh(true);
   });
 }
 
@@ -3256,7 +3295,7 @@ if (bck) bck.onclick = async () => {
       head.style.marginTop = "10px"; head.style.fontWeight = "800";
       head.textContent = "已加入自定义规则（来源：自动点跳过/关闭判定广告拦截，拦错点恢复）：";
       box.appendChild(head);
-      auto.split("\n").forEach(l => {
+      auto.split("\n").slice(-200).forEach(l => {
         const parts = l.split("|"); if (!parts[0]) return;
         const row = document.createElement("div");
         row.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:6px";
@@ -3462,19 +3501,33 @@ $("#btnSaveCustom").onclick = (e) => {
     .then(r => { if (r && r.ok){ editorDirty.custom = false; if (r.rev) customRev = r.rev; }
                  if (r && r.conflict){ customCacheLoaded = false; loadCustom(true); } });
 };
-$("#btnAddSource").onclick = (e) => {
+$("#btnAddSource").onclick = async (e) => {
   const url = $("#sourceUrl").value.trim();
   if (!/^https?:\/\/[^\s|]+$/.test(url)){ toast("先粘贴 http/https 规则源链接"); return; }
-  if ((url.startsWith("http://") || !/manifest(-light)?\.json/.test(url)) &&
-      !confirm("这个源是 raw/http 未签名源：无签名校验，白名单可放行任意域名，http 还可被中间人篡改。确认来源可信并添加吗？")) return;
-  act("add-source " + b64(url), "规则源已添加", {btn:e.currentTarget}).then(r => {
+  const isRaw = !/manifest(-light)?\.json/.test(url);
+  if (isRaw && !confirm("raw 源没有签名校验，里面的白名单能放行任意域名。确认来源可信并添加吗？")) return;
+  /* v3.35：http 明文 + 未签名 raw 由后端默认拒绝（中间人可换整份内容）。
+     用户确认后才带 confirm=1 重发，确认痕迹写进来源列表的警告里。 */
+  let insecure = "";
+  if (url.startsWith("http://")){
+    if (!confirm("这是 http 明文地址，内容可能被公共 WiFi / 运营商篡改。\n确定仍要添加这个 http 源吗？")) return;
+    insecure = " confirm";
+  }
+  const r0 = await act("add-source " + b64(url) + insecure, "规则源已添加", {btn:e.currentTarget});
+  if (r0 && r0.need_confirm){
+    if (!confirm((r0.error || "该来源未签名且非加密") + "\n\n仍然添加？")) return;
+    return act("add-source " + b64(url) + " confirm", "规则源已添加", {btn:e.currentTarget})
+      .then(markAdded);
+  }
+  return markAdded(r0);
+  function markAdded(r){
     if (r && r.ok){
       $("#sourceUrl").value = "";
       log("已添加规则源 " + (r.name || "") + "（" + (r.type || "") +
         "），点立即同步合并生效" + (r.warning ? "。警告：" + r.warning : ""));
       editorDirty.sources = false; loadSettings();
     }
-  });
+  }
 };
 $("#btnSaveSources").onclick = (e) => {
   if (!settingsLoaded.sources){ toast("更新源未成功读取，已禁止保存"); return; }
@@ -3869,11 +3922,19 @@ function renderDiagInsights(d){
     .filter(x => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(x));
   tw.style.display = top.length ? "" : "none";
   lw.style.display = leak.length ? "" : "none";
-  $("#diagTopList").innerHTML = top.map(t =>
-    '<div class="toprow"><span class="dom">' + esc(t.domain) + '</span>' +
-    (t.count === "" ? "" : '<span class="cnt">' + fmt(t.count) + " 次</span>") +
-    '<button type="button" class="mini-white" data-diagwhite="' + esc(t.domain) +
-    '" aria-label="把 ' + esc(t.domain) + ' 加入白名单">加白</button></div>').join("");
+  const dwl = new Set(String((d && d.block_top_white) || "").split(",")
+    .map(x => x.trim().toLowerCase()).filter(Boolean));
+  $("#diagTopList").innerHTML = top.map(t => {
+    const isWl = dwl.has(String(t.domain).toLowerCase());
+    return '<div class="toprow' + (isWl ? " wl" : "") + '"><span class="dom">' + esc(t.domain) +
+      (isWl ? '<span class="badge-wl">已加白</span>' : "") + '</span>' +
+      (t.count === "" ? "" : '<span class="cnt">' + fmt(t.count) + " 次</span>") +
+      (isWl
+        ? '<span class="mini-white on" aria-label="已在白名单，当前为放行">已加白</span>'
+        : '<button type="button" class="mini-white" data-diagwhite="' + esc(t.domain) +
+          '" aria-label="把 ' + esc(t.domain) + ' 加入白名单">加白</button>') +
+      '</div>';
+  }).join("");
   $("#diagLeakList").innerHTML = leak.map(x =>
     '<div class="toprow"><span class="dom">' + esc(x) + '</span>' +
     '<button type="button" class="mini-white" data-diagblock="' + esc(x) +
@@ -3882,12 +3943,13 @@ function renderDiagInsights(d){
     b.disabled = true; b.textContent = "加白中…";
     await loadCustom();
     const line = "@@" + b.dataset.diagwhite + "$important";
-    if (customLines.some(x => customKey(x) === customKey(line))){
-      toast("白名单里已有 " + b.dataset.diagwhite); b.textContent = "已加白"; return; }
-    customLines.push(line);
-    const r = await saveCustomLines("已加白名单并生效");
-    if (r && r.ok) b.textContent = "已加白";
-    else { b.disabled = false; b.textContent = "加白"; }
+    if (!customLines.some(x => customKey(x) === customKey(line))){
+      customLines.push(line);
+      await saveCustomLines("已加白名单并生效");
+    } else toast("白名单里已有 " + b.dataset.diagwhite);
+    renderTop._sig = null;
+    await refresh(true);
+    loadDiag();
   });
   document.querySelectorAll("[data-diagblock]").forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "拦截中…";
@@ -3940,7 +4002,10 @@ async function loadDiag(){
         "，无障碍服务已启用(仅表示系统无障碍设置里服务启用，非清理开关)=" +
         d.a11y_running +
         "，清理开关(a11y_clean)=" + (d.a11y_clean ? "开" : "关") +
-        "，清理速度实际生效=" + d.a11y_speed + "（配置=" + (d.a11y_speed_cfg != null ? d.a11y_speed_cfg : d.a11y_speed) + "）" +
+        "，清理速度(配置)=" + d.a11y_speed + "档(" + SPEED_NAME(d.a11y_speed) + ")" +
+        "，清理速度(实际生效 Settings.Global)=" +
+        (d.a11y_speed_eff == null || d.a11y_speed_eff < 0 ? "读不到" :
+          d.a11y_speed_eff + "档(" + SPEED_NAME(d.a11y_speed_eff) + ")") +
         "，清理名单含浏览器=" + (d.a11y_has_browser ? "是" : "否"));
     if (d.a11y_browser_listed !== undefined)
       lines.push("广告清理诊断: 名单含浏览器(a11y_browser_listed)=" + d.a11y_browser_listed +
@@ -3948,7 +4013,13 @@ async function loadDiag(){
         "，browser_tree 落盘: " + (d.browser_tree_ok ? "有" : "无") +
         "，browser_windows 落盘: " + (d.browser_windows_ok ? "有" : "无") +
         "，无障碍扫描退避=" + (d.a11y_backoff ? "降"
-          + (Number(d.a11y_speed) - Number(d.a11y_backoff)) + "档" : "无"));
+          + (Number(d.a11y_speed) - Number(d.a11y_backoff)) + "档" : "无") +
+        "，小应用指纹与包内" + (d.a11y_apk_match === true ? "一致"
+          : d.a11y_apk_match === false ? "不一致（看护会覆盖装，装不上看 a11y_install.err）" : "无法比对") +
+        "，当前前后台=" + (d.a11y_fg || "（取不到）") +
+        "，屏幕=" + (d.a11y_screen || "?"));
+    if (d.a11y_install_err)
+      lines.push("小应用安装报错：看 /data/adb/young_hosts/a11y_install.err（诊断不上传该文件）");
     if (d.skip_rules_version !== undefined)
       lines.push("开屏跳过规则: 版本=" + d.skip_rules_version + "，命中=" + (d.skip_rule_hits || 0) + " 次");
     if (d.block_top) lines.push("被拦最多(最近日志/引擎): " + d.block_top);
@@ -3976,6 +4047,10 @@ async function loadDiag(){
     if (d.splash_tree) {
       lines.push("--- splash_tree（启动页节点树摘要，脱敏）---");
       lines.push(dec(d.splash_tree));
+    }
+    if (d.splash_snapshot) {
+      lines.push("--- splash_snapshot（上一次抓到启动页特征时的留存，脱敏）---");
+      lines.push(dec(d.splash_snapshot));
     }
     if (d.browser_tree) {
       lines.push("--- browser_tree（浏览器节点树摘要，脱敏）---");

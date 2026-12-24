@@ -316,61 +316,243 @@ cmd_watchdog() {
 # root 反复杀、desired=on）后无机制恢复=广告全放行。只在
 # desired=on、模块未禁用、引擎确实不在时拉起；每小时最多 6 次
 # 防崩溃循环耗电，超限留痕停拉（手动启动不受限）。
-# v3.34 浏览器无障碍扫描退避（纯后台，不改 APK、不改用户配置）：
-# 浏览器前台被反复扫描但节点树摘要连续多轮完全不变（页面静止/没在刷广告）时，
-# 把运行时 mylove_a11y_speed 降一档（极速2→快1→稳0）省电与 CPU；
-# 节点树一变（页面有变化）、用户改了清理速度、超过 2 小时，立即恢复配置速度重探。
-# 只写 Settings.Global 运行时值，config.conf 里用户选的 a11y_speed 永不改；
-# 状态在 $DATA/.a11y_backoff，state 变了/清掉即恢复（自愈）。
-a11y_scan_backoff() {
-    st="$DATA/.a11y_backoff"
-    if [ "$(cfg_bool a11y_clean 0)" != "1" ]; then
-        if [ -f "$st" ]; then
-            command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$(cfg_enum a11y_speed 2 0 1 2)" >/dev/null 2>&1
-            rm -f "$st"
+# ---------- v3.35 广告清理运行时：前台检测 / 速度读写 ----------
+# 为什么重写（v3.34 的退避真机回归）：旧版只看 browser_tree.txt 首行签名，
+# 而该文件只在"浏览器被扫描"时才重写；浏览器退出后文件仍在、内容不变，
+# 于是任何 App 在前台待够 15 分钟都会被全局降到 1 档（日志里 12-23 23:29、
+# 12-24 00:20/02:44/05:10/07:18 连降），跳过酷安开屏这类操作变慢。
+# 现改为三重门：①当前焦点确实是浏览器且浏览器在清理名单里；②browser_tree.txt
+# 最近 15 分钟更新过；③页面摘要连续 3 轮不变。三者同时成立才降一档（最低 1
+# 档，永不降到 0），离开浏览器/页面变化/改速度/满 2 小时立刻恢复，恢复后
+# 30 分钟冷却。降档与恢复都写 Settings.Global 并回读校验，写不进去就保持
+# 原档、日志说明一次，绝不留下"看着降了其实没降"的状态。
+# config.conf 里用户选的 a11y_speed 永不修改。
+fg_pkg() { # 当前焦点包名；读不到输出空（调用方按"未知"处理，不猜）
+    _fg=""
+    if command -v dumpsys >/dev/null 2>&1; then
+        # 1) 标准段：mCurrentFocus=Window{.. u0 包名/Activity}
+        _fg=$(dumpsys window 2>/dev/null | grep -m 1 'mCurrentFocus=' | sed -n 's/.*[ {]\([A-Za-z0-9_.]*\)\/.*/\1/p')
+        # 2) mFocusedApp：输入法/弹窗盖住窗口时更接近真实前台
+        if [ -z "$_fg" ]; then
+            _fg=$(dumpsys window 2>/dev/null | grep -m 1 'mFocusedApp=' | sed -n 's/.*[ {]\([A-Za-z0-9_.]*\)\/.*/\1/p')
         fi
+        # 3) 精简 dumpsys：只有 windows 段
+        if [ -z "$_fg" ]; then
+            _fg=$(dumpsys window windows 2>/dev/null | grep -m 1 'mCurrentFocus=' | sed -n 's/.*[ {]\([A-Za-z0-9_.]*\)\/.*/\1/p')
+        fi
+        # 4) 屏蔽 window 段的 ROM：ActivityManager 的 resumed 记录
+        if [ -z "$_fg" ]; then
+            _fg=$(dumpsys activity activities 2>/dev/null | grep -m 1 -E 'mResumedActivity|topResumedActivity' | sed -n 's/.*[ {]\([A-Za-z0-9_.]*\)\/.*/\1/p')
+        fi
+        # 5) 兜底：dumpsys activity top 的 ACTIVITY 行
+        if [ -z "$_fg" ]; then
+            _fg=$(dumpsys activity top 2>/dev/null | grep -m 1 -E '^ *ACTIVITY ' | sed -n 's/^ *ACTIVITY *\([A-Za-z0-9_.]*\)\/.*/\1/p')
+        fi
+    fi
+    case "$_fg" in *[!A-Za-z0-9_.]*|'') _fg="" ;; esac
+    printf '%s\n' "$_fg"
+}
+browser_pkg() { # $1 → 0=浏览器（与小应用 isBrowser 同口径，另补常见厂商浏览器）
+    case "$1" in
+        com.android.chrome|com.chrome.beta|com.chrome.dev|com.chrome.canary|\
+        com.microsoft.emmx|mark.via|mark.via.gp|com.tencent.mtt|com.UCMobile|\
+        com.quark.browser|com.brave.browser|com.kiwibrowser.browser|\
+        com.opera.browser|com.opera.mini.native|com.vivaldi.browser|\
+        com.sec.android.app.sbrowser|com.sec.android.app.sbrowser.beta|\
+        com.mi.globalbrowser|com.miui.browser|com.huawei.browser|com.heytap.browser|\
+        com.vivo.browser|com.android.browser|com.baidu.browser.apps|com.sogou.activity.src|\
+        org.mozilla.firefox|org.mozilla.firefox_beta|com.duckduckgo.mobile.android|\
+        com.qwant.liberty|org.torproject.torbrowser|com.yandex.browser)
+            return 0 ;;
+    esac
+    case "$1" in
+        *browser*|*chrome*|*firefox*|*vivaldi*|*duckduckgo*|*ecosia*|*torbrowser*|\
+        *yandex*|*sogou.activity*|*quark*|*ucmobile*) return 0 ;;
+    esac
+    return 1
+}
+screen_on() { # on|off|unknown（读不到按 unknown，调用方不据此改行为）
+    if ! command -v dumpsys >/dev/null 2>&1; then echo unknown; return; fi
+    _w=$(dumpsys power 2>/dev/null | sed -n 's/.*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n 1)
+    case "$_w" in
+        Awake|Waking) echo on ;;
+        Asleep|Dozing) echo off ;;
+        *) _s=$(dumpsys power 2>/dev/null | sed -n 's/.*mScreenOn=\(true\|false\).*/\1/p' | head -n 1)
+           case "$_s" in true) echo on ;; false) echo off ;; *) echo unknown ;; esac ;;
+    esac
+}
+file_age() { # $1 文件 → 秒（改不到输出空）
+    [ -f "$1" ] || return 1
+    _m=$(stat -c %Y "$1" 2>/dev/null)
+    case "$_m" in ''|*[!0-9]*) _m=$(date -r "$1" +%s 2>/dev/null) ;; esac
+    case "$_m" in ''|*[!0-9]*) return 1 ;; esac
+    _n="${ML_NOW:-$(date +%s)}"; case "$_n" in ''|*[!0-9]*) _n=$(date +%s) ;; esac
+    _age=$((_n - _m)); [ "$_age" -lt 0 ] && _age=0
+    printf '%s\n' "$_age"
+}
+browser_tree_sig() { # 节点树首行的稳定指纹：只取计数/状态字段，剔除 time=/ageMs= 这类每轮都变的
+    [ -f "$FLOAT_DIR/browser_tree.txt" ] || return 1
+    head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r' | tr ' ' '\n' | \
+        grep -E '^(pkg|root|rootPkg|win|window|type|layer|nodes|visible|clickable|editable|scrollable|texts|ad|adLabels|skip|corner|evidence|mask|fullscreen|splash|strong)=' | \
+        tr '\n' ' ' | cut -c1-240
+}
+a11y_speed_eff() { # Settings.Global 里真正生效的速度；读不到输出空
+    command -v settings >/dev/null 2>&1 || return 1
+    _v=$(settings get global mylove_a11y_speed 2>/dev/null | tr -d ' \r\n')
+    case "$_v" in 0|1|2) printf '%s\n' "$_v" ;; *) return 1 ;; esac
+}
+a11y_speed_write() { # $1 目标档：写完回读一致才算成功（写不进去就如实失败）
+    case "$1" in 0|1|2) ;; *) return 1 ;; esac
+    command -v settings >/dev/null 2>&1 || return 1
+    [ "$(a11y_speed_eff)" = "$1" ] && return 0
+    settings put global mylove_a11y_speed "$1" >/dev/null 2>&1 || return 1
+    [ "$(a11y_speed_eff)" = "$1" ]
+}
+a11y_browser_foreground() { # 前台真浏览器 且 在清理名单里（不在名单里根本不会扫，节点树不会更新）
+    _bfg=$(fg_pkg)
+    [ -n "$_bfg" ] || return 1
+    browser_pkg "$_bfg" || return 1
+    [ -f "$DATA/a11y_apps.txt" ] || return 1
+    grep -qixF "$_bfg" "$DATA/a11y_apps.txt" 2>/dev/null
+}
+a11y_backoff_release() { # $1 目标档；成功（或已是该值）回 0，写不进去回 1 且保留状态下轮再试
+    _tgt="$1"
+    if a11y_speed_write "$_tgt"; then
+        rm -f "$DATA/.a11y_backoff" "$DATA/.a11y_backoff_obs"
+        printf '%s\n' "$(date +%s)" > "$DATA/.a11y_backoff_cool" 2>/dev/null
         return 0
     fi
-    [ "$(a11y_running)" = "true" ] || return 0
+    printf '%s\n' "$(date +%s)" > "$DATA/.a11y_backoff_cool" 2>/dev/null
+    return 1
+}
+a11y_scan_backoff() {
+    st="$DATA/.a11y_backoff"; obs="$DATA/.a11y_backoff_obs"; cool="$DATA/.a11y_backoff_cool"
     cfgsp=$(cfg_enum a11y_speed 2 0 1 2)
     now="${ML_NOW:-$(date +%s)}"; case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
-    sig=""
-    [ -f "$FLOAT_DIR/browser_tree.txt" ] && sig=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r' | cut -c1-200)
-    bo_lvl=0; bo_cfg=""; bo_since=0; bo_sig=""; bo_same=0
-    if [ -f "$st" ]; then
-        while IFS='=' read -r k v; do
-            case "$k" in lvl) bo_lvl=$v ;; cfg) bo_cfg=$v ;; since) bo_since=$v ;; sig) bo_sig=$v ;; same) bo_same=$v ;; esac
-        done < "$st"
+    # v3.35 漂移自愈：没有退避状态、但运行时速度和配置不一致（v3.34 降档后
+    # 没恢复干净的用户、或在系统里手改过全局值），按配置纠正一次。
+    if [ ! -f "$st" ]; then
+        _eff=$(a11y_speed_eff 2>/dev/null)
+        if [ -n "$_eff" ] && [ "$_eff" != "$cfgsp" ] && a11y_speed_write "$cfgsp"; then
+            elog "运行时清理速度($_eff)与配置($cfgsp)不一致，已按配置纠正"
+        fi
     fi
-    case "$bo_lvl" in ''|*[!0-9]*) bo_lvl=0 ;; esac
-    case "$bo_since" in ''|*[!0-9]*) bo_since=0 ;; esac
-    case "$bo_same" in ''|*[!0-9]*) bo_same=0 ;; esac
-    if [ "$bo_lvl" -gt 0 ]; then
-        if [ "$bo_cfg" != "$cfgsp" ] || [ $((now - bo_since)) -gt 7200 ] || \
-           { [ -n "$sig" ] && [ "$sig" != "$bo_sig" ]; }; then
-            command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$cfgsp" >/dev/null 2>&1
-            rm -f "$st"
-            [ "$bo_cfg" = "$cfgsp" ] && elog "浏览器扫描退避结束，清理速度恢复 $cfgsp"
+    if [ "$(cfg_bool a11y_clean 0)" != "1" ] || [ "$(a11y_running)" != "true" ]; then
+        if [ -f "$st" ]; then
+            if a11y_backoff_release "$cfgsp"; then
+                elog "广告清理已关闭，清理速度恢复 $cfgsp 档"
+            else
+                elog "广告清理已关闭，但恢复 $cfgsp 档写入失败（Settings.Global 被拒），下轮重试"
+            fi
+        fi
+        rm -f "$st" "$obs"
+        return 0
+    fi
+    if [ -f "$st" ]; then
+        # —— 已降档：任一恢复条件成立就恢复（离开浏览器是最常见的那条）——
+        bo_lvl=0; bo_cfg=""; bo_since=0; bo_sig=""
+        while IFS='=' read -r k v; do
+            case "$k" in lvl) bo_lvl=$v ;; cfg) bo_cfg=$v ;; since) bo_since=$v ;; sig) bo_sig=$v ;; esac
+        done < "$st" 2>/dev/null
+        case "$bo_since" in ''|*[!0-9]*) bo_since=0 ;; esac
+        bo_reason=""
+        [ "$bo_cfg" != "$cfgsp" ] && bo_reason="用户改了清理速度"
+        if [ -z "$bo_reason" ] && [ $((now - bo_since)) -gt 7200 ]; then
+            bo_reason="退避已满 2 小时"
+        fi
+        if [ -z "$bo_reason" ] && ! a11y_browser_foreground; then
+            bo_reason="浏览器已不在前台"
+        fi
+        if [ -z "$bo_reason" ]; then
+            bo_age=$(file_age "$FLOAT_DIR/browser_tree.txt")
+            case "$bo_age" in
+                ''|*[!0-9]*) bo_reason="浏览器节点树取不到" ;;
+                *) [ "$bo_age" -gt 900 ] && bo_reason="浏览器节点树 $((bo_age / 60)) 分钟没更新" ;;
+            esac
+        fi
+        if [ -z "$bo_reason" ] && [ -n "$bo_sig" ]; then
+            bo_cur=$(browser_tree_sig)
+            [ -n "$bo_cur" ] && [ "$bo_cur" != "$bo_sig" ] && bo_reason="页面节点有变化"
+        fi
+        if [ -n "$bo_reason" ]; then
+            if a11y_backoff_release "$cfgsp"; then
+                elog "浏览器扫描退避结束（$bo_reason），清理速度恢复 $cfgsp 档"
+            else
+                elog "浏览器扫描退避结束（$bo_reason），但恢复 $cfgsp 档写入失败（Settings.Global 被拒），下轮重试"
+            fi
         fi
         return 0
     fi
-    [ -n "$sig" ] || { [ -f "$st" ] && rm -f "$st"; return 0; }
-    [ "$cfgsp" = "0" ] && return 0
-    if [ -n "$bo_sig" ] && [ "$sig" = "$bo_sig" ]; then bo_same=$((bo_same + 1)); else bo_same=0; fi
-    if [ "$bo_same" -ge 2 ]; then
-        new=$((cfgsp - 1))
-        command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$new" >/dev/null 2>&1
-        printf 'lvl=%s\ncfg=%s\nsince=%s\nsig=%s\nsame=0\n' "$(( 2 - new ))" "$cfgsp" "$now" "$sig" > "$st.tmp.$$" 2>/dev/null && mv -f "$st.tmp.$$" "$st" 2>/dev/null
-        elog "浏览器节点树连续无变化，无障碍扫描暂时降档 $cfgsp→$new（页面变化/改速度/2小时后恢复）"
+    # —— 未降档：冷却期内、或三重门不满足，一律不降 ——
+    if [ -f "$cool" ]; then
+        ct=$(cat "$cool" 2>/dev/null | tr -d ' \r\n')
+        case "$ct" in ''|*[!0-9]*) ct=0 ;; esac
+        if [ $((now - ct)) -lt 1800 ] && [ $((now - ct)) -ge 0 ]; then
+            rm -f "$obs"; return 0
+        fi
+        rm -f "$cool"
+    fi
+    # 只允许极速(2)临时降到快(1)：稳(1)/稳(0)不再往下压，0 档已是省电档，
+    # 再降只会让开屏跳过更慢（v3.34 全局降档的教训）
+    case "$cfgsp" in 0|1) rm -f "$obs"; return 0 ;; esac
+    a11y_browser_foreground || { rm -f "$obs"; return 0; }
+    tr_age=$(file_age "$FLOAT_DIR/browser_tree.txt")
+    case "$tr_age" in ''|*[!0-9]*) rm -f "$obs"; return 0 ;; esac
+    [ "$tr_age" -le 900 ] || { rm -f "$obs"; return 0; }
+    tr_sig=$(browser_tree_sig)
+    [ -n "$tr_sig" ] || { rm -f "$obs"; return 0; }
+    obs_sig=""; obs_same=0
+    if [ -f "$obs" ]; then
+        while IFS='=' read -r k v; do
+            case "$k" in sig) obs_sig=$v ;; same) obs_same=$v ;; esac
+        done < "$obs" 2>/dev/null
+    fi
+    case "$obs_same" in ''|*[!0-9]*) obs_same=0 ;; esac
+    if [ -n "$obs_sig" ] && [ "$obs_sig" = "$tr_sig" ]; then obs_same=$((obs_same + 1)); else obs_same=0; fi
+    if [ "$obs_same" -ge 2 ]; then   # 含本轮共 3 轮 ≈ 15 分钟
+        bo_new=$((cfgsp - 1)); [ "$bo_new" -lt 1 ] && bo_new=1
+        if a11y_speed_write "$bo_new"; then
+            printf 'lvl=%s\ncfg=%s\nsince=%s\nsig=%s\n' "$((cfgsp - bo_new))" "$cfgsp" "$now" "$tr_sig" \
+                > "$st.tmp.$$" 2>/dev/null && mv -f "$st.tmp.$$" "$st" 2>/dev/null
+            rm -f "$obs"
+            elog "浏览器页面连续 3 轮（约 15 分钟）无变化，清理速度临时降 $cfgsp→$bo_new 档（离开浏览器/页面变化/改速度/2 小时后自动恢复）"
+        else
+            rm -f "$obs"
+            printf '%s\n' "$now" > "$cool" 2>/dev/null
+            elog "浏览器页面长时间无变化，但写 Settings.Global 降档失败（权限受限），保持 $cfgsp 档"
+        fi
         return 0
     fi
-    printf 'lvl=0\ncfg=%s\nsince=0\nsig=%s\nsame=%s\n' "$cfgsp" "$sig" "$bo_same" > "$st.tmp.$$" 2>/dev/null && mv -f "$st.tmp.$$" "$st" 2>/dev/null
+    printf 'sig=%s\nsame=%s\n' "$tr_sig" "$obs_same" > "$obs.tmp.$$" 2>/dev/null \
+        && mv -f "$obs.tmp.$$" "$obs" 2>/dev/null
+    return 0
+}
+# v3.35 启动页快照留存（尽力而为）：splash_tree.txt 由小应用"覆盖写"，
+# 应用首页的节点树会把它顶掉，诊断里就只剩信息流（v3.34 起的老问题）。
+# 真正根治要改小应用（见说明.txt），这里先在根侧留存"带启动页特征"的首份，
+# 留住一次就能定因。看护 5 分钟一轮，抓不到就抓不到，绝不影响清理逻辑。
+a11y_splash_snapshot() {
+    [ -f "$FLOAT_DIR/splash_tree.txt" ] || return 0
+    head1=$(head -n 1 "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tr -d '\r')
+    [ -n "$head1" ] || return 0
+    case "$head1" in *splashLike=1*|*strongSplash=1*|*fallbackGate=1*|*skipNodes=[1-9]*) ;; *) return 0 ;; esac
+    sp=""; case "$head1" in *" pkg="*) sp=${head1#* pkg=}; sp=${sp%% *} ;; esac
+    keep="$DATA/splash_snapshot.txt"; tagf="$DATA/.splash_snapshot_tag"
+    tag=$(cat "$tagf" 2>/dev/null | tr -d ' \r\n')
+    [ -n "$sp" ] && [ "$tag" = "$sp" ] && return 0
+    cp "$FLOAT_DIR/splash_tree.txt" "$keep.tmp.$$" 2>/dev/null || return 0
+    # 限量 64KB，防长节点树把 /data 撑爆
+    sz=$(wc -c < "$keep.tmp.$$" 2>/dev/null | tr -d ' ')
+    case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+    [ "$sz" -gt 65536 ] && head -c 65536 "$keep.tmp.$$" > "$keep.tmp2.$$" 2>/dev/null && mv -f "$keep.tmp2.$$" "$keep.tmp.$$" 2>/dev/null
+    mv -f "$keep.tmp.$$" "$keep" 2>/dev/null && printf '%s\n' "${sp:-?}" > "$tagf" 2>/dev/null
     return 0
 }
 cmd_watchdog_check() {
     ensure_defaults
     a11y_autoblock_process
     a11y_selfheal
+    a11y_splash_snapshot
     a11y_scan_backoff
     if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
         echo '{"ok":true,"watchdog":"skipped-disabled"}'; return 0
@@ -1522,7 +1704,11 @@ cmd_status() {
     fi
     prev_avail=false; prev_available && prev_avail=true
     rolled_back=false; [ -f "$DATA/.rules_rolled_back" ] && rolled_back=true
-    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"a11y_health":"%s","boot_ready_sec":%s}\n' \
+    # v3.35：Top 榜里已被白名单覆盖的域名（每次都现读 custom_rules.txt，
+    # 不缓存；用户删掉白名单后下一轮刷新即恢复普通显示）
+    top_white=""
+    [ -n "$top" ] && top_white=$(printf '%s\n' "$top" | tr ',' '\n' | white_cover_list)
+    printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"a11y_health":"%s","a11y_speed_eff":%s,"boot_ready_sec":%s,"top_white":"%s"}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$(quic_dropped)" "$black" "$white" \
         "$(num_or "$rt_queries" 0)" "$(num_or "$rt_blocked" 0)" "$(num_or "$rt_allowed" 0)" "$(num_or "$rt_errors" 0)" \
@@ -1545,7 +1731,9 @@ cmd_status() {
         "$(num_or "$rt_cname_blocked" 0)" "$(num_or "$rt_doh_ip_blocked" 0)" \
         0 false \
         "$(bool_or "$cfg_a11y_clean" 0)" "$(a11y_running)" "$(num_or "$a11y_count" 0)" \
-        "$(case "$cfg_a11y_speed" in 0|1|2) echo "$cfg_a11y_speed" ;; *) echo 2 ;; esac)" "$(a11y_health)" "$(boot_ready_sec)"
+        "$(case "$cfg_a11y_speed" in 0|1|2) echo "$cfg_a11y_speed" ;; *) echo 2 ;; esac)" "$(a11y_health)" \
+        "$(a11y_speed_eff 2>/dev/null || echo -1)" "$(boot_ready_sec)" \
+        "$(json_escape "$top_white")"
 }
 launch_engine() {
     rm -f "$DATA/daemon.ready"
@@ -1720,6 +1908,81 @@ valid_domain() {
     [ "${#d}" -ge 3 ] && [ "${#d}" -le 253 ] || return 1
     echo "$d" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+\.?$'
 }
+
+# v3.35：Top 榜「已加白」判定 —— 与引擎 rules_match 同序同口径
+# （@@$important > 黑$important > @@ > 黑，逐级后缀匹配：
+#  白名单 example.com 覆盖 ad.example.com）。
+# 每次调用都实时读 custom_rules.txt，不从缓存取，所以用户把白名单
+# 删掉后下一轮刷新即恢复普通显示。stdin 进域名（一行一个，可带
+# "域名:次数"），stdout 出被白名单覆盖的域名，逗号分隔一行。
+white_cover_list() {
+    cr="$DATA/custom_rules.txt"
+    [ -f "$cr" ] || return 0
+    awk '
+        function norm(s,    imp, white) {
+            sub(/\r$/, "", s)
+            sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s)
+            if (s == "" || s ~ /^[#!]/) return ""
+            # hosts 行："0.0.0.0 ads.example.com" 取域名那一列
+            if (s ~ /^(0\.0\.0\.0|127\.0\.0\.1|::1?)[[:space:]]/) {
+                sub(/^[^[:space:]]+[[:space:]]+/, "", s)
+                sub(/[[:space:]].*$/, "", s)
+            } else {
+                sub(/[[:space:]].*$/, "", s)   # 行尾注释
+            }
+            imp = (s ~ /\$important([;,]|$)/) ? 1 : 0
+            sub(/\$[^[:space:]]*/, "", s)      # 去掉 $important/$badfilter 等修饰
+            white = 0
+            if (substr(s, 1, 2) == "@@") { white = 1; s = substr(s, 3) }
+            sub(/^\|\|?/, "", s)
+            sub(/\^.*$/, "", s)
+            sub(/\.$/, "", s)
+            s = tolower(s)
+            if (s !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\.?$/) return ""
+            if (white) return (imp ? "WI:" : "W:") s
+            return (imp ? "BI:" : "B:") s
+        }
+        FILENAME == ARGV[1] {
+            v = norm($0)
+            if (v == "") next
+            cp = index(v, ":"); k = substr(v, 1, cp - 1); d = substr(v, cp + 1)
+            if (k == "WI") wi[d] = 1
+            else if (k == "W") w[d] = 1
+            else if (k == "BI") bi[d] = 1
+            else b[d] = 1
+            found = 1
+            next
+        }
+        function suf(arr, d,    p) {
+            p = d
+            while (1) {
+                if (p in arr) return 1
+                i = index(p, ".")
+                if (!i) return 0
+                p = substr(p, i + 1)
+            }
+        }
+        {
+            d = tolower($0)
+            sub(/\r$/, "", d)
+            sub(/:.*$/, "", d)          # 允许 "域名:次数"
+            sub(/^\./, "", d); sub(/\.$/, "", d)
+            if (d == "" || d !~ /\./) next
+            if (suf(wi, d)) { hit[d] = 1; next }   # 白$important 最高
+            if (suf(bi, d)) next                   # 黑$important 压普通白
+            if (suf(w, d)) hit[d] = 1
+        }
+        END {
+            # 去重后按层数从多到少输出，父域排在子域后面，便于前端按需显示
+            for (d in hit) { n++; dd[n] = d }
+            for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
+                if (dd[j] < dd[i]) { t = dd[i]; dd[i] = dd[j]; dd[j] = t }
+            out = ""
+            for (i = 1; i <= n; i++) out = out (i > 1 ? "," : "") dd[i]
+            if (n) print out
+        }
+    ' "$cr" -
+}
 cmd_check_domain() {
     ensure_defaults
     dom=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
@@ -1822,37 +2085,74 @@ a11y_apps_has_browser() {
     done < "$_abf"
     echo false
 }
+# v3.35 安装校验：按 APK 内容指纹判断要不要装，不再只看 versionCode
+a11y_apk_sha() { # $1 apk 路径 → sha256；算不出来输出空
+    [ -f "$1" ] || return 1
+    command -v sha256sum >/dev/null 2>&1 || return 1
+    _sha=$(sha256sum "$1" 2>/dev/null | awk '{print $1}')
+    case "$_sha" in ''|*[!0-9a-fA-F]*) return 1 ;; esac
+    [ "${#_sha}" -eq 64 ] || return 1
+    printf '%s\n' "$_sha"
+}
+a11y_installed_path() { # 已装 base.apk 路径（分包安装取第一条=base）
+    command -v pm >/dev/null 2>&1 || return 1
+    _ip=$(pm path "$A11Y_PKG" 2>/dev/null | sed -n 's/^package://p' | head -n 1 | tr -d ' \r')
+    case "$_ip" in /*.apk) printf '%s\n' "$_ip" ;; *) return 1 ;; esac
+}
 a11y_install() {
     [ -f "$MODDIR/adclean.apk" ] || return 1
     command -v pm >/dev/null 2>&1 || return 1
-    # v3.24 真根因修复：旧版把「已装版本够新」的门槛写死成
-    # v3.18 的数字，之后小应用每次升版门槛没跟上，手机上
-    # 一直装着旧小应用（新版手势声明等更新从未装上，启动页
-    # 跳过手势被系统拒绝、广告播完才进应用）。现门槛读包内
-    # adclean.version（与包内小应用版本同步，出包时自动生成），
-    # 绝不再写死数字；读不到门槛就强制覆盖装，不猜。
     want=$(cat "$MODDIR/adclean.version" 2>/dev/null | tr -d ' \r\n')
     case "$want" in ''|*[!0-9]*) want=999999 ;; esac
-    vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
-        | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
-    case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
-    [ "$vc" -ge "$want" ] && return 0
+    want_sha=$(a11y_apk_sha "$MODDIR/adclean.apk")
+    got_sha=""; got_path=$(a11y_installed_path 2>/dev/null)
+    [ -n "$got_path" ] && got_sha=$(a11y_apk_sha "$got_path")
+    # v3.35 真机坑修复：v3.24~v3.34 只比 versionCode（相等就 return 0），
+    # 本机装着同版本号但内容不同的旧小应用时永远不会被覆盖（a11y_clicks
+    # 里还有旧动作名「关闭应用浮层」，包内已是「关闭弹窗广告」，却没换）。
+    # 现以模块内 adclean.apk 的 sha256 与已装 base.apk 的 sha256 比对：
+    # 一致=什么都不做（省一次覆盖装，不打断无障碍服务）；不一致=覆盖装。
+    # 取不到 sha（极老系统无 sha256sum / pm path 被限）才退回版本号比较。
+    if [ -z "$got_path" ]; then
+        : # 根本没装（pm path 空）：直接装，别走版本号兜底把自己挡掉
+    elif [ -n "$want_sha" ] && [ -n "$got_sha" ]; then
+        [ "$want_sha" = "$got_sha" ] && return 0
+    else
+        vc=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null \
+            | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
+        case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
+        [ "$vc" -ge "$want" ] && return 0
+    fi
     was_running=$(a11y_running)
-    _inst_ok=1
-    _inst_out=$(pm install -r --user 0 "$MODDIR/adclean.apk" 2>&1) || _inst_ok=0
-    if [ "$_inst_ok" != "1" ]; then
-        # v3.31 签名轮换兼容：旧版签名不同导致覆盖装失败时，
-        # 保留应用数据卸载重装（-k 保住名单/点击记录/位置记忆）
-        case "$_inst_out" in
+    _out=$(pm install -r --user 0 "$MODDIR/adclean.apk" 2>&1) && _ok=1 || _ok=0
+    # 模块包比已装版本旧（用户从新版回刷）时允许降级装，避免卡住不装
+    case "$_out" in
+        *VERSION_DOWNGRADE*|*downgrade*)
+            _out=$(pm install -r -d --user 0 "$MODDIR/adclean.apk" 2>&1) && _ok=1 || _ok=0 ;;
+    esac
+    if [ "$_ok" != "1" ]; then
+        # v3.31 签名轮换兼容：签名不同导致覆盖装失败时保留数据卸载重装
+        # （-k 保住名单/点击记录/位置记忆）
+        case "$_out" in
             *UPDATE_INCOMPATIBLE*|*update\ incompatible*|*"signatures do not match"*|*"签名"*)
                 pm uninstall -k --user 0 "$A11Y_PKG" >/dev/null 2>&1 || true
-                pm install --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1 || return 1 ;;
-            *) return 1 ;;
+                _out=$(pm install --user 0 "$MODDIR/adclean.apk" 2>&1) && _ok=1 || _ok=0 ;;
         esac
     fi
-    pm path "$A11Y_PKG" >/dev/null 2>&1 || return 1
-    # 升级后服务自动恢复：覆盖装会让已启用的无障碍服务停掉，
-    # 原本开着就关开一次重新拉起，不用用户手动折腾
+    if [ "$_ok" != "1" ]; then
+        # 安装失败留证据，诊断区能看到，不用连电脑抓 logcat
+        printf '%s\n' "$_out" > "$DATA/a11y_install.err" 2>/dev/null
+        elog "广告清理小应用安装失败：$(printf '%s' "$_out" | tr '\n' ' ' | cut -c1-160)"
+        return 1
+    fi
+    got_path=$(a11y_installed_path 2>/dev/null) && got_sha=$(a11y_apk_sha "$got_path")
+    if [ -n "$want_sha" ] && [ -n "$got_sha" ] && [ "$want_sha" != "$got_sha" ]; then
+        printf '装完指纹仍不一致：模块 %s / 已装 %s\n' "$want_sha" "$got_sha" > "$DATA/a11y_install.err" 2>/dev/null
+        elog "小应用装完指纹不一致（可能被系统拦了覆盖装），诊断可查"
+        return 1
+    fi
+    rm -f "$DATA/a11y_install.err" 2>/dev/null
+    # 覆盖装会让已启用的无障碍服务停掉，原本开着就关开一次重新拉起
     if [ "$was_running" = "true" ]; then
         a11y_disable; sleep 1; a11y_enable >/dev/null 2>&1 || true
     fi
@@ -1878,30 +2178,52 @@ a11y_health() { # ok|missing|stale|off
     alive=$(cat "$FLOAT_DIR/a11y_alive.txt" 2>/dev/null | tr -d ' \r\n')
     case "$alive" in ''|*[!0-9]*) echo ok; return ;; esac # 还没写过心跳不误判
     now_ms=$(( $(date +%s) * 1000 ))
-    if [ $((now_ms - alive)) -gt 420000 ]; then echo stale; else echo ok; fi
+    # v3.35 防误判：心跳是小应用主线程 Handler 每 2 分钟写一次，熄屏/深度
+    # 休眠时会被系统冻结，过期属正常（v3.34 夜里 05:10、06:26 各误报一次
+    # "假死"并关开无障碍）。阈值 7→10 分钟，且熄屏时不判假死。
+    if [ $((now_ms - alive)) -gt 600000 ]; then
+        [ "$(screen_on)" = "off" ] && { echo ok; return; }
+        echo stale; return
+    fi
+    echo ok
 }
-a11y_selfheal() { # v3.35 冷却：10 分钟最多自愈一次，连续失败 3 次停手只上报
-    health=$(a11y_health)
-    case "$health" in missing|stale) ;; *) rm -f "$DATA/.a11y_heal_state" 2>/dev/null; return 0 ;; esac
-    stamp="$DATA/.a11y_heal_state"; last=0; fails=0
-    if [ -f "$stamp" ]; then
-        read -r last fails < "$stamp" 2>/dev/null
-        case "$last" in ''|*[!0-9]*) last=0 ;; esac
-        case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
-    fi
-    now="${ML_NOW:-$(date +%s)}"; case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
-    if [ "$fails" -ge 3 ]; then
-        [ "$last" -gt 0 ] && [ $((now - last)) -lt 86400 ] && return 0
-        fails=0 # 停手一天后才再试，避免无障碍反复关开
-    fi
-    [ $((now - last)) -lt 600 ] && return 0
-    printf '%s %s\n' "$now" "$((fails + 1))" > "$stamp" 2>/dev/null
-    if [ "$health" = "missing" ]; then
-        elog "广告清理不在无障碍名单，自动重新启用（冷却 10 分钟，连续失败 $((fails + 1))/3）"
-        a11y_enable >/dev/null 2>&1
-    else
-        elog "广告清理心跳停了（假死），自动关开一次恢复（冷却 10 分钟，连续失败 $((fails + 1))/3）"
+a11y_selfheal() { # 看护调用（5 分钟一轮）：异常自动恢复，每小时最多关开一次防循环
+    hs=$(a11y_health)
+        case "$hs" in
+        ok|off) rm -f "$DATA/.a11y_stale_hits" "$DATA/.a11y_heal_fails" "$DATA/.a11y_heal_pause"; return 0 ;;
+        missing) elog "广告清理不在无障碍名单，自动重新启用"; a11y_enable >/dev/null 2>&1; return 0 ;;
+    esac
+    # v3.35：连续两轮（≥5 分钟）都判过期才动手。单轮抖动（小应用刚被
+    # 系统回收重建、GC 卡顿、刚熄屏）不再触发关开。
+    hits=$(cat "$DATA/.a11y_stale_hits" 2>/dev/null | tr -d ' \r\n')
+    case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
+    hits=$((hits + 1))
+    printf '%s\n' "$hits" > "$DATA/.a11y_stale_hits" 2>/dev/null
+    [ "$hits" -ge 2 ] || return 0
+    rm -f "$DATA/.a11y_stale_hits"
+    stamp="$DATA/.a11y_heal_ts"; last=$(cat "$stamp" 2>/dev/null | tr -d ' \r\n')
+    case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    now=$(date +%s)
+    # v3.35 熔断：连续 3 次自愈都救不回来（个别 ROM 会把无障碍服务彻底停掉、
+    # 或小应用被系统清理策略针对），就别再每小时内反复关开——那只会在
+    # 用户感知里变成"无障碍服务一遍遍重启"。停手 6 小时，只把状态写进
+    # 诊断，让用户自己去系统设置里手动开一次（真修好了计数会自动清零）。
+    fails=$(cat "$DATA/.a11y_heal_fails" 2>/dev/null | tr -d ' \r\n')
+    case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
+    pause="$DATA/.a11y_heal_pause"; pts=$(cat "$pause" 2>/dev/null | tr -d ' \r\n')
+    case "$pts" in ''|*[!0-9]*) pts=0 ;; esac
+    if [ "$pts" -gt 0 ] && [ $((now - pts)) -lt 21600 ]; then return 0; fi
+    if [ $((now - last)) -ge 3600 ]; then
+        printf '%s\n' "$now" > "$stamp" 2>/dev/null
+        elog "广告清理心跳停 10 分钟以上（屏幕亮着、连续两轮确认），自动关开一次恢复"
         a11y_disable; sleep 1; a11y_enable >/dev/null 2>&1
+        if [ "$fails" -ge 2 ]; then
+            printf '%s\n' "$now" > "$pause" 2>/dev/null
+            printf '0\n' > "$DATA/.a11y_heal_fails" 2>/dev/null
+            elog "连续 3 次自动恢复都无效，暂停自愈 6 小时（请到系统设置→无障碍手动关开一次「My Love 广告清理」）"
+        else
+            printf '%s\n' $((fails + 1)) > "$DATA/.a11y_heal_fails" 2>/dev/null
+        fi
     fi
     return 0
 }
@@ -2004,7 +2326,6 @@ a11y_autoblock_process() {
     while read -r ts what pkg; do
         case "$ts" in ''|*[!0-9]*) continue ;; esac
         [ "$ts" -le "$wm" ] && continue
-        # 尝试未生效记录不在白名单，自动判定不吃失败记录防污染黑名单
         case "$what" in 跳过|关闭广告卡|关闭弹窗广告|关闭网页弹窗|关闭应用浮层|不感兴趣) ;; *)
             [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue ;; esac
         case "$pkg" in *[!A-Za-z0-9_.]*|'')
@@ -2320,6 +2641,7 @@ skip_rules_install_file() { # src -> 校验后原子替换 DATA 与小应用目�
     src="$1"; sz=$(wc -c < "$src" 2>/dev/null | tr -d ' ')
     case "$sz" in ''|*[!0-9]*|0) return 1 ;; esac
     [ "$sz" -gt 524288 ] && return 2
+    head -c 4096 "$src" 2>/dev/null | grep -q 'mylove-skip-rules/1' || return 1 # 只支持自有格式
     head -c 4096 "$src" 2>/dev/null | grep -q 'matches' || return 1
     cnt=$(grep -o 'matches' "$src" 2>/dev/null | wc -l | tr -d ' ')
     case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
@@ -2496,13 +2818,32 @@ cmd_diag() {
                   print out }' "$leak_cr" -)
     fi
     [ -n "$diag_block_top" ] || diag_block_top=$(grep -E '^top=' "$DATA/runtime.state" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | cut -c1-600)
+    # v3.35：诊断里同样标出「已加白」（现读白名单，与首页 Top 同口径）
+    diag_block_top_white=""
+    [ -n "$diag_block_top" ] && diag_block_top_white=$(printf '%s\n' "$diag_block_top" | tr ',' '\n' | sed 's/:[0-9]*$//' | white_cover_list)
     if [ "$(cfg_bool log 0)" != "1" ]; then diag_leak=""; fi
+    # v3.35 速度双字段：config.conf 是用户选的配置值，Settings.Global 才是
+    # 小应用真正读到的（退避/手改/被拒写都会让两者不同，旧版只报配置值，
+    # 用户被"2"误导以为没降速）
+    diag_a11y_speed_eff=$(a11y_speed_eff 2>/dev/null)
+    case "$diag_a11y_speed_eff" in 0|1|2) ;; *) diag_a11y_speed_eff=-1 ;; esac
+    diag_a11y_fg=$(fg_pkg 2>/dev/null)
+    diag_a11y_scr=$(screen_on 2>/dev/null)
+    diag_a11y_apk_match=unknown
+    if command -v sha256sum >/dev/null 2>&1; then
+        _wsha=$(a11y_apk_sha "$MODDIR/adclean.apk" 2>/dev/null)
+        _ipath=$(a11y_installed_path 2>/dev/null)
+        _isha=""; [ -n "$_ipath" ] && _isha=$(a11y_apk_sha "$_ipath" 2>/dev/null)
+        if [ -n "$_wsha" ] && [ -n "$_isha" ]; then
+            if [ "$_wsha" = "$_isha" ]; then diag_a11y_apk_match=true; else diag_a11y_apk_match=false; fi
+        fi
+    fi
     diag_a11y_backoff=0
     if [ -f "$DATA/.a11y_backoff" ]; then
         bo_now=$(grep -E '^lvl=' "$DATA/.a11y_backoff" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \r')
         case "$bo_now" in ''|*[!0-9]*) ;; *) diag_a11y_backoff="$bo_now" ;; esac
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","leak_candidates":"%s"}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s"}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2522,10 +2863,16 @@ cmd_diag() {
         "$a11y_clean_now" "$a11y_speed_now" "$a11y_has_browser_now" \
         "$diag_browser_listed" "$(json_escape "$diag_browser_scan")" \
         "$diag_browser_tree_ok" "$diag_browser_windows_ok" \
-        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
         "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
         "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')" \
-        "$diag_a11y_backoff" "$a11y_speed_cfg" "$(json_escape "$skip_ver")" "$skip_hits" "$diag_block_top" "$diag_leak"
+        "$diag_a11y_backoff" "$a11y_speed_cfg" "$diag_a11y_speed_eff" "$(json_escape "$diag_a11y_fg")" \
+        "$diag_a11y_scr" "$diag_a11y_apk_match" \
+        "$(_hp=$(cat "$DATA/.a11y_heal_pause" 2>/dev/null | tr -d ' \r\n'); case "$_hp" in ''|*[!0-9]*) echo false ;; *) [ $(( $(date +%s) - _hp )) -lt 21600 ] && echo true || echo false ;; esac)" \
+        "$([ -f "$DATA/a11y_install.err" ] && echo true || echo false)" \
+        "$(json_escape "$skip_ver")" "$skip_hits" \
+        "$diag_block_top" "$(json_escape "$diag_block_top_white")" "$diag_leak" \
+        "$(cat "$DATA/splash_snapshot.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')"
 }
 
 cmd_upload_issue() {
@@ -2608,6 +2955,23 @@ cmd_add_source() { # b64(url)
         */manifest.json) type="manifest" ;;
         *) type="raw" ;;
     esac
+    # v3.35：未签名的 http 明文 raw 源默认拒绝。理由：清单源有 Ed25519
+    # 验签，篡改会被拒；raw 源没有任何签名，http 明文下中间人（公共
+    # WiFi、运营商劫持）可以整份替换内容，而 raw 里的 @@ 白名单能放行
+    # 任意域名、甚至把广告放出来。用户确实要用就得显式确认（WebUI 弹
+    # 一次确认框，带 confirm=1 再提交），并在 sync 时继续保留警告。
+    # 注意：只在"新加源"这一步拦，已有 sources.conf 里的老条目不动，
+    # 避免升级后用户原有配置突然失效。
+    if [ "$type" = "raw" ]; then
+        case "$url" in
+            http://*)
+                if [ "$2" != "confirm" ]; then
+                    echo '{"ok":false,"need_confirm":true,"error":"这是 http 明文且未签名的规则源，内容可能被中间人替换（其中的白名单可放行任意域名）。确定信任该地址再加。"}'
+                    return 1
+                fi
+                ;;
+        esac
+    fi
     # 可达与格式探测：只取前 64KB
     rm -f "$probe"
     case "$url" in
@@ -2661,7 +3025,7 @@ cmd_add_source() { # b64(url)
         raw) warn="规则列表(raw)源未签名、无签名校验，其白名单可放行任意域名，只添加可信源" ;;
     esac
     case "$url" in
-        http://*) warn="${warn:+$warn；}http 明文源可被中间人篡改，优先用 https" ;;
+        http://*) warn="${warn:+$warn；}http 明文源可被中间人篡改（已按你的确认添加），优先换 https" ;;
     esac
     printf '{"ok":true,"name":"%s","type":"%s","warning":"%s"}\n' \
         "$name" "$type" "$(json_escape "$warn")"
@@ -2868,9 +3232,21 @@ case "$1" in
     a11y-auto-unblock) cmd_a11y_auto_unblock "$2" ;;
     set-a11y-speed)
         case "$2" in 0|1|2)
-            ensure_defaults; cfg_set a11y_speed "$2"; rm -f "$DATA/.a11y_backoff"
-            command -v settings >/dev/null 2>&1 && settings put global mylove_a11y_speed "$2" >/dev/null 2>&1
-            echo '{"ok":true}' ;;
+            ensure_defaults; cfg_set a11y_speed "$2"
+            # 用户手动改速度=明确意图：清退避与冷却，不让看护再压回去
+            rm -f "$DATA/.a11y_backoff" "$DATA/.a11y_backoff_obs" "$DATA/.a11y_backoff_cool" "$DATA/a11y_install.err"
+            # v3.35 回读校验：写不进去（个别 ROM 限制 settings 写 global）
+            # 不再假装成功，直接告诉用户实际生效值是多少
+            if a11y_speed_write "$2"; then
+                echo '{"ok":true,"applied":'"$2"'}'
+            else
+                effv=$(a11y_speed_eff 2>/dev/null); case "$effv" in 0|1|2) ;; *) effv=-1 ;; esac
+                if [ "$effv" = "-1" ]; then
+                    echo '{"ok":true,"saved":true,"warning":"速度档已保存，但这台机器上读不到 Settings.Global（权限受限），实际生效速度未知"}'
+                else
+                    echo '{"ok":true,"saved":true,"warning":"速度档已保存，但系统拒绝写入运行时速度（实际仍是 '"$effv"' 档），重启模块后按配置生效"}'
+                fi
+            fi ;;
         *) echo '{"ok":false,"error":"速度档只能是 0/1/2"}'; exit 1 ;;
         esac
         ;;
@@ -3149,7 +3525,7 @@ case "$1" in
             *) printf '{"ok":true,"saved":true,"rev":"%s","warning":"已保存，但立即生效失败，重启引擎后生效"}\n' "$new_rev" ;;
         esac
         ;;
-    add-source) cmd_add_source "$2" ;;
+    add-source) cmd_add_source "$2" "$3" ;;
     rollback-rules) cmd_rollback_rules ;;
     get-sources)
         ensure_defaults
@@ -3167,8 +3543,16 @@ case "$1" in
         if [ $rc -ne 0 ]; then rm -f "$tmp"; echo '{"ok":false,"error":"内容过大（上限96KB）或解码失败"}'; exit 1; fi
         bad=$(grep -vE '^([[:space:]]*#.*|[[:space:]]*|[A-Za-z0-9_-]+\|https?://[^|[:space:]]+\|(manifest|manifest-light|raw|raw-full|full-extra))$' "$tmp" | grep -c .)
         if [ "$bad" != "0" ]; then rm -f "$tmp"; printf '{"ok":false,"error":"有 %s 行格式错误，未保存"}\n' "$bad"; exit 1; fi
+        # v3.35：手改来源列表这条路也认未签名 http：不拦（怕升级后用户
+        # 原有配置一保存就报错），但把数量报回去，界面直接提示。
+        n_http_raw=$(grep -E '^[[:space:]]*[A-Za-z0-9_-]+\|http://[^|[:space:]]+\|(raw|raw-full|full-extra)[[:space:]]*$' "$tmp" 2>/dev/null | grep -c .)
+        case "$n_http_raw" in ''|*[!0-9]*) n_http_raw=0 ;; esac
         mv -f "$tmp" "$DATA/sources.conf"
-        echo '{"ok":true}'
+        if [ "$n_http_raw" -gt 0 ]; then
+            printf '{"ok":true,"warning":"有 %s 个未签名的 http 明文源，内容可能被中间人替换，建议换 https"}\n' "$n_http_raw"
+        else
+            echo '{"ok":true}'
+        fi
         ;;
     *) echo '{"ok":false,"error":"unknown command"}'; exit 1 ;;
 esac

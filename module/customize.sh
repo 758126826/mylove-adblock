@@ -5,8 +5,12 @@
 
 ui_print " "
 ui_print "======================================"
-ui_print "       My Love 去广告 v3.35"
+ui_print "       My Love 去广告 v3.36"
 ui_print "======================================"
+ui_print "- 修复：浏览器扫描退避乱降清理速度（离开浏览器仍卡在快档）"
+ui_print "- 修复：小应用按 sha256 判定，同版本号但内容旧的也会覆盖安装"
+ui_print "- 新增：诊断区分「配置速度 / 实际生效速度」"
+ui_print "- 新增：拦截 Top 榜里仍在白名单的域名持久标记「已加白」"
 
 ARCH=$(uname -m 2>/dev/null)
 case "$ARCH" in
@@ -221,6 +225,17 @@ else
 fi
 # v1.5：清初始化快速路径标记与状态缓存，升级后首跑全量迁移检查
 rm -f "$DATA/.defaults_ok" "$DATA/.quic_cache" "$DATA/apps_cache.json" "$DATA/apps_cache.key"
+# v3.35 升级兼容：清掉旧版扫描退避残留并按用户配置纠正运行时速度。
+# 旧版（v3.34）在浏览器退出后仍会降档并长期卡在"快"，刷入新版前先把
+# 运行时状态拉回配置值，用户不用等重启也不用手动点速度档。
+rm -f "$DATA/.a11y_backoff" "$DATA/.a11y_backoff_obs" "$DATA/.a11y_backoff_cool" "$DATA/.a11y_stale_hits" 2>/dev/null
+a11y_cfg=$(grep -E '^a11y_speed=' "$DATA/config.conf" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d '\r ')
+case "$a11y_cfg" in 0|1|2) ;; *) a11y_cfg=2 ;; esac
+if command -v settings >/dev/null 2>&1; then
+    settings put global mylove_a11y_speed "$a11y_cfg" >/dev/null 2>&1 && \
+        ui_print "- 清理速度运行时值已按配置同步为 $a11y_cfg 档"
+fi
+rm -f "$DATA/a11y_install.err" 2>/dev/null
 # .prev/.bak 是回退上一版规则的备份（P1-11），升级绝不删除
 
 ui_print "✅ 安装完成，重启后默认自动启动引擎（默认轻量规则，WebUI 可切全量）"

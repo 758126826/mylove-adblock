@@ -1,7 +1,7 @@
 id=young_hosts
 name=My Love（去广告）
-version=v3.35
-versionCode=58
+version=v3.36
+versionCode=59
 author=Young
 description=My Love 去广告引擎：NFQUEUE 只拦截 DNS、轻量/全量双档规则、本地去重、自有服务器规则更新带签名校验、自定义黑白名单、全局/按应用范围、阻止 QUIC 与可选 DoT。模块更新走国内 CDN HTTPS（管理器内更新国内可达）。守护进程异常自动放行不断网。
 updateJson=https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/update.json
