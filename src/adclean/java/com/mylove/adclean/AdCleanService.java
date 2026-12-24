@@ -114,6 +114,12 @@ public class AdCleanService extends AccessibilityService {
     // v3.45 视觉识别（只名单应用开屏 fallbackGate 内触发）：
     // 截图找右上深色胶囊中心，找不到退回坐标点位带。
     // 每轮前台最多截 2 次，只在开屏瞬间，不常驻识别。
+    // v3.46 视觉学习：每应用成功跳过累计 5 次后停截图，
+    // 只走已修正坐标/节点；名单里关掉再打开重置学习
+    private java.util.Map<String, int[]> splashLearn = null; // pkg->{x,y,ok,done}
+    private java.util.Set<String> prevTargets = null;
+    private java.util.Set<String> pendingLearnReset =
+            new java.util.HashSet<>();
     private int visualTryCount = 0;
     private long visualTryFgMs = -1;
     private int[] visualPoint = null; // {x%, y%}
@@ -206,10 +212,22 @@ public class AdCleanService extends AccessibilityService {
             if (f.exists()) {
                 if (f.lastModified() != customTargetsMtime) {
                     customTargetsMtime = f.lastModified();
+                    java.util.Set<String> old = customTargets;
                     customTargets = new HashSet<>();
                     for (String line : readFile("a11y_apps.txt").split("\n")) {
                         line = line.trim();
                         if (!line.isEmpty()) customTargets.add(line);
+                    }
+                    // v3.46 开关重置：名单里关掉记待重置，
+                    // 再打开时清学习状态，下次开屏重新视觉验证
+                    if (old != null) {
+                        for (String q : old)
+                            if (!customTargets.contains(q))
+                                pendingLearnReset.add(q);
+                        for (String q : customTargets)
+                            if (!old.contains(q)
+                                    && pendingLearnReset.remove(q))
+                                resetSplashLearn(q);
                     }
                 }
                 if (customTargets != null) return customTargets;
@@ -824,7 +842,7 @@ public class AdCleanService extends AccessibilityService {
         StringBuilder pos = new StringBuilder();
         for (String cond : m.split("&")) {
             String c = cond.trim();
-            if (c.startsWith("!")) continue;
+            if (c.startsWith("!") || c.contains("!=")) continue;
             if (pos.length() > 0) pos.append('&');
             pos.append(c);
         }
@@ -877,7 +895,7 @@ public class AdCleanService extends AccessibilityService {
     private static final Pattern RULE_STR_RE = Pattern.compile(
         "\"((?:\\\\.|[^\"\\\\])*)\"");
     private static final Pattern RULE_COND_RE = Pattern.compile(
-        "^(text|desc|id|bounds)(\\*=|\\^=|\\$=|=)(.+)$");
+        "^(text|desc|id|bounds)(\\*=|\\^=|\\$=|!=|=)(.+)$");
     private java.util.List<SkipRule> skipRulesCache = null;
     private String skipRulesCacheKey = "";
     private String skipRulesVersion = "builtin";
@@ -964,9 +982,8 @@ public class AdCleanService extends AccessibilityService {
                     }
                     continue;
                 }
-                Matcher om = RULE_OBJ_RE.matcher(json);
-                while (om.find() && out.size() < 2000) {
-                    String obj = om.group();
+                for (String obj : extractRuleObjects(json)) {
+                    if (out.size() >= 2000) break;
                     String pkg = "*";
                     Matcher pm = RULE_PKG_RE.matcher(obj);
                     if (pm.find()) pkg = pm.group(1);
@@ -1017,9 +1034,8 @@ public class AdCleanService extends AccessibilityService {
             // 不再只存不用
             for (String json : jsons) {
                 if (json.isEmpty() || !json.contains("\"popup_rules\"")) continue;
-                Matcher om2 = Pattern.compile("\\{[^{}]*\\}").matcher(json);
-                while (om2.find() && out.size() < 2000) {
-                    String obj = om2.group();
+                for (String obj : extractRuleObjects(json)) {
+                    if (out.size() >= 2000) break;
                     if (obj.contains("\"matches\"") || obj.contains("\"keywords\"")) continue;
                     String pkg = "*";
                     Matcher pm2 = RULE_PKG_RE.matcher(obj);
@@ -1065,11 +1081,44 @@ public class AdCleanService extends AccessibilityService {
         skipRulesCache = out;
         return out;
     }
+    // v3.46 matches 口子：旧正则 \\{[^{}]*...\\} 遇嵌套对象/
+    // 字符串内花括号整条规则静默漏解析。改花括号配平扫描
+    // （跳过字符串内括号），收集含 matches/keywords 或
+    // popup id/text 的对象，父对象与子对象重复靠 seenRule 去重
+    static java.util.List<String> extractRuleObjects(String json) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.util.ArrayDeque<Integer> st = new java.util.ArrayDeque<>();
+        boolean inq = false, esc = false;
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (inq) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') inq = false;
+                continue;
+            }
+            if (c == '"') inq = true;
+            else if (c == '{') st.push(i);
+            else if (c == '}' && !st.isEmpty()) {
+                int a = st.pop();
+                if (i - a > 8192) continue;
+                String obj = json.substring(a, i + 1);
+                if (obj.contains("\"matches\"")
+                        || obj.contains("\"keywords\"")
+                        || obj.contains("\"popup_rules\"")
+                        || (obj.contains("\"id\"")
+                            && obj.contains("\"text\"")))
+                    out.add(obj);
+            }
+        }
+        return out;
+    }
     private boolean condMatch(String actual, String op, String want) {
         actual = normRule(actual); want = normRule(want);
         if ("*=".equals(op)) return actual.contains(want);
         if ("^=".equals(op)) return actual.startsWith(want);
         if ("$=".equals(op)) return actual.endsWith(want);
+        if ("!=".equals(op)) return !actual.equals(want);
         return actual.equals(want);
     }
     private boolean ruleMatchesNode(SkipRule sr, String pkg, String text,
@@ -1639,7 +1688,8 @@ public class AdCleanService extends AccessibilityService {
                             appendFbLog("skipNode", splashFallbackCount,
                                     sr.centerX(), sr.centerY(), rootRect);
                             verifyFallback(pkg, lastWindowMs,
-                                    "skipNode", splashFallbackCount, -1, -1);
+                                    "skipNode", splashFallbackCount,
+                                    pctX(sr, rootRect), pctY(sr, rootRect));
                             scheduleRescans(pkg, 300, 800);
                             return;
                         }
@@ -1686,7 +1736,8 @@ public class AdCleanService extends AccessibilityService {
                         appendFbLog("cornerNode", splashFallbackCount,
                                 cr.centerX(), cr.centerY(), rootRect);
                         verifyFallback(pkg, lastWindowMs,
-                                "cornerNode", splashFallbackCount, -1, -1);
+                                "cornerNode", splashFallbackCount,
+                                pctX(cr, rootRect), pctY(cr, rootRect));
                         scheduleRescans(pkg, 300, 800);
                         return;
                     }
@@ -1727,6 +1778,7 @@ public class AdCleanService extends AccessibilityService {
                     }
                 }
                 if (visualPoint == null && splashFallbackCount == 0
+                        && !splashLearnDone(pkg)
                         && Build.VERSION.SDK_INT >= 30) {
                     if (visualTryFgMs != foregroundSinceMs) {
                         visualTryFgMs = foregroundSinceMs;
@@ -1740,6 +1792,10 @@ public class AdCleanService extends AccessibilityService {
                         return;
                     }
                 }
+                // v3.46 gate 证据：无广告/角落证据且视觉没找到
+                // 胶囊时不坐标盲点（只靠画像强不算证据）
+                if (!adEvidence && !cornerEvidence
+                        && visualPoint == null) return;
                 int[][] pts = {{92, 8}, {90, 7}, {94, 9}, {88, 8},
                         {96, 7}, {91, 11}, {93, 13}, {87, 11},
                         {95, 14}, {89, 15}, {92, 6}, {90, 10},
@@ -2447,11 +2503,13 @@ public class AdCleanService extends AccessibilityService {
         int gw = (x1 - x0) / step, gh = (y1 - y0) / step;
         if (gw < 8 || gh < 4) return null;
         boolean[][] dark = new boolean[gh][gw];
+        boolean[][] light = new boolean[gh][gw];
         for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
             int px = bmp.getPixel(x0 + gx * step, y0 + gy * step);
             int r = (px >> 16) & 0xff, g = (px >> 8) & 0xff, b = px & 0xff;
             int lum = (r * 3 + g * 6 + b) / 10;
             dark[gy][gx] = lum < 95;
+            light[gy][gx] = lum > 170;
         }
         boolean[][] seen = new boolean[gh][gw];
         int[] best = null; int bestArea = 0;
@@ -2476,9 +2534,18 @@ public class AdCleanService extends AccessibilityService {
             int bw = (maxX - minX + 1) * step, bh = (maxY - minY + 1) * step;
             double density = (double) area
                 / ((maxX - minX + 1) * (maxY - minY + 1));
+            // v3.46 视觉文字验证：胶囊内须有白色文字亮点
+            // （跳过/倒计时笔画），纯深色块不认，防误点图片
+            int lightIn = 0;
+            for (int yy = minY; yy <= maxY; yy++)
+                for (int xx = minX; xx <= maxX; xx++)
+                    if (light[yy][xx]) lightIn++;
+            double lightRatio = (double) lightIn
+                / ((maxX - minX + 1) * (maxY - minY + 1));
             if (bw >= w * 6 / 100 && bw <= w * 28 / 100
                     && bh >= h / 100 && bh <= h * 6 / 100
                     && bw > bh * 2 && density > 0.55
+                    && lightRatio > 0.02 && lightRatio < 0.5
                     && area > bestArea) {
                 bestArea = area;
                 best = new int[]{
@@ -2503,8 +2570,9 @@ public class AdCleanService extends AccessibilityService {
                     // v3.41 已跳过：本轮启动页兜底立即停，
                     // 防广告消失后继续点首页右上角误开频道等
                     markSplashDone(pkg);
-                    if (xp > 0 && yp > 0)
-                        saveSplashPoint(pkg, xp, yp);
+                    // v3.46 验证成功：坐标/节点位置与记忆不一致
+                    // 就修正为本次点中位置，累计 5 次停视觉
+                    saveSplashPoint(pkg, xp, yp);
                     recordClick("跳过", pkg);
                 } else {
                     Log.i(TAG, "兜底点后窗口未换，不记记录，换下一点位");
@@ -2538,36 +2606,59 @@ public class AdCleanService extends AccessibilityService {
         out.addAll(near); out.addAll(rest);
         return out.toArray(new int[0][]);
     }
-    private int[] splashPointMemory(String pkg) {
+    private int pctX(Rect r, Rect root) {
+        return root.width() > 0
+            ? (r.centerX() - root.left) * 100 / root.width() : -1;
+    }
+    private int pctY(Rect r, Rect root) {
+        return root.height() > 0
+            ? (r.centerY() - root.top) * 100 / root.height() : -1;
+    }
+    // v3.46 学习状态存 splash_points.txt：pkg x y ok done
+    // （旧三字段格式兼容，ok/done 缺省 0）
+    private void loadSplashLearn() {
+        if (splashLearn != null) return;
+        splashLearn = new java.util.HashMap<>();
+        splashPointMem = new java.util.HashMap<>();
         try {
-            if (splashPointMem == null) {
-                splashPointMem = new java.util.HashMap<>();
-                String txt = readFile("splash_points.txt");
-                for (String line : txt.split("\n")) {
-                    String[] f = line.trim().split(" ");
-                    if (f.length == 3) {
-                        int x = Integer.parseInt(f[1]);
-                        int y = Integer.parseInt(f[2]);
-                        if (x >= 80 && x <= 99 && y >= 2 && y <= 25)
-                            splashPointMem.put(f[0], new int[]{x, y});
+            for (String line : readFile("splash_points.txt").split("\n")) {
+                String[] f = line.trim().split(" ");
+                if (f.length >= 3) {
+                    int x = Integer.parseInt(f[1]);
+                    int y = Integer.parseInt(f[2]);
+                    int ok = f.length >= 4 ? Integer.parseInt(f[3]) : 0;
+                    int done = f.length >= 5 ? Integer.parseInt(f[4]) : 0;
+                    if (x >= 80 && x <= 99 && y >= 2 && y <= 25) {
+                        splashLearn.put(f[0],
+                            new int[]{x, y, ok, done});
+                        splashPointMem.put(f[0], new int[]{x, y});
                     }
                 }
             }
-            return splashPointMem.get(pkg);
-        } catch (Throwable t) { return null; }
+        } catch (Throwable t) { }
     }
-    private void saveSplashPoint(String pkg, int xp, int yp) {
+    private boolean splashLearnDone(String pkg) {
+        loadSplashLearn();
+        int[] v = splashLearn.get(pkg);
+        return v != null && v[3] == 1;
+    }
+    private void resetSplashLearn(String pkg) {
+        loadSplashLearn();
+        splashLearn.remove(pkg);
+        if (splashPointMem != null) splashPointMem.remove(pkg);
+        visualPoint = null;
+        writeSplashLearn();
+        Log.i(TAG, "名单关开重置视觉学习：" + pkg);
+    }
+    private void writeSplashLearn() {
         try {
-            if (splashPointMem == null) splashPointMemory(pkg);
-            if (splashPointMem == null)
-                splashPointMem = new java.util.HashMap<>();
-            splashPointMem.put(pkg, new int[]{xp, yp});
             StringBuilder sb = new StringBuilder();
             for (java.util.Map.Entry<String, int[]> e
-                    : splashPointMem.entrySet()) {
-                sb.append(e.getKey()).append(' ')
-                  .append(e.getValue()[0]).append(' ')
-                  .append(e.getValue()[1]).append('\n');
+                    : splashLearn.entrySet()) {
+                int[] v = e.getValue();
+                sb.append(e.getKey()).append(' ').append(v[0])
+                  .append(' ').append(v[1]).append(' ').append(v[2])
+                  .append(' ').append(v[3]).append('\n');
                 if (sb.length() > 8192) break;
             }
             FileOutputStream o = new FileOutputStream(
@@ -2575,6 +2666,26 @@ public class AdCleanService extends AccessibilityService {
             o.write(sb.toString().getBytes("UTF-8"));
             o.close();
         } catch (Throwable ignored) { }
+    }
+    private int[] splashPointMemory(String pkg) {
+        loadSplashLearn();
+        return splashPointMem == null ? null : splashPointMem.get(pkg);
+    }
+    private void saveSplashPoint(String pkg, int xp, int yp) {
+        loadSplashLearn();
+        int[] v = splashLearn.get(pkg);
+        if (v == null) v = new int[]{0, 0, 0, 0};
+        if (xp >= 80 && xp <= 99 && yp >= 2 && yp <= 25) {
+            // 位置不一致修正为本次验证点中的位置
+            v[0] = xp; v[1] = yp;
+            splashPointMem.put(pkg, new int[]{xp, yp});
+        }
+        if (v[2] < 5) v[2]++;
+        if (v[2] >= 5) v[3] = 1; // 5 次成功取消视觉验证
+        if (v[0] > 0) {
+            splashLearn.put(pkg, v);
+            writeSplashLearn();
+        }
     }
     // 兜底点位流水追加 splash_tree.txt（只记点位/坐标/结果，
     // 无页面内容）；maybeDumpTree 覆盖写新帧时流水随之刷新

@@ -31,7 +31,7 @@ SYNC_TMP=""; ADD_TMP1=""; ADD_TMP2=""
 # v3.44 诊断/上传截断口径统一：日志查看与 truncated 标记同为
 # LOG_TAIL；点击记录诊断 full 与 get-a11y-clicks 同为 CLICK_TAIL
 #（diag-part 小包受桥上限单独更小，见 cmd_diag_part）
-LOG_TAIL=8192; CLICK_TAIL=32768
+LOG_TAIL=16384; CLICK_TAIL=16384
 mkdir -p "$DATA" 2>/dev/null
 
 # ---------- 并发锁（v1.3 修复真机根因） ----------
@@ -2861,10 +2861,11 @@ skip_rules_validate() { # v3.38 $1 候选规则文件；0=合规。不合规时�
         fi
     fi
     [ "$_sv_cnt" -gt 2000 ] && { SKIP_RULES_ERR="规则条数 ${_sv_cnt} 超过 2000 上限"; return 2; }
-    _sv_tot=$(grep -oE '"(matches|keywords)"' "$_sv_src" 2>/dev/null | wc -l | tr -d ' ')
-    [ "$_sv_tot" = "$_sv_cnt" ] || { SKIP_RULES_ERR="有规则缺 matches 数组或写坏了（matches 出现 ${_sv_tot} 次，数组 ${_sv_cnt} 个）"; return 1; }
-    _sv_arr=$(tr -d '\n' < "$_sv_src" 2>/dev/null | grep -oE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[[^]]*\]' | wc -l | tr -d ' ')
-    [ "$_sv_arr" = "$_sv_cnt" ] || { SKIP_RULES_ERR="matches 数组写坏了（应为单层字符串数组，每个数组占一行内）"; return 1; }
+    # v3.46 matches 口子：只数带冒号数组的键，字符串里出现
+    # matches 字样不误拒；数组内含 ] 的字符串靠括号配平+
+    # 引擎真 JSON 复核，不再用 [^]]* 粗 grep 误杀/漏检
+    _sv_tot=$(grep -oE '"(matches|keywords)"[[:space:]]*:' "$_sv_src" 2>/dev/null | wc -l | tr -d ' ')
+    [ "$_sv_tot" = "$_sv_cnt" ] || { SKIP_RULES_ERR="有规则缺 matches 数组或写坏了（键 ${_sv_tot} 个，数组 ${_sv_cnt} 个）"; return 1; }
     tr -d '\n' < "$_sv_src" 2>/dev/null | grep -qE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]' && { SKIP_RULES_ERR='有规则 matches/keywords 是空数组'; return 1; }
     [ "$_sv_top" = "[" ] && tr -d ' \t\r\n' < "$_sv_src" 2>/dev/null | grep -qx '\[\]' && { SKIP_RULES_ERR='顶层 keywords 数组为空'; return 1; }
     _sv_ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][0-9]*\)\..*/\1/p' "$_sv_src" 2>/dev/null | head -n 1)
