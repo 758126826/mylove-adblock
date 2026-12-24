@@ -96,6 +96,9 @@ case "$ML_VER" in ''|*[!0-9.]*) echo "错误：module.prop version 异常：$ML_
 "$ZIG" cc -target aarch64-linux-musl -static -O2 -s -Wall -Wextra \
     -DML_VERSION="\"$ML_VER\"" -o module/young_hosts src/engine.c
 chmod 755 module/young_hosts
+# v3.56 版本联动出包门禁：引擎二进制内必须含当前版本号，
+# 防 module.prop 已升、引擎仍旧版就出包（真机热升级不一致根因之一）
+grep -a -q "$ML_VER" module/young_hosts || { echo "错误：引擎二进制版本与 module.prop $ML_VER 不一致，拒绝出包" >&2; exit 1; }
 
 # 种子规则：只用仓库内 data/seed_source.txt，克隆仓库即可独立构建
 src_count="$(grep -vc -e '^#' -e '^$' data/seed_source.txt)"

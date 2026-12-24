@@ -97,7 +97,17 @@ input[type=range]{width:100%;accent-color:var(--pink)}
 @keyframes enter{from{opacity:.55}to{opacity:1}}
 html.style-switching *,html.style-switching *:before,html.style-switching *:after{transition:none!important;animation-play-state:paused!important}
 html.is-scrolling body::before,html.is-scrolling body::after,html.is-scrolling .hero:after,html.is-scrolling .choices .choice:before{animation-play-state:paused!important}
-.response-pick{margin-top:8px}.response-pick .pickbtn{border-radius:99px;max-width:100%}.response-pick .pickmenu{left:0;right:auto;min-width:min(340px,86vw)}
+/* v3.60 广告拦截胶囊展开文字重合修复：展开菜单改为文档流内
+   展开（把下方内容往下推），不再绝对定位浮层压住下文；
+   选项文字行高/换行明确，标题与说明、选项之间不重叠。 */
+.response-pick{margin-top:8px}.response-pick .pickbtn{border-radius:99px;max-width:100%}
+.response-pick .pickmenu{left:0;right:auto;min-width:min(340px,86vw)}
+.response-pick .pickmenu.open{position:static;width:100%;min-width:0;max-height:none!important;overflow:visible;margin-top:8px}
+.response-pick .pickopt{align-items:flex-start;line-height:1.5;white-space:normal}
+.response-pick .pickopt>span:first-child{flex:1;min-width:0}
+.response-pick .pickopt b{display:block;line-height:1.45}
+.response-pick .pickopt small{line-height:1.55;margin-top:3px;overflow-wrap:anywhere}
+.response-pick .pickopt .tick{margin-top:2px}
 button{border:0;cursor:pointer;font:inherit;font-weight:700;color:var(--text)}
 button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 /* v2.5 全按钮三态：默认同组同色、按下变色、完成恢复。
@@ -1182,25 +1192,37 @@ html.is-scrolling[data-style="titan"] .metric::before,html[data-page-hidden="1"]
 :root[data-style="titan"][data-theme="dark"] .hero,:root[data-style="titan"][data-theme="dark"] .card,
 :root[data-style="titan"][data-theme="dark"] .choice{color:#f4f7fa}
 
-/* v3.53 Young真机：钛银按键去白留白凸起；整体降流动；
-   大卡片取消斜向光影层，保留静态金属材质。 */
+/* v3.54 Young真机：新按键效果极丑，恢复v3.52原样，只去掉白边；
+   整体降流动与大卡片取消斜向光影保留。 */
 :root[data-style="titan"] .card::before,:root[data-style="titan"] .card::after,
 :root[data-style="titan"] .hero::before,:root[data-style="titan"] .hero::after{content:none!important;animation:none!important}
 :root[data-style="titan"] .metric::before,:root[data-style="titan"] .choice::before{animation-duration:18s!important}
-:root[data-style="titan"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link),
-:root[data-style="titan"] .pickbtn{
- background:linear-gradient(180deg,rgba(255,255,255,.34),transparent 42%,rgba(18,26,38,.34) 100%),linear-gradient(100deg,#394454,#8b97a7 12%,#aeb9c8 24%,#9a8a72 36%,#a67c74 48%,#7f86a8 60%,#6f8f88 72%,#8b7fa3 84%,#5f6d82 100%)!important;
- background-size:180% 100%!important;color:#fff!important;
- border:1px solid rgba(28,36,48,.72)!important;border-radius:14px;
- box-shadow:inset 0 2px 3px rgba(255,255,255,.72),inset 0 -5px 8px rgba(18,26,38,.58),inset 3px 0 6px rgba(255,255,255,.34),inset -3px 0 6px rgba(18,26,38,.42),0 5px 0 rgba(28,36,48,.58),0 12px 20px -9px rgba(18,26,38,.78)!important;
- transform:translateY(0);animation:mlBtn128 42s ease-in-out infinite alternate!important}
-:root[data-style="titan"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link):active,
-:root[data-style="titan"] .pickbtn:active{transform:translateY(3px);
- box-shadow:inset 0 1px 0 rgba(255,255,255,.8),inset 0 3px 7px rgba(18,26,38,.62),0 1px 0 rgba(28,36,48,.62),0 4px 9px -6px rgba(18,26,38,.72)!important}
-:root[data-style="titan"] .metric,:root[data-style="titan"] .choice{
- background:linear-gradient(180deg,rgba(255,255,255,.30),transparent 40%,rgba(18,26,38,.30) 100%),linear-gradient(145deg,#aeb9c8,#7d8a9c 34%,#465364 68%,#8b97a7)!important;
- border:1px solid rgba(255,255,255,.72)!important;
- box-shadow:inset 0 2px 3px rgba(255,255,255,.68),inset 0 -8px 14px rgba(18,26,38,.52),inset 4px 0 9px rgba(255,255,255,.28),inset -4px 0 9px rgba(18,26,38,.38),0 6px 0 rgba(28,36,48,.42),0 16px 26px -14px rgba(18,26,38,.72)!important}
+:root[data-style="titan"] .actions button,:root[data-style="titan"] .btns button,:root[data-style="titan"] .pickbtn{border-color:transparent;box-shadow:inset 0 -16px 22px -14px rgba(18,26,38,.9),0 16px 26px -14px rgba(35,42,54,.78)}
+:root[data-style="titan"] .choice{border-color:transparent;box-shadow:inset 0 -34px 42px -26px rgba(18,26,38,.92),inset 22px 0 32px -24px rgba(255,255,255,.86),inset -22px 0 32px -24px rgba(18,26,38,.72),0 24px 40px -24px rgba(35,42,54,.74)}
+
+/* v3.56 大界面64色复刻效果图：64个相邻色标沿预览锚点平滑插值，
+   左侧灰银少色、向右鎏金/玫瑰/钛蓝紫/青灰渐多；禁止高饱和跳色
+   与压缩色标形成彩虹竖条纹。背景不变，按键不变，大卡无斜向光影。 */
+:root[data-style="titan"] .hero,:root[data-style="titan"] .card{background:radial-gradient(72% 90% at 86% 18%,rgba(154,164,214,.20),transparent 72%),radial-gradient(68% 88% at 64% 88%,rgba(205,164,166,.18),transparent 74%),radial-gradient(60% 80% at 34% 16%,rgba(214,178,106,.14),transparent 72%),linear-gradient(90deg,#e8ebef 0.00%,#e7eaee 1.59%,#e5e9ee 3.17%,#e4e8ed 4.76%,#e2e7ec 6.35%,#e1e6ec 7.94%,#dfe5eb 9.52%,#dee4ea 11.11%,#dee3e8 12.70%,#dfe2e4 14.29%,#e0e1df 15.87%,#e1e0db 17.46%,#e2dfd7 19.05%,#e3dfd2 20.63%,#e5dece 22.22%,#e6ddca 23.81%,#e6dccb 25.40%,#e6dacd 26.98%,#e7d9cf 28.57%,#e7d7d1 30.16%,#e7d6d3 31.75%,#e8d4d5 33.33%,#e8d3d7 34.92%,#e7d2d9 36.51%,#e5d2db 38.10%,#e3d2dd 39.68%,#e1d2df 41.27%,#dfd2e1 42.86%,#ddd2e3 44.44%,#dbd2e5 46.03%,#d9d2e7 47.62%,#d6d3e8 49.21%,#d5d3e8 50.79%,#d3d4e8 52.38%,#d1d5e8 53.97%,#cfd6e8 55.56%,#cdd7e8 57.14%,#cbd7e8 58.73%,#c9d8e8 60.32%,#cadae6 61.90%,#cbdbe5 63.49%,#ccdde3 65.08%,#ccdfe1 66.67%,#cde0e0 68.25%,#cee2de 69.84%,#cfe3dd 71.43%,#d1e4da 73.02%,#d4e3d6 74.60%,#d8e2d2 76.19%,#dbe2cf 77.78%,#dee1cb 79.37%,#e2e0c7 80.95%,#e5e0c3 82.54%,#e8dfc0 84.13%,#e7dac4 85.71%,#e6d6c8 87.30%,#e4d2cc 88.89%,#e3cdd0 90.48%,#e2c9d4 92.06%,#ddcad8 93.65%,#d8cbdc 95.24%,#d3cde0 96.83%,#cecee4 98.41%,#c9cfe8 100.00%)}
+/* v3.57 Young真机：四卡片光影去除，光影结束界面下坠。choice/metric/
+   netopt/radio/adv伪元素全关且不占布局；will-change/transform动画
+   一并取消，滚动暂停切换不再引起合成层重排下坠。背景按键不变。 */
+:root[data-style="titan"] .choice::before,:root[data-style="titan"] .choice::after,
+:root[data-style="titan"] .metric::before,:root[data-style="titan"] .metric::after,
+:root[data-style="titan"] .netopt::before,:root[data-style="titan"] .netopt::after,
+:root[data-style="titan"] .radio-card::before,:root[data-style="titan"] .radio-card::after,
+:root[data-style="titan"] details.adv::before,:root[data-style="titan"] details.adv::after{content:none!important;animation:none!important;will-change:auto!important}
+
+/* v3.61 广告拦截胶囊展开文字重合根治：末尾强规则压过各主题，
+   菜单文档流内整宽展开，选项高度由内容撑开，标题/说明各占一行
+   正常行高不重叠；只作用 response 胶囊，不动四卡/背景/按键。 */
+.pickwrap.response-pick{width:100%;min-width:0;box-sizing:border-box}
+.pickwrap.response-pick .pickmenu.open{background:var(--card)!important;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);position:static!important;display:block!important;width:100%!important;max-width:100%!important;height:auto!important;max-height:none!important;overflow:visible!important;transform:none!important;box-sizing:border-box;margin-top:8px}
+.pickwrap.response-pick .pickopt{display:flex!important;align-items:flex-start!important;width:100%;height:auto!important;min-height:0!important;max-height:none!important;white-space:normal!important;box-sizing:border-box;line-height:1.45}
+.pickwrap.response-pick .pickopt>span:first-child{display:block;flex:1 1 auto;min-width:0}
+.pickwrap.response-pick .pickopt b{display:block;position:static!important;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+.pickwrap.response-pick .pickopt small{display:block;position:static!important;line-height:1.45;margin-top:2px;white-space:normal;overflow-wrap:anywhere}
+.pickwrap.response-pick .pickopt .tick{flex:0 0 auto;position:static!important;line-height:1.4}
 </style>
 </head>
 <body>
@@ -1890,7 +1912,9 @@ function log(m){
 async function copyText(text){
   try {
     if (navigator.clipboard && navigator.clipboard.writeText){
-      await navigator.clipboard.writeText(text);
+      // v3.54 复制诊断慢修复：剪贴板久等不卡住，800ms 超时落兜底
+      await Promise.race([navigator.clipboard.writeText(text),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("clipboard timeout")), 800))]);
       return true;
     }
   } catch(e){ /* 落到 execCommand 兜底 */ }
@@ -3169,9 +3193,11 @@ function toggleMenu(btnId, menuId){
   closeMenus();
   if (willOpen){
     menu.classList.add("open");
-    /* v3.4 菜单向上翻转；v3.19 上下都不够时选空间大的一侧并
-       把菜单高度压到可用空间内滚动，选项不再被裁/被导航压 */
-    try{
+    /* v3.60 广告拦截胶囊是文档流内展开，不做向上翻转/限高/
+       scrollIntoView，避免展开时页面跳动与文字重合。 */
+    if (menuId === "#responseMenu"){
+      menu.classList.remove("up"); menu.style.maxHeight = "";
+    } else try{
       const r = $(btnId).getBoundingClientRect();
       const below = window.innerHeight - r.bottom - 16;
       const above = r.top - 16;
@@ -4651,8 +4677,8 @@ async function loadDiag(force){
 }
 async function loadDiagInner(){
   const view = $("#diagView");
-  const _oldDiag = window.__diagText || "";
-  view.textContent = (_oldDiag ? _oldDiag + "\n\n" : "") + "正在刷新诊断…已有数据先显示，新数据分段到达即更新。";
+  // v3.60 刷新时不再把整份旧诊断顶在前面，只显示最新结果
+  view.textContent = "正在刷新诊断…";
   const lines = [];
   const hasKsu = typeof ksu !== "undefined";
   lines.push("桥 ksu: " + (hasKsu ? "有" : "无（预览模式）"));
@@ -4695,112 +4721,134 @@ async function loadDiagInner(){
       }).catch(() => {}).finally(() => { _diagDone++; _renderPartial(); })));
     try { renderDiagInsights(d); } catch(e){}
     window.__diagObject = d;
-    if (d.diag_fields) lines.push("诊断字段清单: " + d.diag_fields);
-    if (d.status_ms !== undefined) lines.push("状态读取耗时: " + d.status_ms + "ms（快段 " + (d.status_fast_ms || 0) + "ms）");
-    if (d.diag_truncation) lines.push("诊断截断说明: " + d.diag_truncation);
-    const dec = s => s ? unb64Loose(s) : "（空）";
-    lines.push("模块版本: " + d.version + "，引擎运行: " + d.running +
+    /* v3.60 复制诊断瘦身：最新问题置顶，其次当前状态与最近
+       记录；桥信息/字段清单/耗时/工具/缓存统计等无用信息删除，
+       日志只留尾部、节点树旧记录只留一行说明，不再整份堆旧账。 */
+    const dec = s => s ? unb64Loose(s) : "";
+    const tailLines = (txt, n) => String(txt || "").split("\n")
+      .map(x => x.trimEnd()).filter(x => x.trim()).slice(-n);
+    const status = [], problems = [], recent = [], detail = []; lines.splice(0);
+    if (!d.running) problems.push("引擎未运行");
+    else if (!d.ready) problems.push("引擎在运行但未就绪（ready=false）");
+    if (d.version_linkage !== undefined && d.version_linkage !== "ok")
+      problems.push("版本不一致：" + d.version_linkage);
+    if (d.adclean_want > 0 && d.adclean_vc < d.adclean_want)
+      problems.push("广告清理小应用未升级到包内版本（已装 " + d.adclean_vc +
+        "，应装 " + d.adclean_want + "）");
+    if (d.a11y_clean && d.a11y_running === false)
+      problems.push("广告清理开关开着，但无障碍服务未启用（到系统设置→无障碍关掉再打开）");
+    if (d.a11y_sig_conflict)
+      problems.push("小应用签名冲突：保留了旧版，请手动卸载旧小应用后重开广告清理");
+    if (d.a11y_install_err)
+      problems.push("小应用安装报错（看 /data/adb/young_hosts/a11y_install.err）");
+    if (d.skip_rules_ok === false)
+      problems.push("开屏跳过规则文件不合规，会被拒绝使用");
+    if (d.skip_trial_status === "rolled_back" || d.skip_trial_status === "rejected")
+      problems.push("跳过规则更新试加载异常，已保留旧规则");
+    const clickLines = tailLines(dec(d.float_log), 10);
+    const badClick = clickLines.filter(x => x.includes("未生效") &&
+      Date.now() - Number((x.match(/^(\d{10,})/) || [0,0])[1]) < 600000).pop();
+    if (badClick) problems.push("最近一次自动点击未生效：" + badClick);
+    const errRe = /error|fail|exception|crash|异常|失败|报错|拒绝启用|不一致/i;
+    const errOk = t => errRe.test(t) && !/正常|未发现|已省略|无异常/.test(t);
+    const recentErrs = []
+      .concat(tailLines(dec(d.service_log), 60).filter(errOk)
+        .map(x => "[service] " + x))
+      .concat(tailLines(dec(d.engine_log), 60).filter(errOk)
+        .map(x => "[engine] " + x)).slice(-8);
+    for (const e of recentErrs.slice().reverse()) problems.push("最近日志错误：" + e);
+    status.push("模块版本: " + d.version + "，引擎运行: " + d.running +
       "，pid=" + d.pid + "，ready=" + d.ready);
-    if (d.response !== undefined) lines.push("广告拦截方式: " +
+    if (d.response !== undefined) status.push("广告拦截方式: " +
       ({zero:"返回假地址（0.0.0.0 / ::）", nxdomain:"告诉应用域名不存在（NXDOMAIN）",
         refused:"直接拒绝（REFUSED）", drop:"不回复，直接丢弃（DROP）",
         localhost:"返回本机地址（127.0.0.1 / ::1）",
         servfail:"返回服务器故障（SERVFAIL）",
         nodata:"返回空结果（NOERROR / NODATA）"}[d.response] || d.response));
     if (d.adclean_vc !== undefined)
-      lines.push("广告清理小应用: 已装版本=" + d.adclean_vc +
+      status.push("广告清理小应用: 已装版本=" + d.adclean_vc +
         "，包内应装=" + d.adclean_want +
         (d.adclean_vc >= d.adclean_want && d.adclean_want > 0
           ? "（已是新版）" : "（未升级到包内版本）") +
-        "，无障碍服务已启用(仅表示系统无障碍设置里服务启用，非清理开关)=" +
-        d.a11y_running +
-        "，清理开关(a11y_clean)=" + (d.a11y_clean ? "开" : "关") +
-        "，清理速度(配置)=" + d.a11y_speed + "档(" + SPEED_NAME(d.a11y_speed) + ")" +
-        "，清理速度(实际生效 Settings.Global)=" +
-        (d.a11y_speed_eff == null || d.a11y_speed_eff < 0 ? "读不到" :
-          d.a11y_speed_eff + "档(" + SPEED_NAME(d.a11y_speed_eff) + ")") +
-        "，清理名单含浏览器=" + (d.a11y_has_browser ? "是" : "否"));
-    if (d.a11y_browser_listed !== undefined)
-      lines.push("广告清理诊断: 名单含浏览器(a11y_browser_listed)=" + d.a11y_browser_listed +
-        "，上次浏览器扫描: " + (d.browser_scan || "（无）") +
-        "，browser_tree 落盘: " + (d.browser_tree_ok ? "有" : "无") +
-        "，browser_windows 落盘: " + (d.browser_windows_ok ? "有" : "无") +
-        "，无障碍扫描退避=" + (d.a11y_backoff ? "降"
-          + (Number(d.a11y_speed) - Number(d.a11y_backoff)) + "档" : "无") +
-        "，小应用指纹与包内" + (d.a11y_apk_match === true ? "一致"
-          : d.a11y_apk_match === false ? "不一致（看护会覆盖装，装不上看 a11y_install.err）" : "无法比对") +
-        "，当前前后台=" + (d.a11y_fg || "（取不到）") +
-        "，屏幕=" + (d.a11y_screen || "?"));
-    if (d.splash_scan !== undefined)
-      lines.push("上次开屏扫描: " + (d.splash_scan || "（无记录：没扫到或名单/开关未开）"));
-    if (d.splash_timeline)
-      lines.push("--- splash_timeline（开屏扫描时间线）---\n" + d.splash_timeline);
+        "，无障碍服务已启用=" + d.a11y_running +
+        "，清理开关=" + (d.a11y_clean ? "开" : "关") +
+        "，清理速度=" + d.a11y_speed + "档(" + SPEED_NAME(d.a11y_speed) + ")" +
+        "，名单含浏览器=" + (d.a11y_has_browser ? "是" : "否"));
     if (d.version_linkage !== undefined)
-      lines.push("版本一致性: " + (d.version_linkage === "ok" ? "一致（模块/小应用/引擎）" : "不一致：" + d.version_linkage + "（请更新或重刷同版本包）"));
-    if (d.a11y_precheck !== undefined) {
-      const pcTxt = ({same:"已装指纹=包内（无需重装）", diff:"已装指纹≠包内（会覆盖装；签名冲突就保留旧版只提示）",
-        unknown:"已装但取不到指纹（退回版本号判断）", stale_record:"包记录残存但安装包已丢（看护会清记录重装）",
-        none:"当前未安装"}[(d.a11y_precheck)] || d.a11y_precheck);
-      lines.push("小应用装前预检: " + pcTxt +
-        "，包记录=" + (d.a11y_pkg_registered ? "在系统包列表里" : "不在") +
-        "，签名冲突=" + (d.a11y_sig_conflict ? "有（保留旧版未卸载；请手动卸载旧小应用后重开广告清理）" : "无") +
-        "，点击统计=" + (d.a11y_click_stats || "（暂无）"));
-    }
-    if (d.a11y_install_err)
-      lines.push("小应用安装报错：看 /data/adb/young_hosts/a11y_install.err（诊断不上传该文件）");
+      status.push("版本一致性: " + (d.version_linkage === "ok"
+        ? "一致（模块/小应用/引擎）" : "不一致：" + d.version_linkage));
     if (d.skip_rules_version !== undefined)
-      lines.push("开屏跳过规则: 版本=" + d.skip_rules_version + "，命中=" + (d.skip_rule_hits || 0) + " 次" +
-        "，规则条数=" + (d.skip_rules_count != null ? d.skip_rules_count : "?") +
-        "，文件校验=" + (d.skip_rules_ok === false ? "不合规（会拒绝导入/更新；建议重新导入内置或可信规则）" : "通过") +
-        "，最近命中=" + (d.skip_rule_last_hit || 0) +
-        "，真加载=" + ({confirmed:"已确认", stale:"报告已过期", unknown:"待确认"}[d.skip_load_state] || "待确认") +
-        (d.skip_load_state === "confirmed"
-          ? "（可执行 " + (d.skip_load_total_unique || 0) + " 条，拒绝 " +
-            (d.skip_load_total_rejected || 0) + "，重复 " + (d.skip_load_total_duplicates || 0) +
-            "，危险词 " + (d.skip_load_total_danger || 0) + "）" : "") +
-        "，试加载=" + ({pending:"待确认", confirmed:"已确认", rolled_back:"已退回旧规则",
-          rejected:"异常已保留旧规则", stale:"记录已作废", none:"无"}[d.skip_trial_status] || "无") +
+      status.push("开屏跳过规则: 版本=" + d.skip_rules_version +
+        "，条数=" + (d.skip_rules_count != null ? d.skip_rules_count : "?") +
+        "，真加载=" + ({confirmed:"已确认", stale:"报告已过期",
+          unknown:"待确认"}[d.skip_load_state] || "待确认") +
+        "，累计命中=" + (d.skip_rule_hits || 0) + " 次" +
         "，点击统计=" + (d.a11y_click_stats || "（暂无）"));
-    if (d.block_top) lines.push("被拦最多(最近日志/引擎): " + d.block_top);
-    if (d.leak_candidates) lines.push("可能漏掉的广告域名(最近日志允许): " + d.leak_candidates);
-    lines.push("开机自启: " + (d.autostart ? "开" : "关") +
-      "，关闭标记: " + (d.autostart_off_marker ? "有" : "无") +
+    status.push("开机自启: " + (d.autostart ? "开" : "关") +
+      "，档位/范围: " + d.profile + " / " + d.scope +
       "，boot_completed=" + d.boot_completed);
-    lines.push("档位/范围: " + d.profile + " / " + d.scope);
-    lines.push("本地图标缓存: " + d.meta_state + "，名称 " + d.meta_lines +
-      " 条，图标 " + d.meta_icons + " 个，自动生成=" +
-      (d.meta_autogen ? "开" : "关（官方 API 主路）"));
     const startedTxt = d.engine_started ?
       new Date(d.engine_started * 1000).toLocaleString() : "（无）";
-    lines.push("引擎期望: " + (d.desired || "（未设置）") +
-      "，看护每5分钟存活检查自动拉起" +
+    status.push("引擎期望: " + (d.desired || "（未设置）") +
       "，引擎启动时刻: " + startedTxt +
       "，历史拉起次数: " + (d.engine_restarts || 0));
-    lines.push("--- engine.exit（最近退出原因）---");
-    lines.push(dec(d.last_exit));
-    if (d.tools) lines.push("工具:" + d.tools);
-    lines.push("--- service.log（自启" + (d.service_log_total ? "，总长 " + d.service_log_total + " 字节" + (d.service_log_truncated ? "，已截断只带尾部" : "") : "") + "）---");
-    lines.push(dec(d.service_log));
-    lines.push("--- engine.log（引擎" + (d.engine_log_total ? "，总长 " + d.engine_log_total + " 字节" + (d.engine_log_truncated ? "，已截断只带尾部" : "") : "") + "）---");
-    lines.push(dec(d.engine_log));
-    if (d.splash_tree) {
-      lines.push("--- splash_tree（启动页节点树摘要，脱敏）---");
-      lines.push(dec(d.splash_tree));
-    }
-    if (d.splash_snapshot) {
-      lines.push("--- splash_snapshot（上一次抓到启动页特征时的留存，脱敏）---");
-      lines.push(dec(d.splash_snapshot));
-    }
-    if (d.browser_tree) {
-      lines.push("--- browser_tree（浏览器节点树摘要，脱敏）---");
-      lines.push(dec(d.browser_tree));
-    }
-    if (d.browser_windows) {
-      lines.push("--- browser_windows（全部窗口节点树摘要，脱敏）---");
-      lines.push(dec(d.browser_windows));
-    }
-    lines.push("--- a11y_clicks（自动点跳过/关闭记录" + (d.float_log_total ? "，总长 " + d.float_log_total + " 字节" + (d.float_log_truncated ? "，已截断只带尾部" : "") : "") + "）---");
-    lines.push((dec(d.float_log) || "（无）"));
+    if (d.splash_scan !== undefined)
+      recent.push("上次开屏扫描: " + (d.splash_scan || "（无记录）"));
+    if (d.splash_timeline)
+      recent.push("开屏时间线（最近）:\n" +
+        tailLines(d.splash_timeline, 6).join("\n"));
+    const exitTxt = dec(d.last_exit).trim();
+    if (exitTxt && !d.running)
+      recent.push("engine.exit（引擎未运行，最近退出原因）: " + exitTxt);
+    else if (exitTxt)
+      recent.push("engine.exit: 引擎运行中，旧退出记录已省略");
+    const clickNew = clickLines.slice(-8).reverse();
+    recent.push("自动点击记录（最新在前，共 " + clickNew.length + " 条）:\n" +
+      (clickNew.length ? clickNew.join("\n") : "（无）"));
+    if (d.a11y_browser_listed !== undefined)
+      detail.push("广告清理诊断: 名单含浏览器=" + d.a11y_browser_listed +
+        "，上次浏览器扫描: " + (d.browser_scan || "（无）") +
+        "，小应用指纹与包内" + (d.a11y_apk_match === true ? "一致"
+          : d.a11y_apk_match === false ? "不一致" : "无法比对") +
+        "，当前前后台=" + (d.a11y_fg || "（取不到）") +
+        "，屏幕=" + (d.a11y_screen || "?"));
+    const treeSection = (label, b64) => {
+      const txt = dec(b64); if (!txt.trim()) return;
+      const m = txt.match(/time=(\d{10,})/);
+      const ageMin = m ? Math.round((Date.now() - Number(m[1])) / 60000) : 9999;
+      if (ageMin > 15) {
+        detail.push(label + ": " + (ageMin >= 9999
+          ? "无时间戳，无法确认新旧，已省略"
+          : "旧记录（约 " + ageMin + " 分钟前）已省略") +
+          "，重新打开目标应用后再刷新诊断可看最新");
+        return;
+      }
+      detail.push("--- " + label + "（脱敏，只留尾部）---\n" +
+        tailLines(txt, 30).join("\n"));
+    };
+    treeSection("splash_tree（启动页节点树摘要）", d.splash_tree);
+    treeSection("splash_snapshot（启动页留存）", d.splash_snapshot);
+    treeSection("browser_tree（浏览器节点树摘要）", d.browser_tree);
+    detail.push("browser_windows（窗口摘要，折叠后置）: " +
+      (dec(d.browser_windows).trim() ? "有记录，已折叠省略旧内容" : "无"));
+    detail.push("--- service.log（最新在前，只留最近 8 行）---\n" +
+      (tailLines(dec(d.service_log), 8).reverse().join("\n") || "（空）"));
+    detail.push("--- engine.log（最新在前，只留最近 8 行）---\n" +
+      (tailLines(dec(d.engine_log), 8).reverse().join("\n") || "（空）"));
+    if (!hasKsu || typeof ksu.exec !== "function" || apiDiag.error)
+      problems.push("桥/API 异常: ksu=" + hasKsu + "，exec=" +
+        (hasKsu && typeof ksu.exec) + "，API错误=" + (apiDiag.error || "无"));
+    lines.push("最新错误: " + (problems[0] || "未发现明显错误") +
+      "（" + new Date().toLocaleString() + "）");
+    lines.push("当前异常: " + (problems[1] || "无其他当前异常"));
+    lines.push("最近开屏扫描: " + (d.splash_scan || "无记录") +
+      "；最近点击: " + ((clickLines.slice(-1)[0]) || "无"));
+    lines.push("=== 最新问题（优先看这里）===");
+    lines.push(problems.length
+      ? problems.map(x => "- " + x).join("\n") : "- 未发现明显错误");
+    lines.push("", "=== 当前状态（最新）===", status.join("\n"));
+    lines.push("", "=== 最近记录 ===", recent.join("\n"));
+    lines.push("", "=== 排查细节（已瘦身，旧记录已省略）===", detail.join("\n"));
   } catch(e){
     lines.push("ctl diag 失败：" + (e.message || e));
   }
@@ -4816,12 +4864,15 @@ $("#btnDiagCopy").onclick = async (e) => {
   const btn = e.currentTarget;
   setBtnBusy(btn, true);
   try {
-    if (!window.__diagText) await loadDiag();
-    const finalText = window.__diagText || $("#diagView").textContent || "";
-    const copied = await copyText(finalText);
+    // v3.60 复制最新诊断：缓存超过 60 秒先刷新再复制，
+    // 不再把旧诊断复制出去；刚刷新过则立即复制不等。
+    if (!window.__diagText || Date.now() - diagLoadedAt > 15000)
+      await loadDiag();
+    const copySource = window.__diagText || $("#diagView").textContent || "";
+    const copied = await copyText(copySource);
     if (copied){
-      toast("已复制全部诊断内容");
-      log("已复制诊断内容（" + finalText.length + " 字符）");
+      toast("已复制最新诊断内容");
+      log("已复制诊断内容（" + copySource.length + " 字符）");
     } else {
       toast("复制失败，请长按诊断文本手动复制");
       log("诊断复制失败（剪贴板不可用）");
@@ -4834,11 +4885,9 @@ let __issueCopied = false;
 async function collectIssueDiag(){
   /* 只收集诊断文本供复制展示；自检由 ctl upload-issue 内部做一次，
      界面不再重复跑 selfcheck（P2 上传重复自检多约 3 秒）。 */
-  let text = window.__diagText || "";
-  if (!text){
+  if (!window.__diagText || Date.now() - diagLoadedAt > 15000)
     await loadDiag();
-    text = window.__diagText || $("#diagView").textContent || "";
-  }
+  let text = window.__diagText || $("#diagView").textContent || "";
   __issueLines = ["=== 一键上传问题（与复制/完整诊断同源字段，上传时后端脱敏） ==="].concat(
     String(text).split("\n"));
   __issueCopied = await copyText(__issueLines.join("\n"));

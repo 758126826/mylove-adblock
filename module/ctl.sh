@@ -593,6 +593,18 @@ log_rotate() { # v3.38 日志轮转脱敏：超512KB只留尾部，邮箱/手机
         fi
     done
 }
+module_version() {
+    grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r '
+}
+running_engine_version() { # 运行中进程版本（runtime.state），非包内二进制版本
+    _rp=$(daemon_pid); [ -n "$_rp" ] || return 0
+    [ "$(state_raw pid)" = "$_rp" ] || return 0
+    state_raw version
+}
+engine_version_mismatch() {
+    _mv=$(module_version); _rv=$(running_engine_version)
+    [ -n "$_rv" ] && [ -n "$_mv" ] && [ "v$_rv" != "$_mv" ]
+}
 cmd_watchdog_check() {
     ensure_defaults
     log_rotate
@@ -607,8 +619,17 @@ cmd_watchdog_check() {
         echo '{"ok":true,"watchdog":"skipped-desired-off"}'; return 0
     fi
     pid=$(daemon_pid)
-    if [ -n "$pid" ]; then
+    if [ -n "$pid" ] && ! engine_version_mismatch; then
         echo '{"ok":true,"watchdog":"running"}'; return 0
+    fi
+    if [ -n "$pid" ]; then
+        elog "运行中引擎版本 $(running_engine_version) 与模块 $(module_version) 不一致，热升级重启引擎"
+        out=$(cmd_start)
+        case "$out" in
+            *'"ok":true'*) echo '{"ok":true,"watchdog":"restarted-upgrade"}' ;;
+            *) elog "热升级重启引擎失败：$out"; echo '{"ok":false,"watchdog":"restart-upgrade-failed"}'; return 1 ;;
+        esac
+        return 0
     fi
     now=$(date +%s); case "$now" in ''|*[!0-9]*) now=0 ;; esac
     hist="$DATA/.watchdog_restarts"
@@ -2062,6 +2083,21 @@ cmd_start() {
     stop_marker_clear
     chmod 755 "$ENGINE" 2>/dev/null
     pid=$(daemon_pid)
+    # v3.56 热升级：旧引擎进程还在跑旧版本时必须重启到包内新版，
+    # 否则模块已升、引擎日志仍旧版，版本联动只报错不自愈。
+    if [ -n "$pid" ] && engine_version_mismatch; then
+        elog "运行中引擎版本 $(running_engine_version) 与模块 $(module_version) 不一致，重启到新版"
+        stop_marker_write "$pid"
+        kill "$pid" 2>/dev/null
+        _dl=$(( $(date +%s) + 5 ))
+        while [ -n "$(daemon_pid)" ] && [ "$(date +%s)" -lt "$_dl" ]; do sleep_tick; done
+        [ -n "$(daemon_pid)" ] && kill -9 "$(daemon_pid)" 2>/dev/null
+        _dl=$(( $(date +%s) + 2 ))
+        while [ -n "$(daemon_pid)" ] && [ "$(date +%s)" -lt "$_dl" ]; do sleep_tick; done
+        stop_marker_clear
+        rm -f "$DATA/daemon.ready" "$DATA/daemon.pid"
+        pid=$(daemon_pid)
+    fi
     # v1.7：引擎活着但未 ready 时绝不杀（它在进程内退避重试绑定
     # NFQUEUE）；旧版 TERM/KILL 假死自愈本身就是死亡来源之一。
     if [ -z "$pid" ]; then
@@ -2492,6 +2528,17 @@ a11y_enable() {
         return 1
     fi
     a11y_install || true
+    # v3.56 热升级小应用仍旧版：无障碍服务占用时覆盖装可能失败，
+    # 先禁用服务再重试安装一次，不直接拒绝启用让用户手动处理。
+    if command -v pm >/dev/null 2>&1; then
+        _vl_iv0=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
+        case "$_vl_iv0" in ''|*[!0-9]*) ;;
+            *) if [ "$_vl_iv0" != "$_vl_av" ]; then
+                elog "小应用已装 $_vl_iv0 与包内 $_vl_av 不一致，禁用无障碍后重试覆盖安装"
+                a11y_disable; sleep 1; a11y_install || true
+            fi ;;
+        esac
+    fi
     # v3.40 版本不一致真拦截：装完已装 versionCode 与包内仍
     # 不一致（签名冲突装不上等）拒绝启用并报错，不静默跑旧版
     if command -v pm >/dev/null 2>&1; then
@@ -3799,6 +3846,8 @@ version_linkage() { # 输出 ok|bad:原因；版本号全联动：prop/adclean/e
         _ev=$("$ENGINE" --version 2>/dev/null | awk '{print $2}')
         [ -n "$_ev" ] && [ "v$_ev" != "$_vp" ] && { echo "bad:引擎版本$_ev与模块$_vp不一致"; return; }
     fi
+    _rv=$(running_engine_version)
+    [ -n "$_rv" ] && [ "v$_rv" != "$_vp" ] && { echo "bad:运行中引擎版本$_rv与模块$_vp不一致"; return; }
     echo "ok"
 }
 
