@@ -1,6 +1,8 @@
 #!/system/bin/sh
-# 卸载：停引擎、清 iptables 并确认。数据目录保留（自定义规则不丢），
-# 如需彻底清理手动删除 /data/adb/young_hosts。
+# 卸载恢复原始（v3.39）：停引擎、清全部 iptables 链还原 DNS、
+# 卸载小应用清无障碍、删数据目录与小应用外部目录，不留残留。
+# 本模块从不改系统 hosts 文件与私人 DNS 设置，无需也绝不去动它们；
+# DNS 还原靠撤链。备份轮转只在平时（全新安装留 3 份），卸载全删。
 case "$0" in */*) MODDIR="${0%/*}" ;; *) MODDIR="." ;; esac
 MODDIR="${ML_MODDIR:-$MODDIR}"
 CHAIN="NET_DNS_Q"
@@ -95,47 +97,52 @@ case "$epid" in
            esac ;;
        esac ;;
 esac
-# 隐私清理：删查询日志与图标缓存，保留配置/自定义规则
-rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"
-rm -rf "$DATA/apps_meta" "$DATA/apps_meta.old"
-rm -f "$DATA/apps_cache.json" "$DATA/apps_cache.key"
-# v3.38 运行期状态/临时文件一并清掉（配置、名单、自定义规则、skip_rules_url 保留，重装可恢复）
-rm -f "$DATA/.a11y_precheck" "$DATA/.a11y_heal_pause" "$DATA/.a11y_missing_hits" \
-      "$DATA/.a11y_missing_ts" "$DATA/.a11y_sig_log_ts" "$DATA/.skip_rules_sig" \
-      "$DATA"/.skip_rules_imp.* "$DATA"/.skip_rules_dl.* "$DATA"/.srurl.* \
-      "$DATA"/.issue-payload.* "$DATA"/a11y_install.err 2>/dev/null
-rm -rf "$DATA"/a11y_backup_* 2>/dev/null
-# 确认链已清；ctl 不可用时直接兜底清理
+# 确认链已清；ctl 不可用时直接兜底清理（四条链全清，还原 DNS）
 clean=1
 for cmd in "${ML_IPTABLES:-iptables}" "${ML_IP6TABLES:-ip6tables}"; do
     command -v "$cmd" >/dev/null 2>&1 || continue
-    if "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null || \
-       "$cmd" -w 5 -t mangle -S "$CHAIN" >/dev/null 2>&1; then
+    for ch in NET_DNS_Q NET_DNS_Q_T; do
         i=0
-        while "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; do
-            "$cmd" -w 5 -t mangle -D OUTPUT -j "$CHAIN" 2>/dev/null || break
+        while "$cmd" -w 5 -t mangle -C OUTPUT -j "$ch" 2>/dev/null; do
+            "$cmd" -w 5 -t mangle -D OUTPUT -j "$ch" 2>/dev/null || break
             i=$((i+1)); [ $i -ge 10 ] && break
         done
-        "$cmd" -w 5 -t mangle -F "$CHAIN" 2>/dev/null
-        "$cmd" -w 5 -t mangle -X "$CHAIN" 2>/dev/null
-    fi
-    # v3.4 深度净化 INPUT 链一并清（旧版残留）
-    i=0
-    while "$cmd" -w 5 -t mangle -C INPUT -j "NET_DNS_Q_IN" 2>/dev/null; do
-        "$cmd" -w 5 -t mangle -D INPUT -j "NET_DNS_Q_IN" 2>/dev/null || break
-        i=$((i+1)); [ $i -ge 10 ] && break
+        "$cmd" -w 5 -t mangle -F "$ch" 2>/dev/null
+        "$cmd" -w 5 -t mangle -X "$ch" 2>/dev/null
+        if "$cmd" -w 5 -t mangle -C OUTPUT -j "$ch" 2>/dev/null; then clean=0; fi
     done
-    "$cmd" -w 5 -t mangle -F "NET_DNS_Q_IN" 2>/dev/null
-    "$cmd" -w 5 -t mangle -X "NET_DNS_Q_IN" 2>/dev/null
-    if "$cmd" -w 5 -t mangle -C OUTPUT -j "$CHAIN" 2>/dev/null; then clean=0; fi
-    if "$cmd" -w 5 -t mangle -C INPUT -j "NET_DNS_Q_IN" 2>/dev/null; then clean=0; fi
+    for ch in NET_DNS_Q_IN NET_DNS_Q_IN_T; do
+        i=0
+        while "$cmd" -w 5 -t mangle -C INPUT -j "$ch" 2>/dev/null; do
+            "$cmd" -w 5 -t mangle -D INPUT -j "$ch" 2>/dev/null || break
+            i=$((i+1)); [ $i -ge 10 ] && break
+        done
+        "$cmd" -w 5 -t mangle -F "$ch" 2>/dev/null
+        "$cmd" -w 5 -t mangle -X "$ch" 2>/dev/null
+        if "$cmd" -w 5 -t mangle -C INPUT -j "$ch" 2>/dev/null; then clean=0; fi
+    done
 done
-if [ "$clean" = "1" ]; then
-    echo "My Love 去广告已卸载，引擎已停、拦截规则已清除"
+# 清本模块写入的系统设置键（无障碍名单已由 set-a11y 0 移除）
+command -v settings >/dev/null 2>&1 && {
+    settings delete global mylove_a11y_speed >/dev/null 2>&1
+    settings delete global mylove_a11y_clean >/dev/null 2>&1
+    settings delete global mylove_float_mark >/dev/null 2>&1
+}
+# 删数据目录与小应用外部目录，不留残留（路径守卫防误删）
+if [ -n "${ML_DATA:-}" ] || [ "$DATA" = "/data/adb/young_hosts" ]; then
+    case "$DATA" in ""|"/"|"/data"|"/data/adb") echo "数据目录路径异常，未删除" ;;
+        *) rm -rf "$DATA" 2>/dev/null ;;
+    esac
 else
-    echo "My Love 去广告卸载：拦截规则未能完全清除，重启后自动消失"
+    echo "数据目录路径异常（$DATA），未删除，请手动清理"
 fi
-# 卸载带版本标记：回滚/重装时可核对数据版本一起回退
-_ver=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
-printf '%s %s\n' "${_ver:-unknown}" "$(date +%s)" > "$DATA/.uninstall_version" 2>/dev/null
+EXT_DIR="${ML_ADCLEAN_EXT:-/sdcard/Android/data/com.mylove.adclean}"
+case "$EXT_DIR" in
+    */com.mylove.adclean) rm -rf "$EXT_DIR" 2>/dev/null ;;
+esac
+if [ "$clean" = "1" ]; then
+    echo "My Love 去广告已卸载，引擎已停、拦截规则已清除、数据已删，恢复原始"
+else
+    echo "My Love 去广告卸载：拦截规则未能完全清除，重启后自动消失；数据已删"
+fi
 exit 0

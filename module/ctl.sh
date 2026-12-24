@@ -2214,6 +2214,17 @@ a11y_install() {
     return 0
 }
 a11y_enable() {
+    # v3.39 版本联动真拦截：单一来源推导对不上（adclean.version 不是
+    # 模块 versionCode 推导值）拒绝启用并报错，不静默跑；已装旧版先走
+    # 安装升级，全量一致性（含已装 APK/引擎/刷入横幅）在诊断显示
+    _vl_code=$(grep -E '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r ')
+    _vl_av=$(tr -d ' \r\n' < "$MODDIR/adclean.version" 2>/dev/null)
+    case "$_vl_code" in ''|*[!0-9]*) elog "版本不一致拒绝启用广告清理：module.prop versionCode 异常"; return 1 ;; esac
+    case "$_vl_av" in ''|*[!0-9]*) elog "版本不一致拒绝启用广告清理：adclean.version 异常"; return 1 ;; esac
+    if [ "$_vl_av" != "$((_vl_code + 277))" ]; then
+        elog "版本不一致拒绝启用广告清理：adclean.version=$_vl_av 与模块 versionCode=$_vl_code 推导不一致"
+        return 1
+    fi
     a11y_install || true # v3.37 安装失败也启用已有服务，不连带停用
     command -v settings >/dev/null 2>&1 || return 1
     cur=$(a11y_list_raw)
@@ -2742,11 +2753,14 @@ skip_rules_validate() { # v3.38 $1 候选规则文件；0=合规。不合规时�
     case "$_sv_sz" in ''|*[!0-9]*|0) SKIP_RULES_ERR="规则文件为空"; return 1 ;; esac
     [ "$_sv_sz" -gt 65536 ] && { SKIP_RULES_ERR="规则文件 ${_sv_sz} 字节，超过 64KB 上限"; return 2; }
     if ! grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$_sv_src" 2>/dev/null \
-        && ! grep -q '"popup_rules"[[:space:]]*:' "$_sv_src" 2>/dev/null; then
-        SKIP_RULES_ERR="不是 mylove-skip-rules/1 格式（缺 format 字段；带 popup_rules 的自定义文件可导入）"; return 1; fi
-    grep -qE '"(rules|popup_rules)"[[:space:]]*:[[:space:]]*\[' "$_sv_src" 2>/dev/null || { SKIP_RULES_ERR='缺 rules/popup_rules 数组'; return 1; }
+        && ! grep -q '"popup_rules"[[:space:]]*:' "$_sv_src" 2>/dev/null \
+        && ! grep -q '"keywords"[[:space:]]*:' "$_sv_src" 2>/dev/null; then
+        SKIP_RULES_ERR="不是 mylove-skip-rules/1 格式（缺 format 字段；带 popup_rules/keywords 的自定义文件可导入）"; return 1; fi
+    grep -qE '"(rules|popup_rules|keywords)"[[:space:]]*:[[:space:]]*\[' "$_sv_src" 2>/dev/null || { SKIP_RULES_ERR='缺 rules/popup_rules/keywords 数组'; return 1; }
     _sv_bal=$(skip_rules_balanced "$_sv_src") || { SKIP_RULES_ERR="JSON ${_sv_bal:-括号/引号不配对}"; return 1; }
-    grep -qE '"version"[[:space:]]*:[[:space:]]*"[0-9A-Za-z._-]{1,40}"' "$_sv_src" 2>/dev/null || { SKIP_RULES_ERR='缺合法 version 字段（1~40 位字母数字._-）'; return 1; }
+    if grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$_sv_src" 2>/dev/null; then
+        grep -qE '"version"[[:space:]]*:[[:space:]]*"[0-9A-Za-z._-]{1,40}"' "$_sv_src" 2>/dev/null || { SKIP_RULES_ERR='缺合法 version 字段（1~40 位字母数字._-）'; return 1; }
+    fi
     _sv_cnt=$(grep -oE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[' "$_sv_src" 2>/dev/null | wc -l | tr -d ' ')
     case "$_sv_cnt" in ''|*[!0-9]*) _sv_cnt=0 ;; esac
     [ "$_sv_cnt" -ge 1 ] || { SKIP_RULES_ERR='缺少 matches 数组（没有可执行规则）'; return 1; }
@@ -2830,8 +2844,9 @@ cmd_skip_rules_info() {
     fi
     _si_cnt=$(grep -o '"matches"' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')
     case "$_si_cnt" in ''|*[!0-9]*) _si_cnt=0 ;; esac
-    printf '{"ok":true,"version":"%s","hits":%s,"rules":%s,"valid":%s,"url":"%s"}\n' \
-        "${meta%%|*}" "${meta##*|}" "$_si_cnt" "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")"
+    _si_err=$(head -n 1 "$FLOAT_DIR/skip_rules_error.txt" 2>/dev/null | cut -c1-200)
+    printf '{"ok":true,"version":"%s","hits":%s,"rules":%s,"valid":%s,"url":"%s","rule_error":"%s"}\n' \
+        "${meta%%|*}" "${meta##*|}" "$_si_cnt" "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")" "$(json_escape "$_si_err")"
 }
 cmd_update_skip_rules() { # [url] 仅用户点击调用；源地址必须由用户在 config.conf(skip_rules_url)/WebUI 自填
     ensure_defaults
@@ -2924,7 +2939,9 @@ cmd_import_skip_rules() { # b64(json)：只支持本项目自有格式 mylove-sk
     tmp="$DATA/.skip_rules_imp.$$"; rm -f "$tmp"
     if ! decode_limited "$1" "$tmp"; then rm -f "$tmp"; printf '{"ok":false,"error":"导入文件过大（上限 64KB）或解码失败"}
 '; return 1; fi
-    if grep -q '"popup_rules"[[:space:]]*:' "$tmp" 2>/dev/null; then
+    if grep -q '"popup_rules"[[:space:]]*:' "$tmp" 2>/dev/null \
+        || { grep -q '"keywords"[[:space:]]*:' "$tmp" 2>/dev/null \
+             && ! grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$tmp" 2>/dev/null; }; then
         if skip_rules_validate "$tmp"; then
             cp -f "$tmp" "$DATA/custom_a11y_rules.json" 2>/dev/null
             mkdir -p "$FLOAT_DIR" 2>/dev/null
@@ -2948,6 +2965,14 @@ version_linkage() { # 输出 ok|bad:原因；版本号全联动：prop/customize
     grep -q "My Love 去广告 $_vp" "$MODDIR/customize.sh" 2>/dev/null || { echo "bad:customize版本与prop不一致"; return; }
     _av=$(tr -d ' \r\n' < "$MODDIR/adclean.version" 2>/dev/null)
     case "$_av" in ''|*[!0-9]*) echo "bad:adclean.version异常"; return;; esac
+    # v3.39 单一来源：adclean.version 必须等于模块 versionCode 推导值
+    [ "$_av" = "$((_vc + 277))" ] || { echo "bad:adclean.version=$_av与模块versionCode=$_vc推导不一致"; return; }
+    # 实际读已装 APK 的 versionCode 比对（装了旧版/异版如实报，不静默）
+    if command -v pm >/dev/null 2>&1; then
+        _iv=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
+        case "$_iv" in ''|*[!0-9]*) ;; *)
+            [ "$_iv" = "$_av" ] || { echo "bad:已装小应用versionCode=$_iv与包内$_av不一致"; return; } ;; esac
+    fi
     if [ -x "$ENGINE" ]; then
         _ev=$("$ENGINE" --version 2>/dev/null | awk '{print $2}')
         [ -n "$_ev" ] && [ "v$_ev" != "$_vp" ] && { echo "bad:引擎版本$_ev与模块$_vp不一致"; return; }

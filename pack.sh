@@ -23,6 +23,12 @@ fi
 [ ! -f module/说明.txt ] || { echo "错误：说明.txt 已删，不应再进包" >&2; exit 1; }
 grep -q "android:versionName=\"${version#v}\"" src/adclean/AndroidManifest.xml || {
     echo "错误：adclean versionName 与 module.prop $version 不一致，拒绝出包" >&2; exit 1; }
+# v3.39 版本号单一来源：module.prop 是唯一来源，adclean versionCode
+# 由模块 versionCode 推导（+277，如 62->339），清单对不上拒绝出包，
+# 不再靠人手动改四处
+adclean_vc_want=$((code + 277))
+grep -q "android:versionCode=\"$adclean_vc_want\"" src/adclean/AndroidManifest.xml || {
+    echo "错误：adclean versionCode 应为 $adclean_vc_want（模块 versionCode $code 推导），拒绝出包" >&2; exit 1; }
 [ ! -f module/对比文档.txt ] || {
     echo "错误：对比文档.txt 不应放在 module/ 内（会进包）" >&2; exit 1; }
 
