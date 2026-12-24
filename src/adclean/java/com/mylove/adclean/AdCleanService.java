@@ -90,6 +90,11 @@ public class AdCleanService extends AccessibilityService {
     private long lastClickMs = 0;
     private int clicksThisMinute = 0;
     private long minuteStartMs = 0;
+    // v3.48 不感兴趣菜单点失败冷却：同一菜单 60 秒内不重复乱点
+    private String dislikeFailSig = "";
+    private long dislikeFailMs = 0;
+    // v3.48 上次开屏扫描记录（诊断定因：没扫到/没认/没点中/名单开关）
+    private String lastSplashScan = "";
     // v3.22 启动页坐标兜底防重复；v3.24 改可限速重试：
     // 同一窗口最多兜底 3 次、间隔至少 700ms（首点可能落在
     // 按钮出现/动画前被吞，只点一次就放弃会整段漏掉）
@@ -1222,6 +1227,10 @@ public class AdCleanService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
         java.util.List<Rect> closeRects = new java.util.ArrayList<>();
         AccessibilityNodeInfo sdkClose = null;
+        AccessibilityNodeInfo sdkCloseWeak = null; // v3.48 通用关闭 id，须广告证据才点
+        int adMenuEvidence = 0; // v3.48 广告菜单证据（无法关闭/举报广告等）
+        Rect overlayRect = null; // v3.48 浮层/弹窗卡片结构
+        boolean strongDangerPresent = false;
         // v3.17 无文字小叉：酷安广告卡右上角 × 常无文字/说明，
         // 旧版只认带「关闭/×」字样的按钮，这类卡永远关不掉。
         java.util.List<AccessibilityNodeInfo> iconNodes = new java.util.ArrayList<>();
@@ -1367,6 +1376,30 @@ public class AdCleanService extends AccessibilityService {
                 n.getBoundsInScreen(r);
                 if (r.width() > 0 && r.width() < 400 && r.height() > 0) adLabels.add(r);
             }
+            if (n.isVisibleToUser() && (isAdMenuLabel(label) || isAdMenuLabel(desc)))
+                adMenuEvidence++;
+            if (n.isVisibleToUser() && label.length() <= 30
+                    && (label.contains("支付") || label.contains("付款")
+                        || label.contains("登录") || label.contains("下载")
+                        || label.contains("安装") || label.contains("授权")
+                        || label.contains("密码") || label.contains("验证码")
+                        || label.contains("充值") || label.contains("购买")))
+                strongDangerPresent = true;
+            if (n != root && n.isVisibleToUser() && rootRect.width() > 0
+                    && rootRect.height() > 0) {
+                Rect orr = new Rect(); n.getBoundsInScreen(orr);
+                if (orr.width() >= rootRect.width() * 3 / 5
+                        && orr.width() <= rootRect.width() * 49 / 50
+                        && orr.height() >= rootRect.height() / 5
+                        && orr.height() <= rootRect.height() * 23 / 25
+                        && orr.left > rootRect.left
+                        && orr.right < rootRect.right) {
+                    if (overlayRect == null
+                            || (long) orr.width() * orr.height()
+                                < (long) overlayRect.width() * overlayRect.height())
+                        overlayRect = orr;
+                }
+            }
             String vid = n.getViewIdResourceName();
             // v3.22 跳过控件 id 放宽：各广告 SDK 命名不一
             // （skip_ad/btn_skip/ad_skip/tt_splash_skip 等），
@@ -1384,9 +1417,21 @@ public class AdCleanService extends AccessibilityService {
                     scheduleRescans(pkg, 400, 900, 1600);
                 }
             }
+            String vidLow = vid == null ? "" : vid.toLowerCase();
             boolean sdkId = idOk && vid != null && (vid.contains("ad_close")
                 || vid.contains("close_ad") || vid.contains("tt_close")
                 || vid.contains("ksad_close") || vid.contains("gromore_close"));
+            boolean sdkWeakId = idOk && (vidLow.contains("close_btn")
+                || vidLow.contains("btn_close") || vidLow.contains("iv_close")
+                || vidLow.contains("tv_close") || vidLow.contains("close_icon")
+                || vidLow.contains("icon_close") || vidLow.contains("adclose")
+                || vidLow.contains("closead") || vidLow.contains("dismiss"));
+            if (sdkWeakId && sdkCloseWeak == null && n.isVisibleToUser()) {
+                Rect wr = new Rect(); n.getBoundsInScreen(wr);
+                if (wr.width() > 0 && wr.width() <= 260 && wr.height() > 0
+                        && wr.height() <= 260 && !inAppTopZone(wr, rootRect))
+                    sdkCloseWeak = n;
+            }
             if (idOk && (isClose(text) || isClose(desc) || sdkId)) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
@@ -1445,7 +1490,8 @@ public class AdCleanService extends AccessibilityService {
                     cornerClose.add(isClose(label) || isClose(desc));
                 }
             }
-            if (idOk && label.isEmpty() && n.isClickable() && n.isVisibleToUser()) {
+            if (idOk && label.isEmpty() && n.isVisibleToUser()
+                    && (n.isClickable() || sdkWeakId || hasClickableParent(n))) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (r.width() >= 36 && r.width() <= 170
@@ -1466,8 +1512,8 @@ public class AdCleanService extends AccessibilityService {
 
         // v3.42 关广告后菜单优先：不感兴趣弹窗一出现就点，
         // 不等启动页/广告卡判定排队（弹窗盖在评论页上）
-        if (dislikeNode != null
-                && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
+        if (dislikeNode != null && adMenuEvidence > 0
+                && clickDislikeMenu(dislikeNode, pkg, now, rootRect)) return;
         // 1) 启动页广告：点跳过。更正口径：跳过文字只在应用刚开启/
         // 切窗口 15 秒内（启动页广告时段）或同屏有广告标记（广告
         // 嫌疑）时才点，平时页面里的「跳过」不碰，防误点正常功能。
@@ -1507,7 +1553,8 @@ public class AdCleanService extends AccessibilityService {
         // 关闭类规则放行：不守启动页门槛，应用内评论区/弹窗
         // 关闭直接生效；启动页现场先让跳过走（下方），跳过
         // 没点掉再点关闭，不抢跳过也不被门槛拦住
-        if (!splashCtx && ruleNode != null && ruleNode.isVisibleToUser()) {
+        if (!splashCtx && ruleNode != null && ruleNode.isVisibleToUser()
+                && !(isDislike(str(ruleNode.getText())) && adMenuEvidence == 0)) {
             Rect rb0 = new Rect(); ruleNode.getBoundsInScreen(rb0);
             String rsig0 = pkg + rb0.toShortString();
             if (!(rsig0.equals(lastRuleSig)
@@ -1536,7 +1583,8 @@ public class AdCleanService extends AccessibilityService {
             }
         }
         // 启动页现场跳过没点掉：关闭类规则兜底点，不等倒计时
-        if (splashCtx && ruleNode != null && ruleNode.isVisibleToUser()) {
+        if (splashCtx && ruleNode != null && ruleNode.isVisibleToUser()
+                && !(isDislike(str(ruleNode.getText())) && adMenuEvidence == 0)) {
             Rect rb1 = new Rect(); ruleNode.getBoundsInScreen(rb1);
             String rsig1 = pkg + rb1.toShortString();
             if (!(rsig1.equals(lastRuleSig)
@@ -1638,6 +1686,14 @@ public class AdCleanService extends AccessibilityService {
                     ? seen < 1600
                     : (freshSplash && strongSplash && seen < 800))
                 && rootRect.width() > 0 && rootRect.height() > 0;
+        if (freshWindow || splashLike || !skipNodes.isEmpty()
+                || !adLabels.isEmpty()) {
+            writeSplashScan(pkg, scanRootPkg, seen, adLabels.size(),
+                    skipNodes.size(), cornerNodes.size(), fallbackGate,
+                    visualPoint != null ? "found"
+                        : splashLearnDone(pkg) ? "learn-done" : "pending",
+                    fallbackGate ? "gate-open" : "gate-closed");
+        }
         if (wantDump) {
             maybeDumpTree(pkg, root.getWindowId(), now, seen, textCount,
                     clickableCount, editableCount, scrollableCount,
@@ -1823,7 +1879,8 @@ public class AdCleanService extends AccessibilityService {
             }
         }
         // 2) 关广告菜单已弹出：点不感兴趣
-        if (dislikeNode != null && clickNode(dislikeNode, pkg, "不感兴趣", now)) return;
+        if (dislikeNode != null && adMenuEvidence > 0
+                && clickDislikeMenu(dislikeNode, pkg, now, rootRect)) return;
         // 2b) v3.21 评论去广告后提示：刚点过跳过/关闭/不感兴趣
         // 10 秒内出现的「知道了」类提示按钮一并点掉，提示不挡
         // 页面；平时正常弹窗的知道了不碰（没刚点过广告不触发）
@@ -1912,6 +1969,30 @@ public class AdCleanService extends AccessibilityService {
                         && clickNode(iconNodes.get(i), pkg,
                             "关闭应用浮层", now)) return;
             }
+        }
+        // 4c) v3.48 应用内弹窗无文字叉补强：浮层卡片结构 +
+        // 广告标记/通用关闭 id 作证据，叉须在浮层右上角；
+        // 支付/登录/下载等危险文案同屏时绝不点。视觉与坐标
+        // 兜底只用于开屏，应用内靠节点+规则（说明已写清）。
+        if (!isBrowser(pkg) && overlayRect != null && textCount <= 80
+                && !strongDangerPresent
+                && (!adLabels.isEmpty() || sdkCloseWeak != null
+                    || fullscreenNode)) {
+            AccessibilityNodeInfo popBest = null; int popArea = Integer.MAX_VALUE;
+            for (int i = 0; i < iconNodes.size(); i++) {
+                Rect r = iconRects.get(i);
+                if (r.centerX() > overlayRect.right - overlayRect.width() / 5
+                        && r.centerX() <= overlayRect.right + 40
+                        && r.centerY() >= overlayRect.top - 40
+                        && r.centerY() < overlayRect.top + overlayRect.height() / 4
+                        && r.width() * r.height() < popArea) {
+                    popArea = r.width() * r.height(); popBest = iconNodes.get(i);
+                }
+            }
+            if (popBest != null
+                    && clickNode(popBest, pkg, "关闭弹窗广告", now)) return;
+            if (sdkCloseWeak != null && !adLabels.isEmpty()
+                    && clickNode(sdkCloseWeak, pkg, "关闭广告卡", now)) return;
         }
         // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
         // v3.31 候选统一打分：不再「可见面积最小者胜」，按
@@ -2556,6 +2637,35 @@ public class AdCleanService extends AccessibilityService {
         return best;
     }
 
+    // v3.48 上次开屏扫描落盘 splash_scan.txt（脱敏，只记计数与结果）
+    private void writeSplashScan(String pkg, String rootPkg, int seen,
+            int adLabelCount, int skipCount, int cornerCount,
+            boolean gate, String visual, String result) {
+        try {
+            lastSplashScan = "time=" + System.currentTimeMillis()
+                + " pkg=" + pkg + " rootPkg=" + rootPkg
+                + " seen=" + seen + " adLabels=" + adLabelCount
+                + " skipNodes=" + skipCount + " cornerNodes=" + cornerCount
+                + " fallbackGate=" + (gate ? 1 : 0)
+                + " visual=" + visual + " result=" + result;
+            FileOutputStream o = new FileOutputStream(
+                    new File(floatDir(), "splash_scan.txt"));
+            o.write((lastSplashScan + "\n").getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable ignored) { }
+    }
+    private void updateSplashScanResult(String result) {
+        if (lastSplashScan == null || lastSplashScan.isEmpty()) return;
+        try {
+            String base = lastSplashScan.replaceAll(" result=.*$", "");
+            lastSplashScan = base + " result=" + result
+                + " resultTime=" + System.currentTimeMillis();
+            FileOutputStream o = new FileOutputStream(
+                    new File(floatDir(), "splash_scan.txt"));
+            o.write((lastSplashScan + "\n").getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable ignored) { }
+    }
     private void verifyFallback(final String pkg, final long tapWindowMs,
             final String kind, final int count,
             final int xp, final int yp) {
@@ -2566,6 +2676,8 @@ public class AdCleanService extends AccessibilityService {
                 // v3.27 每次兜底点位的结果都追加进 splash_tree，
                 // 真机一次看清哪个点位点中/全部落空
                 appendFbResult(kind, count, changed);
+                updateSplashScanResult(changed
+                    ? "clicked-ok:" + kind : "clicked-fail:" + kind);
                 if (changed) {
                     // v3.41 已跳过：本轮启动页兜底立即停，
                     // 防广告消失后继续点首页右上角误开频道等
@@ -2614,15 +2726,32 @@ public class AdCleanService extends AccessibilityService {
         return root.height() > 0
             ? (r.centerY() - root.top) * 100 / root.height() : -1;
     }
-    // v3.46 学习状态存 splash_points.txt：pkg x y ok done
-    // （旧三字段格式兼容，ok/done 缺省 0）
+    // v3.46 学习状态存 splash_points.txt：首行 #vc=<小应用版本>
+    // 其后 pkg x y ok done（旧三字段兼容，ok/done 缺省 0）
+    // v3.48 模块升级重置学习：版本不一致（含旧文件无版本头）时
+    // ok/done 清零、坐标只作参考不再可信，升级后前几次开屏
+    // 重新视觉验证，不因学满 5 次停截图后坐标失效而漏跳。
+    // 名单关开重置（resetSplashLearn）保持不变。
+    private int currentVc() {
+        try {
+            return getPackageManager()
+                .getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Throwable t) { return 0; }
+    }
     private void loadSplashLearn() {
         if (splashLearn != null) return;
         splashLearn = new java.util.HashMap<>();
         splashPointMem = new java.util.HashMap<>();
+        int fileVc = -1;
         try {
             for (String line : readFile("splash_points.txt").split("\n")) {
-                String[] f = line.trim().split(" ");
+                String t = line.trim();
+                if (t.startsWith("#vc=")) {
+                    try { fileVc = Integer.parseInt(t.substring(4).trim()); }
+                    catch (Throwable ignored) { }
+                    continue;
+                }
+                String[] f = t.split(" ");
                 if (f.length >= 3) {
                     int x = Integer.parseInt(f[1]);
                     int y = Integer.parseInt(f[2]);
@@ -2636,6 +2765,13 @@ public class AdCleanService extends AccessibilityService {
                 }
             }
         } catch (Throwable t) { }
+        int vc = currentVc();
+        if (vc > 0 && fileVc != vc && !splashLearn.isEmpty()) {
+            for (int[] v : splashLearn.values()) { v[2] = 0; v[3] = 0; }
+            visualPoint = null;
+            writeSplashLearn();
+            Log.i(TAG, "模块升级重置视觉学习计数，重新视觉验证");
+        }
     }
     private boolean splashLearnDone(String pkg) {
         loadSplashLearn();
@@ -2653,6 +2789,7 @@ public class AdCleanService extends AccessibilityService {
     private void writeSplashLearn() {
         try {
             StringBuilder sb = new StringBuilder();
+            sb.append("#vc=").append(currentVc()).append('\n');
             for (java.util.Map.Entry<String, int[]> e
                     : splashLearn.entrySet()) {
                 int[] v = e.getValue();
@@ -2740,7 +2877,8 @@ public class AdCleanService extends AccessibilityService {
                                 : (isClose(text) || isClose(desc));
                     if (match) {
                         Rect r = new Rect(); n.getBoundsInScreen(r);
-                        if (r.width() > 0 && r.width() <= 640
+                        int maxW2 = "不感兴趣".equals(what) ? 2000 : 640;
+                        if (r.width() > 0 && r.width() <= maxW2
                                 && r.height() > 0 && r.height() <= 300
                                 && r.contains(cx, cy)) return true;
                     }
@@ -2845,6 +2983,7 @@ public class AdCleanService extends AccessibilityService {
                     && now - clickRecMs >= 0 && now - clickRecMs <= CLICK_DEDUP_MS)
                 return;
             clickRecWhat = what; clickRecPkg = pkg; clickRecMs = now;
+            if ("跳过".equals(what)) updateSplashScanResult("clicked-ok:node");
             java.io.FileOutputStream o = new java.io.FileOutputStream(
                     new File(floatDir(), "a11y_clicks.txt"), true);
             o.write((now + " " + what + " " + pkg + "\n")
@@ -2963,9 +3102,127 @@ public class AdCleanService extends AccessibilityService {
         String t = norm(s);
         return t.equals("广告") || t.equals("推广") || t.equals("广告信息")
                 || t.equals("推广信息") || t.equals("广告推荐")
+                || t.equals("广告内容") || t.equals("推广内容")
+                || t.equals("商业推广") || t.equals("赞助广告")
                 || t.equals("赞助") || t.equals("赞助内容")
                 || t.equalsIgnoreCase("ad") || t.equalsIgnoreCase("sponsored")
                 || t.equalsIgnoreCase("promoted");
+    }
+
+    // v3.48 广告菜单证据：关广告菜单特有行，正常内容菜单没有
+    static boolean isAdMenuLabel(String s) {
+        if (s == null || s.isEmpty() || s.length() > 16) return false;
+        String t = norm(s);
+        return t.equals("无法关闭") || t.equals("举报广告")
+                || t.equals("诱导点击") || t.equals("疑似抄袭")
+                || t.equals("低俗色情") || t.equals("违法违规")
+                || t.equals("虚假欺诈") || t.equals("关闭此广告")
+                || t.equals("屏蔽此广告") || t.equals("广告反馈")
+                || t.equals("为什么看到此广告");
+    }
+    private boolean hasClickableParent(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo cur = n == null ? null : n.getParent();
+        for (int d = 0; d < 2 && cur != null; d++) {
+            if (cur.isClickable() && cur.isEnabled() && cur.isVisibleToUser())
+                return true;
+            cur = cur.getParent();
+        }
+        return false;
+    }
+    // v3.48 不感兴趣整行点击：文字节点不可点时点整行父节点/
+    // 行中心；须广告菜单证据（调用方已校验），点后验证菜单
+    // 消失才记成功，失败同菜单冷却 60 秒不重复乱点。
+    private boolean clickDislikeMenu(AccessibilityNodeInfo n, String pkg,
+            long now, Rect rootRect) {
+        Rect tr = new Rect(); n.getBoundsInScreen(tr);
+        if (tr.width() <= 0 || tr.height() <= 0 || !n.isVisibleToUser())
+            return false;
+        if (actionDanger(str(n.getText()), str(n.getContentDescription())))
+            return false;
+        // 找整行：祖先中宽度占屏四成以上、高度像菜单行、含文字中心
+        AccessibilityNodeInfo row = null; Rect rowRect = null;
+        AccessibilityNodeInfo cur = n;
+        for (int d = 0; d < 6 && cur != null; d++) {
+            Rect cr = new Rect(); cur.getBoundsInScreen(cr);
+            if (cr.width() >= rootRect.width() * 2 / 5
+                    && cr.height() >= 48 && cr.height() <= 260
+                    && cr.contains(tr.centerX(), tr.centerY())) {
+                row = cur; rowRect = cr;
+                if (cur.isClickable()) break;
+            }
+            cur = cur.getParent();
+        }
+        final int cx = rowRect != null ? rowRect.centerX() : tr.centerX();
+        final int cy = rowRect != null ? rowRect.centerY() : tr.centerY();
+        String sig = pkg + "|不感兴趣|" + cx + "," + cy;
+        if (sig.equals(dislikeFailSig) && now - dislikeFailMs < 60000)
+            return false;
+        if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs())
+            return false;
+        if (now - minuteStartMs > 60000) {
+            minuteStartMs = now; clicksThisMinute = 0;
+        }
+        if (clicksThisMinute >= maxClicksPerMinute()) return false;
+        boolean ok = false;
+        if (row != null && row.isClickable() && row.isEnabled())
+            ok = row.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        if (!ok) ok = tapAt(cx, cy, 70);
+        if (!ok) return false;
+        lastSig = sig; lastClickMs = now; clicksThisMinute++;
+        Log.i(TAG, "已点不感兴趣菜单整行");
+        verifyDislikeMenu(pkg, cx, cy, sig, 0);
+        scheduleRescans(pkg, speed() == 2 ? 120 : 350);
+        return true;
+    }
+    private void verifyDislikeMenu(final String pkg, final int cx,
+            final int cy, final String sig, final int stage) {
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (!menuStillPresent(pkg)) {
+                        recordClick("不感兴趣", pkg);
+                        return;
+                    }
+                    if (stage == 0) {
+                        tapAt(cx, cy, 70);
+                        lastClickMs = System.currentTimeMillis();
+                        verifyDislikeMenu(pkg, cx, cy, sig, 1);
+                    } else {
+                        dislikeFailSig = sig;
+                        dislikeFailMs = System.currentTimeMillis();
+                        Log.i(TAG, "不感兴趣菜单未消失，冷却60秒不重复点");
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }, 350);
+    }
+    private boolean menuStillPresent(String pkg) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            CharSequence rp = root.getPackageName();
+            if (rp == null || !pkg.equals(rp.toString())) return false;
+            ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+            q.add(root);
+            int seen = 0;
+            while (!q.isEmpty() && seen < 1600) {
+                AccessibilityNodeInfo n = q.poll(); seen++;
+                if (n.isVisibleToUser()) {
+                    String label = str(n.getText());
+                    if (label.isEmpty()) label = str(n.getContentDescription());
+                    if (isDislike(label) || isAdMenuLabel(label)) return true;
+                }
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    AccessibilityNodeInfo c = n.getChild(i);
+                    if (c != null) q.add(c);
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try { root.recycle(); } catch (Throwable ignored) { }
+        }
     }
 
     // ===== v3.33 浏览器多窗口扫描与严格防误点（只对浏览器包名） =====

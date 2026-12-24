@@ -1114,10 +1114,12 @@ ensure_defaults_inner() {
     ensure_key autostart 1
     [ -f "$DATA/rules.txt" ] || activate_profile
     [ -f "$DATA/custom_rules.txt" ] || printf '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n' > "$DATA/custom_rules.txt"
-    # v3.35 内置离线跳过规则：只补缺，用户更新/导入过的永不覆盖
-    if [ ! -f "$DATA/skip_rules.json" ] && [ -f "$MODDIR/skip_rules.json" ]; then
-        cp -f "$MODDIR/skip_rules.json" "$DATA/skip_rules.json" 2>/dev/null
-    fi
+    # v3.48 内置离线跳过规则升级更新：旧版只补缺，升级后
+    # DATA 里无版本号的旧规则一直沿用，新规则永不生效（真机
+    # 诊断版本空/条数旧）。现比较版本：DATA 更旧/无版本/已损坏
+    # 才原子更新到包内新版（留 .prev）；用户从自填源更新到的
+    # 更新版本不降级覆盖，custom 文件只读不碰。
+    refresh_builtin_skip_rules
     if [ -f "$DATA/skip_rules.json" ]; then
         mkdir -p "$FLOAT_DIR" 2>/dev/null
         cmp -s "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null || \
@@ -3003,7 +3005,7 @@ skip_rules_validate() { # v3.38 $1 候选规则文件；0=合规。不合规时�
     [ "$_sv_tot" = "$_sv_cnt" ] || { SKIP_RULES_ERR="有规则缺 matches 数组或写坏了（键 ${_sv_tot} 个，数组 ${_sv_cnt} 个）"; return 1; }
     tr -d '\n' < "$_sv_src" 2>/dev/null | grep -qE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]' && { SKIP_RULES_ERR='有规则 matches/keywords 是空数组'; return 1; }
     [ "$_sv_top" = "[" ] && tr -d ' \t\r\n' < "$_sv_src" 2>/dev/null | grep -qx '\[\]' && { SKIP_RULES_ERR='顶层 keywords 数组为空'; return 1; }
-    _sv_ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][0-9]*\)\..*/\1/p' "$_sv_src" 2>/dev/null | head -n 1)
+    _sv_ver=$(skip_rules_file_version "$_sv_src" | cut -d. -f1)
     case "$_sv_ver" in ''|*[!0-9]*) ;; *) [ "$_sv_ver" -lt 2026 ] && { SKIP_RULES_ERR="规则库版本字段过期（$_sv_ver），已拒绝"; return 1; } ;; esac
     return 0
 }
@@ -3047,9 +3049,48 @@ skip_rules_install_file() { # src -> 校验后原子替换 DATA 与小应用目�
     chmod 666 "$FLOAT_DIR/skip_rules.json" 2>/dev/null
     return 0
 }
-skip_rules_meta() { # 输出 version|hits
-    ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DATA/skip_rules.json" 2>/dev/null | head -n 1)
-    [ -n "$ver" ] || ver=builtin
+skip_rules_file_version() { # file -> 首个 version 字段（非贪婪，旧 sed .* 会抓到后面的 version）
+    [ -f "$1" ] || return 0
+    grep -oE '"version"[[:space:]]*:[[:space:]]*"[0-9A-Za-z._-]{1,40}"' "$1" 2>/dev/null | head -n 1 |         sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9A-Za-z._-]*\)".*/\1/p'
+}
+skip_rules_version_newer() { # $1 是否严格新于 $2（点分数字比较；空=最旧）
+    [ -n "$1" ] || return 1
+    [ -n "$2" ] || return 0
+    [ "$1" = "$2" ] && return 1
+    awk -v a="$1" -v b="$2" 'BEGIN{
+        na=split(a,A,"."); nb=split(b,B,"."); n=(na>nb?na:nb)
+        for(i=1;i<=n;i++){ x=A[i]+0; y=B[i]+0
+            if(x>y) exit 0; if(x<y) exit 1 }
+        exit 1 }'
+}
+refresh_builtin_skip_rules() {
+    [ -f "$MODDIR/skip_rules.json" ] || return 0
+    _rb_builtin_ver=$(skip_rules_file_version "$MODDIR/skip_rules.json")
+    if [ -f "$DATA/skip_rules.json" ]; then
+        _rb_data_ver=$(skip_rules_file_version "$DATA/skip_rules.json")
+        # DATA 已是同版或更新（用户自填源更新过）：不降级覆盖
+        if [ -n "$_rb_data_ver" ] && ! skip_rules_version_newer "$_rb_builtin_ver" "$_rb_data_ver"; then
+            # 同版但文件已损坏时仍用包内版修复
+            skip_rules_validate "$DATA/skip_rules.json" >/dev/null 2>&1 && return 0
+        fi
+    fi
+    # 校验失败不替换：先验包内版，坏了保留 DATA 旧规则
+    skip_rules_validate "$MODDIR/skip_rules.json" >/dev/null 2>&1 || return 0
+    _rb_tmp="$DATA/.skip_builtin.$$"
+    cp -f "$MODDIR/skip_rules.json" "$_rb_tmp" 2>/dev/null || return 0
+    # install_file 校验+去重+留 .prev+原子替换+同步小应用目录；
+    # 传副本防去重改写包内原文件
+    skip_rules_install_file "$_rb_tmp" >/dev/null 2>&1
+    rm -f "$_rb_tmp"
+    return 0
+}
+skip_rules_meta() { # 输出 version|hits（与 WebUI/诊断同口径）
+    ver=$(skip_rules_file_version "$DATA/skip_rules.json")
+    if [ -z "$ver" ]; then
+        # DATA 无版本号（旧文件且刷新未成）：如实标注，不再空白/builtin 误导
+        _bm=$(skip_rules_file_version "$MODDIR/skip_rules.json")
+        if [ -n "$_bm" ]; then ver="旧版无版本号（内置 $_bm）"; else ver="旧版无版本号"; fi
+    fi
     hits=$(awk '{print $2}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1)
     case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
     printf '%s|%s' "$ver" "$hits"
@@ -3320,6 +3361,7 @@ cmd_diag_impl() {
         diag_browser_listed=true
     fi
     diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r' | cut -c1-300)
+    diag_splash_scan=$(head -n 1 "$FLOAT_DIR/splash_scan.txt" 2>/dev/null | tr -d '\r' | cut -c1-400)
     diag_browser_tree_ok=false; [ -f "$FLOAT_DIR/browser_tree.txt" ] && diag_browser_tree_ok=true
     diag_browser_windows_ok=false; [ -f "$FLOAT_DIR/browser_windows.txt" ] && diag_browser_windows_ok=true
     # v3.34 诊断折进：被拦域名 Top8（流量日志开着时按最近 256KB 日志统计，
@@ -3427,9 +3469,10 @@ cmd_diag_impl() {
         return
     fi
     if [ "$_diag_mode" = "diag_a11y" ]; then
-        printf '{"ok":true,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"a11y_click_stats":"%s","a11y_sig_conflict":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s}\n' \
+        printf '{"ok":true,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"a11y_click_stats":"%s","a11y_sig_conflict":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s}\n' \
             "$(_bool "$a11y_has_browser_now")" "$(_bool "$diag_browser_listed")" \
             "$(json_escape "$diag_browser_scan")" \
+            "$(json_escape "$diag_splash_scan")" \
             "$(_bool "$diag_browser_tree_ok")" "$(_bool "$diag_browser_windows_ok")" \
             "$(_num "$diag_a11y_backoff")" "$(_num "$a11y_speed_cfg" 2)" \
             "$(_num "$diag_a11y_speed_eff" -1)" "$(json_escape "$diag_a11y_fg")" \
@@ -3448,12 +3491,12 @@ cmd_diag_impl() {
             "$(json_escape "$diag_block_top")" \
             "$(json_escape "$diag_block_top_white")" \
             "$(json_escape "$diag_leak")" \
-            "$(_num "$(grep -o 'matches' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')")" \
+            "$(_num "$(skip_rules_count "$DATA/skip_rules.json")")" \
             "$(_num "$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1)")" \
             "$(skip_rules_ok_file "$DATA/skip_rules.json" && echo true || echo false)"
         return
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,"version_linkage":"%s"}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,"version_linkage":"%s"}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -3472,6 +3515,7 @@ cmd_diag_impl() {
         "$adclean_vc" "$adclean_want" "$(a11y_running)" \
         "$a11y_clean_now" "$a11y_speed_now" "$a11y_has_browser_now" \
         "$diag_browser_listed" "$(json_escape "$diag_browser_scan")" \
+        "$(json_escape "$diag_splash_scan")" \
         "$diag_browser_tree_ok" "$diag_browser_windows_ok" \
         "$(big_b64 "$FLOAT_DIR/splash_tree.txt" 4096)" \
         "$(big_b64 "$FLOAT_DIR/browser_tree.txt" 6144)" \
@@ -3484,7 +3528,7 @@ cmd_diag_impl() {
         "$diag_block_top" "$(json_escape "$diag_block_top_white")" "$diag_leak" \
         "$(big_b64 "$DATA/splash_snapshot.txt" 6144)" \
         "$(json_escape "$diag_click_stats")" \
-        "$(grep -o 'matches' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')" \
+        "$(skip_rules_count "$DATA/skip_rules.json")" \
         "$(v=$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1); echo ${v:-0})" \
         "$([ -f "$DATA/.a11y_sig_conflict" ] && echo true || echo false)" \
         "$(skip_rules_ok_file "$DATA/skip_rules.json" && echo true || echo false)" \
