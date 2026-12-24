@@ -334,7 +334,7 @@ public class AdCleanService extends AccessibilityService {
                     delay = hit == null ? 2000
                             : isBrowser(hit)
                                 ? (speed() == 2 ? 250 : speed() == 1 ? 400 : 800)
-                                : (speed() == 2 ? (System.currentTimeMillis() - foregroundSinceMs < 6000 ? 120 : 600) : speed() == 1 ? 900 : 1500);
+                                : (speed() == 2 ? (System.currentTimeMillis() - foregroundSinceMs < 6000 ? 120 : 250) : speed() == 1 ? 900 : 1500);
                 }
             } catch (Throwable ignored) { }
             ui.postDelayed(this, delay);
@@ -727,7 +727,8 @@ public class AdCleanService extends AccessibilityService {
                     // 不等 350ms 防抖；合并成一轮防事件洪水耗电
                     postFreshScan(pkg);
                     scheduleRescans(pkg, 80, 250);
-                } else if (fresh && speed() == 1) {
+                } else if (speed() == 1) {
+                    postFreshScan(pkg);
                     scheduleRescans(pkg, 60, 300, 800);
                 } else {
                     // 广告常在页面稳定后才插入且不再发事件：防抖补扫两轮
@@ -1048,7 +1049,7 @@ public class AdCleanService extends AccessibilityService {
 
     private boolean earlySkipAllowed(AccessibilityNodeInfo n, Rect rootRect, long now) {
         long fgAge = pkgAgeMs(now);
-        if (fgAge > 1500) return false;
+        if (fgAge > 6000) return false; // v3.53 真跳过文字角落窗放宽，防首扫晚于1.5秒漏点
         Rect r = new Rect(); n.getBoundsInScreen(r);
         return r.width() > 0 && r.width() <= 420 && r.height() > 0 && r.height() <= 220
             && rootRect.width() > 0 && r.centerX() > rootRect.left + rootRect.width() * 3 / 5
@@ -1321,6 +1322,12 @@ public class AdCleanService extends AccessibilityService {
                                 webRect, webIconCollectMaxPx)
                             : !inAppTopZone(r, rootRect))) {
                     closeNodes.add(n); closeRects.add(r);
+                    // v3.53 评论广告即时关：广告标记已出现且关闭钮
+                    // 在卡片右侧时不等整棵树扫完，立即点（仍走
+                    // clickNode 危险词/位置/冷却校验防误点）
+                    if (!adLabels.isEmpty() && rootRect.width() > 0
+                            && r.centerX() > rootRect.left + rootRect.width() * 3 / 4
+                            && clickNode(n, pkg, "关闭广告卡", now)) return;
                     // SDK 广告关闭 id 本身就是广告证据，无广告标记也可点
                     if (sdkId && sdkClose == null) sdkClose = n;
                 }
@@ -1395,6 +1402,7 @@ public class AdCleanService extends AccessibilityService {
         // 切窗口 15 秒内（启动页广告时段）或同屏有广告标记（广告
         // 嫌疑）时才点，平时页面里的「跳过」不碰，防误点正常功能。
         boolean freshWindow = now - lastWindowMs < 15000;
+        long scanStartMs = System.currentTimeMillis();
         // v3.18 不点击原因补：从后台切回/热启动的启动页广告常超
         // 15 秒新鲜窗口且无广告标记，旧版不点跳过广告一直在。
         // 右上角小「跳过」（启动页典型位置）也算广告嫌疑可点；
@@ -1512,7 +1520,7 @@ public class AdCleanService extends AccessibilityService {
                 || (seen >= 250 && textCount > 30 && clickableCount > 40);
         boolean visualPending = visualPoint == null && !splashLearnDone(pkg)
                 && splashLike && !adEvidence && fgAgeMs < 6000;
-        boolean cornerAllowed = fgAgeMs <= 1500 && !homeLike;
+        boolean cornerAllowed = fgAgeMs <= 6000 && !homeLike && splashLike; // v3.53 首扫常晚于1.5秒；首页画像仍禁
         splashVisualPending = visualPending;
         splashAdEvidence = !adLabels.isEmpty();
         splashHomeLike = homeLike;
@@ -1581,7 +1589,9 @@ public class AdCleanService extends AccessibilityService {
                     + " fgAgeMs=" + fgAgeMs + " homeLike=" + (homeLike ? 1 : 0)
                     + " cornerAllowed=" + (cornerAllowed ? 1 : 0)
                     + " visualPending=" + (visualPending ? 1 : 0)
-                    + " windowId=" + root.getWindowId();
+                    + " windowId=" + root.getWindowId()
+                    + " scanMs=" + (System.currentTimeMillis() - scanStartMs)
+                    + " seen=" + seen;
             writeSplashScan(pkg, scanRootPkg, seen, adLabels.size(),
                     skipNodes.size(), cornerNodes.size(), fallbackGate,
                     visualPoint != null ? "found"
@@ -1728,6 +1738,7 @@ public class AdCleanService extends AccessibilityService {
                     }
                 }
                 if (visualPoint == null && splashFallbackCount == 0
+                        && !adEvidence && !cornerEvidence
                         && !splashLearnDone(pkg)
                         && Build.VERSION.SDK_INT >= 30) {
                     if (visualTryFgMs != foregroundSinceMs) {

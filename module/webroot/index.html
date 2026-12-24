@@ -1181,6 +1181,26 @@ html.is-scrolling[data-style="titan"] .metric::before,html[data-page-hidden="1"]
   color:#1f2937}
 :root[data-style="titan"][data-theme="dark"] .hero,:root[data-style="titan"][data-theme="dark"] .card,
 :root[data-style="titan"][data-theme="dark"] .choice{color:#f4f7fa}
+
+/* v3.53 Young真机：钛银按键去白留白凸起；整体降流动；
+   大卡片取消斜向光影层，保留静态金属材质。 */
+:root[data-style="titan"] .card::before,:root[data-style="titan"] .card::after,
+:root[data-style="titan"] .hero::before,:root[data-style="titan"] .hero::after{content:none!important;animation:none!important}
+:root[data-style="titan"] .metric::before,:root[data-style="titan"] .choice::before{animation-duration:18s!important}
+:root[data-style="titan"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link),
+:root[data-style="titan"] .pickbtn{
+ background:linear-gradient(180deg,rgba(255,255,255,.34),transparent 42%,rgba(18,26,38,.34) 100%),linear-gradient(100deg,#394454,#8b97a7 12%,#aeb9c8 24%,#9a8a72 36%,#a67c74 48%,#7f86a8 60%,#6f8f88 72%,#8b7fa3 84%,#5f6d82 100%)!important;
+ background-size:180% 100%!important;color:#fff!important;
+ border:1px solid rgba(28,36,48,.72)!important;border-radius:14px;
+ box-shadow:inset 0 2px 3px rgba(255,255,255,.72),inset 0 -5px 8px rgba(18,26,38,.58),inset 3px 0 6px rgba(255,255,255,.34),inset -3px 0 6px rgba(18,26,38,.42),0 5px 0 rgba(28,36,48,.58),0 12px 20px -9px rgba(18,26,38,.78)!important;
+ transform:translateY(0);animation:mlBtn128 42s ease-in-out infinite alternate!important}
+:root[data-style="titan"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link):active,
+:root[data-style="titan"] .pickbtn:active{transform:translateY(3px);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.8),inset 0 3px 7px rgba(18,26,38,.62),0 1px 0 rgba(28,36,48,.62),0 4px 9px -6px rgba(18,26,38,.72)!important}
+:root[data-style="titan"] .metric,:root[data-style="titan"] .choice{
+ background:linear-gradient(180deg,rgba(255,255,255,.30),transparent 40%,rgba(18,26,38,.30) 100%),linear-gradient(145deg,#aeb9c8,#7d8a9c 34%,#465364 68%,#8b97a7)!important;
+ border:1px solid rgba(255,255,255,.72)!important;
+ box-shadow:inset 0 2px 3px rgba(255,255,255,.68),inset 0 -8px 14px rgba(18,26,38,.52),inset 4px 0 9px rgba(255,255,255,.28),inset -4px 0 9px rgba(18,26,38,.38),0 6px 0 rgba(28,36,48,.42),0 16px 26px -14px rgba(18,26,38,.72)!important}
 </style>
 </head>
 <body>
@@ -4610,6 +4630,15 @@ function renderDiagInsights(d){
     else { b.disabled = false; b.textContent = "拦截"; }
   });
 }
+function renderDiagText(d, baseLines, done, total){
+  const view = $("#diagView"); if (!view || !d) return;
+  const out = (baseLines || []).slice();
+  out.push("诊断刷新中：已到达 " + done + "/" + total + " 段（分段到达即更新）");
+  if (d.version) out.push("模块版本: " + d.version + "，引擎运行: " + d.running + "，pid=" + d.pid + "，ready=" + d.ready);
+  if (d.splash_scan !== undefined) out.push("上次开屏扫描: " + (d.splash_scan || "（无记录）"));
+  if (d.splash_timeline) out.push("--- splash_timeline（开屏扫描时间线）---\n" + d.splash_timeline);
+  view.textContent = out.join("\n");
+}
 let diagLoadInFlight = null, diagLoadedAt = 0;
 async function loadDiag(force){
   window.__diagForceApi = force !== false;
@@ -4622,7 +4651,8 @@ async function loadDiag(force){
 }
 async function loadDiagInner(){
   const view = $("#diagView");
-  view.textContent = "检测中…";
+  const _oldDiag = window.__diagText || "";
+  view.textContent = (_oldDiag ? _oldDiag + "\n\n" : "") + "正在刷新诊断…已有数据先显示，新数据分段到达即更新。";
   const lines = [];
   const hasKsu = typeof ksu !== "undefined";
   lines.push("桥 ksu: " + (hasKsu ? "有" : "无（预览模式）"));
@@ -4652,13 +4682,17 @@ async function loadDiagInner(){
     const _diagParts = ["diag_meta","diag_a11y","diag_rules","service_log",
       "engine_log","meta_log","last_exit","float_log","splash_tree",
       "browser_tree","browser_windows","splash_snapshot"];
-    const _diagResults = await Promise.allSettled(
-      _diagParts.map(part => ctl("diag-part " + part)));
-    _diagResults.forEach((res, i) => {
-      if (res.status !== "fulfilled" || !res.value || !res.value.ok) return;
-      if (i < 3) Object.assign(d, res.value);
-      else if (res.value.data_b64) d[_diagParts[i]] = res.value.data_b64;
-    });
+    // v3.53 分段到达即渲染：先显示 core，再逐包更新，不等全部齐
+    let _diagDone = 0;
+    const _renderPartial = () => { try { renderDiagText(d, lines, _diagDone, _diagParts.length); } catch(e){} };
+    _renderPartial();
+    await Promise.allSettled(_diagParts.map((part, i) =>
+      ctl("diag-part " + part).then(res => {
+        if (res && res.ok) {
+          if (i < 3) Object.assign(d, res);
+          else if (res.data_b64) d[part] = res.data_b64;
+        }
+      }).catch(() => {}).finally(() => { _diagDone++; _renderPartial(); })));
     try { renderDiagInsights(d); } catch(e){}
     window.__diagObject = d;
     if (d.diag_fields) lines.push("诊断字段清单: " + d.diag_fields);
@@ -4699,6 +4733,8 @@ async function loadDiagInner(){
         "，屏幕=" + (d.a11y_screen || "?"));
     if (d.splash_scan !== undefined)
       lines.push("上次开屏扫描: " + (d.splash_scan || "（无记录：没扫到或名单/开关未开）"));
+    if (d.splash_timeline)
+      lines.push("--- splash_timeline（开屏扫描时间线）---\n" + d.splash_timeline);
     if (d.version_linkage !== undefined)
       lines.push("版本一致性: " + (d.version_linkage === "ok" ? "一致（模块/小应用/引擎）" : "不一致：" + d.version_linkage + "（请更新或重刷同版本包）"));
     if (d.a11y_precheck !== undefined) {

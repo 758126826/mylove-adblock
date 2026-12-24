@@ -603,7 +603,7 @@ setTimeout(async () => {
   out.push('materialLayerReduced=' + (matBefore.willChange==='transform'));
   out.push('materialMeltTiming=' + (getComputedStyle(document.querySelector('.hero'),'::before').animationDuration==='19s' && getComputedStyle(document.querySelector('.hero'),'::after').animationDuration==='24s'));
   document.querySelector('[data-style-opt="titan"]').click(); await sleep(150);
-  out.push('titanMeltTiming=' + (document.documentElement.dataset.style==='titan' && getComputedStyle(document.querySelector('.hero'),'::before').animationDuration==='11s' && getComputedStyle(document.querySelector('.hero'),'::after').animationDuration==='14s'));
+  out.push('titanMeltTiming=' + (document.documentElement.dataset.style==='titan' && getComputedStyle(document.querySelector('.card'),'::before').content==='none' && getComputedStyle(document.querySelector('.actions button')).boxShadow.includes('5px')));
   applyStyle('glass', false); await sleep(100);
   out.push('glassBlurReduced=' + (getComputedStyle(document.querySelector('nav')).backdropFilter.includes('blur(8px)')));
   document.querySelector('[data-page="settings"]').click(); await sleep(200);
