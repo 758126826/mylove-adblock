@@ -1009,7 +1009,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <button id="btnSkipRulesForce" aria-label="强制重新拉取同一版本跳过规则">强制重新拉取</button>
         <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入跳过规则</button>
         <input type="file" id="skipRulesFile" accept=".json,application/json" style="display:none"></div>
-        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用；规则库地址已默认填好（见下方对话框），可直接点「更新跳过规则」或「同步规则」更新，也可删掉换成别人的地址。只有点更新/同步才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，只支持本项目自有格式（format=mylove-skip-rules/1），文件不合规会写明原因并保留旧规则；含支付/登录/下载等危险词的规则不会执行。</div>
+        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用；规则库地址已默认填好（见下方对话框），可直接点「更新跳过规则」或「同步规则」更新，也可删掉换成别人的地址。只有点更新/同步才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，支持本项目自有格式和已支持的自定义关键词格式；选文件后先预览总数/可执行/拒绝/重复/危险词，确认后才导入并留上一版备份，取消则当前规则不变。更新后会试加载：可执行条目异常骤降会自动退回旧规则；无障碍没开时只记待确认，不会误退回。含支付/登录/下载等危险词的按钮点前一票否决、绝不点。</div>
         <div class="row" style="margin-top:6px"><div class="t">规则库地址（默认已填，可删可换）</div>
           <div class="d">对话框里默认填的是本模块的跳过规则库地址，可直接更新；想用别人的就删掉换成你信任的 https:// 地址（同目录需有 .sha256 与 .sig）；删空保存 = 不联网更新、只用内置离线规则，默认地址不会再自动填回。</div></div>
         <div class="btns" style="margin-top:6px">
@@ -2580,6 +2580,8 @@ function doSync(targetProfile){
       let msg;
       const skipNote = r.skip_rules_sync === "updated"
           ? "，跳过规则新增 " + fmt(r.skip_added || 0) + " / 删除 " + fmt(r.skip_removed || 0)
+          : r.skip_rules_sync === "pending" ? "，跳过规则已更新，真加载待确认（打开广告清理或刷新界面会自动复核）"
+          : r.skip_rules_sync === "rolled_back" ? "，新跳过规则试加载异常，已自动退回旧规则"
           : r.skip_rules_sync === "kept" ? "，跳过规则已是最新或更新失败保留旧规则" : "";
       const keptNote = r.custom_kept !== undefined
         ? "，保留自定义 " + fmt(r.custom_kept || 0) + " 条" : "";
@@ -4090,6 +4092,13 @@ async function loadDiag(){
         "，规则条数=" + (d.skip_rules_count != null ? d.skip_rules_count : "?") +
         "，文件校验=" + (d.skip_rules_ok === false ? "不合规（会拒绝导入/更新；建议重新导入内置或可信规则）" : "通过") +
         "，最近命中=" + (d.skip_rule_last_hit || 0) +
+        "，真加载=" + ({confirmed:"已确认", stale:"报告已过期", unknown:"待确认"}[d.skip_load_state] || "待确认") +
+        (d.skip_load_state === "confirmed"
+          ? "（可执行 " + (d.skip_load_total_unique || 0) + " 条，拒绝 " +
+            (d.skip_load_total_rejected || 0) + "，重复 " + (d.skip_load_total_duplicates || 0) +
+            "，危险词 " + (d.skip_load_total_danger || 0) + "）" : "") +
+        "，试加载=" + ({pending:"待确认", confirmed:"已确认", rolled_back:"已退回旧规则",
+          rejected:"异常已保留旧规则", stale:"记录已作废", none:"无"}[d.skip_trial_status] || "无") +
         "，点击统计=" + (d.a11y_click_stats || "（暂无）"));
     if (d.block_top) lines.push("被拦最多(最近日志/引擎): " + d.block_top);
     if (d.leak_candidates) lines.push("漏网候选(最近日志允许): " + d.leak_candidates);
@@ -4253,8 +4262,20 @@ document.addEventListener("visibilitychange", () => {
 
 /* v3.47 规则库：地址默认填好可删可换；点更新/同步才联网（https + sha256 + Ed25519 验签） */
 window.__skipRulesUrl = "";
+function skipReasonText(reasons){
+  if (!reasons) return "无";
+  const names = {invalid_action:"动作不合规", no_action:"没有跳过/关闭动作",
+    no_semantic:"没有跳过/关闭语义", invalid_entry:"条目格式不对",
+    duplicate:"重复", limit:"超过条目上限", unsupported_format:"格式不支持"};
+  return String(reasons).split(",").map(x => {
+    const i = x.lastIndexOf(":");
+    return i > 0 ? (names[x.slice(0,i)] || x.slice(0,i)) + " " + x.slice(i+1) : x;
+  }).join("、");
+}
 async function refreshSkipRulesState(){
   try {
+    /* 先复核待确认的试加载：报告到了且异常会自动退回旧规则 */
+    try { await ctl("recheck-skip-rules-trial"); } catch(e) { }
     const r = await ctl("skip-rules-info");
     const el = $("#skipRulesState");
     if (el && r && r.ok){
@@ -4262,10 +4283,26 @@ async function refreshSkipRulesState(){
       window.__skipRulesUrl = cur;
       const inp = $("#skipRulesUrl");
       if (inp && document.activeElement !== inp) inp.value = cur;
-      el.textContent = "开屏跳过规则：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?") + " 条，已命中 " +
-        r.hits + " 次" + (r.valid === false ? "（当前规则文件校验不通过，建议重新导入）" : "") +
-        "。规则库地址：" + (cur ? cur : "已删空（只用内置离线规则，默认地址不会再自动填回）") +
-        "。更新走 https + sha256 + Ed25519 验签，全量拉取后校验、去重、原子替换，任何一步失败都保留旧规则并有上一版备份可回滚；你自己的自定义规则与白名单同步时只读不改、优先级更高，更新后会显示新增/删除/保留自定义多少。版本没变时普通更新会被拦，点「强制重新拉取」可重拉同一版本。导入只支持本项目自有格式 mylove-skip-rules/1。";
+      let loadTxt;
+      if (r.load_state === "confirmed")
+        loadTxt = "真加载已确认：内置 " + (r.load_builtin_objects || 0) + " 个规则对象展开 " +
+          (r.load_builtin_entries || 0) + " 条，可执行 " + (r.load_builtin_unique || 0) +
+          " 条；自定义可执行 " + (r.load_custom_unique || 0) + " 条；合计可执行 " +
+          (r.load_total_unique || 0) + " 条，拒绝 " + (r.load_total_rejected || 0) +
+          " 条，重复 " + (r.load_total_duplicates || 0) + " 条，危险词 " +
+          (r.load_total_danger || 0) + " 条" +
+          ((r.load_builtin_reasons || r.load_custom_reasons)
+            ? "（拒绝原因：" + skipReasonText([r.load_builtin_reasons, r.load_custom_reasons].filter(Boolean).join(",")) + "）" : "");
+      else if (r.load_state === "stale")
+        loadTxt = "真加载报告已过期（规则文件已变化，小应用还没重新加载），待确认；文件条数不等于真加载条数";
+      else
+        loadTxt = "真加载待确认（小应用还没生成加载报告；打开广告清理后刷新这里会自动复核），文件条数不等于真加载条数";
+      const trialTxt = r.trial_message ? "试加载：" + r.trial_message + "。" : "";
+      el.textContent = "开屏跳过规则：版本 " + (r.version || "未知") + "，文件规则对象 " +
+        (r.count != null ? r.count : "?") + " 个，自定义文件 " + (r.custom ? "有" : "无") +
+        "，已命中 " + (r.hits || 0) + " 次。" + loadTxt + "。" + trialTxt +
+        "规则库地址：" + (cur ? cur : "已删空（只用内置离线规则，默认地址不会再自动填回）") +
+        "。更新走 https + sha256 + Ed25519 验签，替换前语义预检、替换后核对真加载报告，可执行条目为 0 或异常骤降会自动退回旧规则；无障碍没开只记待确认不误退回。你自己的自定义规则与白名单只读不改、优先级更高。导入先预览后确认，取消则当前规则不变。";
       const sw = $("#swSkipSync"); if (sw) sw.checked = (r.sync_with_dns !== 0 && r.sync_with_dns !== false);
     }
   } catch(e) { }
@@ -4291,9 +4328,10 @@ $("#btnSkipRules").onclick = async (e) => {
     }
     if (!v){ toast("规则库地址是空的（默认地址已被删掉）：填入 https:// 地址并保存再更新；留空就继续用内置离线规则"); return; }
     const r = await act("update-skip-rules", "规则库已更新");
-    if (r && r.ok) toast("规则库已更新：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?")
-      + " 条，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
-      + " / 保留自定义 " + (r.custom_kept || 0) + " 条");
+    if (r && r.ok) toast("规则库已更新：版本 " + r.version + "，规则对象 " + (r.count != null ? r.count : "?")
+      + " 个，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
+      + " / 保留自定义 " + (r.custom_kept || 0) + " 条"
+      + (r.trial_status === "pending" ? "；真加载待确认" : ""));
   } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
 };
 $("#btnSkipRulesForce").onclick = async (e) => {
@@ -4307,9 +4345,10 @@ $("#btnSkipRulesForce").onclick = async (e) => {
       window.__skipRulesUrl = v;
     }
     const r = await act("update-skip-rules-force", "已强制重新拉取");
-    if (r && r.ok) toast("已强制重新拉取：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?")
-      + " 条，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
-      + " / 保留自定义 " + (r.custom_kept || 0) + " 条");
+    if (r && r.ok) toast("已强制重新拉取：版本 " + r.version + "，规则对象 " + (r.count != null ? r.count : "?")
+      + " 个，新增 " + (r.added || 0) + " / 删除 " + (r.removed || 0)
+      + " / 保留自定义 " + (r.custom_kept || 0) + " 条"
+      + (r.trial_status === "pending" ? "；真加载待确认" : ""));
   } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
 };
 $("#swSkipSync").onchange = async (e) => {
@@ -4323,8 +4362,28 @@ $("#skipRulesFile").onchange = async (e) => {
   if (!f) return;
   if (f.size > 65536){ toast("规则文件过大（上限 64KB），未导入"); return; }
   const text = await f.text();
-  const r = await act("import-skip-rules " + b64(text), "规则已导入");
-  if (r && r.ok) toast("规则已导入：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?") + " 条");
+  const pv = await ctl("preview-skip-rules " + b64(text));
+  if (!pv || !pv.ok){
+    toast("预览失败：" + ((pv && pv.error) || "未知错误") + "，当前规则不变");
+    refreshSkipRulesState(); return;
+  }
+  const targetTxt = pv.target === "custom" ? "自定义规则" : "内置规则库";
+  const msg = "导入预览（还没导入，当前规则不变）\n" +
+    "落点：" + targetTxt + (pv.version ? "，版本 " + pv.version : "") + "\n" +
+    "规则对象 " + (pv.objects || 0) + " 个，展开条目 " + (pv.entries || 0) + " 条\n" +
+    "可执行 " + (pv.unique_entries || 0) + " 条，拒绝 " + (pv.rejected_entries || 0) +
+    " 条，重复 " + (pv.duplicates || 0) + " 条，危险词 " + (pv.danger_entries || 0) + " 条\n" +
+    "主要拒绝原因：" + skipReasonText(pv.reasons) + "\n" +
+    "导入后合计可执行 " + (pv.total_unique_entries || 0) + " 条。\n" +
+    "确认导入？会留上一版备份；取消则当前规则完全不变。";
+  if (!confirm(msg)){
+    try { await ctl("cancel-preview-skip-rules"); } catch(err) { }
+    toast("已取消导入，当前规则不变");
+    refreshSkipRulesState(); return;
+  }
+  const r = await act("import-skip-rules " + b64(text) + " " + pv.candidate_sha256, "规则已导入");
+  if (r && r.ok) toast("规则已导入：版本 " + (r.version || "未知") + "，规则对象 " +
+    (r.count != null ? r.count : "?") + " 个");
   refreshSkipRulesState();
 };
 refreshSkipRulesState();

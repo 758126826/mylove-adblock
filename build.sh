@@ -55,13 +55,16 @@ fi
 mkdir -p build module
 # 应用名称/图标辅助程序 dex：有 JDK17+d8 时从源码重建，
 # 否则用仓库内已提交的 module/appmeta.dex（源码在 src/AppMeta.java）。
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ] && [ -n "${D8_JAR:-}" ]; then
+JAVA_HOME="${JAVA_HOME:-$PWD/tools/jdk-17.0.21.1+2}"
+D8_JAR="${D8_JAR:-$PWD/tools/android-14/lib/d8.jar}"
+if [ -x "$JAVA_HOME/bin/javac" ] && [ -f "$D8_JAR" ]; then
     mkdir -p build/appmeta-classes build/appmeta-dex
     "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 \
-        -d build/appmeta-classes src/AppMeta.java
+        -d build/appmeta-classes src/AppMeta.java src/mlmeta/SkipRuleParser.java \
+        src/mlmeta/SkipRuleCheck.java
     "$JAVA_HOME/bin/java" -cp "$D8_JAR" com.android.tools.r8.D8 \
         --min-api 26 --output build/appmeta-dex \
-        build/appmeta-classes/mlmeta/AppMeta.class
+        $(find build/appmeta-classes -name '*.class' | sort)
     cp build/appmeta-dex/classes.dex module/appmeta.dex
     echo "appmeta.dex 已从源码重建"
 elif [ -f module/appmeta.dex ]; then

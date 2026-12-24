@@ -1120,12 +1120,7 @@ ensure_defaults_inner() {
     # 才原子更新到包内新版（留 .prev）；用户从自填源更新到的
     # 更新版本不降级覆盖，custom 文件只读不碰。
     refresh_builtin_skip_rules
-    if [ -f "$DATA/skip_rules.json" ]; then
-        mkdir -p "$FLOAT_DIR" 2>/dev/null
-        cmp -s "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null || \
-            cp -f "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null
-        chmod 666 "$FLOAT_DIR/skip_rules.json" 2>/dev/null
-    fi
+    skip_sync_float_rules
     [ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
     [ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt"
     [ -f "$DATA/deep_apps.txt" ] || : > "$DATA/deep_apps.txt"
@@ -1459,8 +1454,15 @@ cmd_sync_one() { # $1=manual|auto $2=档位 $3=是否顺带更新跳过规则(0/
     # v3.47 两档一起同步时跳过规则只在最后更新一次（$3=0 跳过）。
     skip_sync="off"; skip_added=0; skip_removed=0
     if [ "${3:-1}" = "1" ] && [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
-        _skip_out=$(cmd_update_skip_rules 2>/dev/null)
-        if [ $? -eq 0 ]; then
+        _skip_out=$(cmd_update_skip_rules 2>/dev/null); _skip_rc=$?
+        _skip_trial=$(sync_json_str "$_skip_out" trial_status)
+        if [ "$_skip_trial" = "rolled_back" ]; then
+            skip_sync="rolled_back"
+        elif [ "$_skip_rc" -eq 0 ] && [ "$_skip_trial" = "pending" ]; then
+            skip_sync="pending"
+            skip_added=$(sync_json_num "$_skip_out" added)
+            skip_removed=$(sync_json_num "$_skip_out" removed)
+        elif [ "$_skip_rc" -eq 0 ]; then
             skip_sync="updated"
             skip_added=$(sync_json_num "$_skip_out" added)
             skip_removed=$(sync_json_num "$_skip_out" removed)
@@ -1506,8 +1508,15 @@ cmd_sync() { # $1=manual|auto $2=可选档位（空=手动两档一起）
     [ "$_rc_full" -ne 0 ] && _ok_full=0
     skip_sync="off"; skip_added=0; skip_removed=0
     if [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
-        _skip_out=$(cmd_update_skip_rules 2>/dev/null)
-        if [ $? -eq 0 ]; then
+        _skip_out=$(cmd_update_skip_rules 2>/dev/null); _skip_rc=$?
+        _skip_trial=$(sync_json_str "$_skip_out" trial_status)
+        if [ "$_skip_trial" = "rolled_back" ]; then
+            skip_sync="rolled_back"
+        elif [ "$_skip_rc" -eq 0 ] && [ "$_skip_trial" = "pending" ]; then
+            skip_sync="pending"
+            skip_added=$(sync_json_num "$_skip_out" added)
+            skip_removed=$(sync_json_num "$_skip_out" removed)
+        elif [ "$_skip_rc" -eq 0 ]; then
             skip_sync="updated"
             skip_added=$(sync_json_num "$_skip_out" added)
             skip_removed=$(sync_json_num "$_skip_out" removed)
@@ -3095,6 +3104,307 @@ skip_rules_meta() { # 输出 version|hits（与 WebUI/诊断同口径）
     case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
     printf '%s|%s' "$ver" "$hits"
 }
+# v3.49 低风险三项：规则真加载报告、更新试加载退回、导入预览。
+# 解析统计由共享 SkipRuleParser 经 appmeta.dex 短跑产出，
+# 与小应用真加载同一口径；报告只含计数/原因分类/文件指纹，
+# 不含规则原文与个人信息。
+skip_file_sha() { # file -> sha256 或空
+    [ -f "$1" ] || return 0
+    command -v sha256sum >/dev/null 2>&1 || return 0
+    sha256sum "$1" 2>/dev/null | awk '{print $1}'
+}
+skip_kv_get() { # file key -> value（只取第一行，限长）
+    [ -f "$1" ] || return 0
+    awk -v k="$2" -F= '$1==k {sub(/^[^=]*=/,""); print substr($0,1,240); exit}' "$1" 2>/dev/null
+}
+skip_kv_text_get() { # text key -> value
+    printf '%s\n' "$1" | awk -v k="$2" -F= '$1==k {sub(/^[^=]*=/,""); print substr($0,1,240); exit}'
+}
+skip_num_or0() {
+    case "$1" in ''|*[!0-9-]*) echo 0 ;; *) echo "$1" ;; esac
+}
+skip_load_state() { # confirmed|stale|unknown
+    _lr="$FLOAT_DIR/skip_rules_load.txt"
+    [ -f "$_lr" ] || { echo unknown; return; }
+    [ "$(skip_kv_get "$_lr" format)" = "mylove-skip-load/1" ] || { echo unknown; return; }
+    _rb=$(skip_kv_get "$_lr" builtin_sha256)
+    _rc=$(skip_kv_get "$_lr" custom_sha256)
+    _db=$(skip_file_sha "$DATA/skip_rules.json")
+    _dc=$(skip_file_sha "$DATA/custom_a11y_rules.json")
+    # 无 sha256sum 时无法核对文件对应关系，如实未知不冒充确认
+    if [ -z "$_db" ] && [ -f "$DATA/skip_rules.json" ]; then echo unknown; return; fi
+    if [ -z "$_dc" ] && [ -f "$DATA/custom_a11y_rules.json" ]; then echo unknown; return; fi
+    if [ "$_rb" = "$_db" ] && [ "$_rc" = "$_dc" ]; then echo confirmed
+    else echo stale; fi
+}
+skip_trial_status() {
+    if [ -f "$DATA/.skip_trial_pending" ]; then echo pending; return; fi
+    _ts=$(skip_kv_get "$DATA/.skip_trial_result" status)
+    case "$_ts" in confirmed|rolled_back|rejected|stale|error) echo "$_ts" ;;
+        *) echo none ;; esac
+}
+skip_trial_message() {
+    if [ -f "$DATA/.skip_trial_pending" ]; then
+        skip_kv_get "$DATA/.skip_trial_pending" message; return
+    fi
+    skip_kv_get "$DATA/.skip_trial_result" message
+}
+skip_load_json_fields() { # full|compact -> JSON 片段（无外层花括号）
+    _lr="$FLOAT_DIR/skip_rules_load.txt"
+    _state=$(skip_load_state)
+    _trial=$(skip_trial_status)
+    _tmsg=$(skip_trial_message)
+    if [ "$1" = "compact" ]; then
+        printf '"skip_load_state":"%s","skip_load_total_unique":%s,"skip_load_total_rejected":%s,"skip_load_total_duplicates":%s,"skip_load_total_danger":%s,"skip_load_builtin_unique":%s,"skip_load_custom_unique":%s,"skip_trial_status":"%s"' \
+            "$_state" \
+            "$(skip_num_or0 "$(skip_kv_get "$_lr" total_unique_entries)")" \
+            "$(skip_num_or0 "$(skip_kv_get "$_lr" total_rejected_entries)")" \
+            "$(skip_num_or0 "$(skip_kv_get "$_lr" total_duplicates)")" \
+            "$(skip_num_or0 "$(skip_kv_get "$_lr" total_danger_entries)")" \
+            "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_unique_entries)")" \
+            "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_unique_entries)")" \
+            "$_trial"
+        return
+    fi
+    printf '"load_state":"%s","load_at_ms":%s,"load_builtin_objects":%s,"load_builtin_entries":%s,"load_builtin_accepted":%s,"load_builtin_unique":%s,"load_builtin_rejected":%s,"load_builtin_duplicates":%s,"load_builtin_danger":%s,"load_builtin_reasons":"%s","load_custom_objects":%s,"load_custom_entries":%s,"load_custom_accepted":%s,"load_custom_unique":%s,"load_custom_rejected":%s,"load_custom_duplicates":%s,"load_custom_danger":%s,"load_custom_reasons":"%s","load_total_unique":%s,"load_total_rejected":%s,"load_total_duplicates":%s,"load_total_danger":%s,"trial_status":"%s","trial_message":"%s"' \
+        "$_state" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" loaded_at_ms)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_objects)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_accepted_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_unique_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_rejected_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_duplicates)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" builtin_danger_entries)")" \
+        "$(json_escape "$(skip_kv_get "$_lr" builtin_reasons)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_objects)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_accepted_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_unique_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_rejected_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_duplicates)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" custom_danger_entries)")" \
+        "$(json_escape "$(skip_kv_get "$_lr" custom_reasons)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" total_unique_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" total_rejected_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" total_duplicates)")" \
+        "$(skip_num_or0 "$(skip_kv_get "$_lr" total_danger_entries)")" \
+        "$_trial" "$(json_escape "$_tmsg")"
+}
+skip_parse_check() { # SkipRuleCheck 参数... -> key=value；失败 return 1
+    [ -f "$MODDIR/appmeta.dex" ] || return 1
+    _app_process_bin="${ML_APP_PROCESS:-app_process}"
+    command -v "$_app_process_bin" >/dev/null 2>&1 || return 1
+    if command -v timeout >/dev/null 2>&1; then
+        _out=$(ANDROID_ROOT=/system ANDROID_DATA=/data \
+            ANDROID_STORAGE=/storage EXTERNAL_STORAGE=/sdcard \
+            CLASSPATH="$MODDIR/appmeta.dex" timeout 10 "$_app_process_bin" \
+            /system/bin mlmeta.SkipRuleCheck "$@" 2>/dev/null)
+    else
+        _out=$(ANDROID_ROOT=/system ANDROID_DATA=/data \
+            ANDROID_STORAGE=/storage EXTERNAL_STORAGE=/sdcard \
+            CLASSPATH="$MODDIR/appmeta.dex" "$_app_process_bin" \
+            /system/bin mlmeta.SkipRuleCheck "$@" 2>/dev/null)
+    fi
+    [ "$(skip_kv_text_get "$_out" ok)" = "1" ] || return 1
+    printf '%s\n' "$_out"
+}
+skip_target_slot() { # file -> builtin|custom（与导入落点一致）
+    if [ "$(head -c 64 "$1" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)" = "[" ] \
+        || grep -q '"popup_rules"[[:space:]]*:' "$1" 2>/dev/null \
+        || { grep -q '"keywords"[[:space:]]*:' "$1" 2>/dev/null \
+             && ! grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$1" 2>/dev/null; }; then
+        echo custom
+    else
+        echo builtin
+    fi
+}
+skip_validate_candidate() { # file -> 0 合规；原因在 SKIP_RULES_ERR
+    skip_rules_validate "$1" || return $?
+    if [ -x "$ENGINE" ]; then
+        _ec=$("$ENGINE" --check-skip-rules "$1" 2>/dev/null)
+        case "$_ec" in bad:*) SKIP_RULES_ERR="${_ec#bad: }"; return 1 ;; esac
+    fi
+    return 0
+}
+skip_dedup_candidate() { # src dst：自有格式精确重复对象去重后校验，失败用原文件
+    cp -f "$1" "$2" 2>/dev/null || return 1
+    if grep -q '"mylove-skip-rules/1"' "$1" 2>/dev/null; then
+        _dd="$2.dedup.$$"
+        if skip_rules_dedup "$1" "$_dd" && [ -s "$_dd" ] && \
+           skip_rules_validate "$_dd" >/dev/null 2>&1; then
+            cp -f "$_dd" "$2" 2>/dev/null
+        fi
+        rm -f "$_dd"
+    fi
+    return 0
+}
+skip_atomic_copy() { # src dst
+    mkdir -p "$(dirname "$2")" 2>/dev/null
+    cp -f "$1" "$2.tmp.$$" 2>/dev/null && mv -f "$2.tmp.$$" "$2" 2>/dev/null || {
+        rm -f "$2.tmp.$$"; return 1; }
+    chmod 666 "$2" 2>/dev/null
+    return 0
+}
+skip_sync_float_rules() {
+    mkdir -p "$FLOAT_DIR" 2>/dev/null
+    if [ -f "$DATA/skip_rules.json" ]; then
+        cmp -s "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null || \
+            skip_atomic_copy "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json"
+    else
+        rm -f "$FLOAT_DIR/skip_rules.json" 2>/dev/null
+    fi
+    # 自定义规则以 DATA 为准同步到小应用目录；DATA 没有就清掉
+    # 小应用目录残留，避免真加载报告与当前规则对不上。
+    if [ -f "$DATA/custom_a11y_rules.json" ]; then
+        cmp -s "$DATA/custom_a11y_rules.json" "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null || \
+            skip_atomic_copy "$DATA/custom_a11y_rules.json" "$FLOAT_DIR/custom_a11y_rules.json"
+    else
+        rm -f "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null
+    fi
+}
+skip_trial_abnormal() { # old_unique new_unique
+    case "$2" in ''|*[!0-9-]*) return 1 ;; esac
+    [ "$2" -eq 0 ] && return 0
+    case "$1" in ''|*[!0-9-]*) return 1 ;; esac
+    [ "$1" -ge 20 ] && [ $(( $2 * 2 )) -lt "$1" ]
+}
+skip_trial_write_result() { # status message old_unique new_unique
+    printf 'status=%s\nmessage=%s\nold_unique=%s\nnew_unique=%s\ntime=%s\n' \
+        "$1" "$2" "${3:-}" "${4:-}" "$(date +%s)" \
+        > "$DATA/.skip_trial_result.tmp.$$" 2>/dev/null && \
+        mv -f "$DATA/.skip_trial_result.tmp.$$" "$DATA/.skip_trial_result" 2>/dev/null
+}
+# 复核待确认的试加载：报告与候选文件指纹对上才判定；
+# 异常则从 .prev 恢复旧规则且不拿坏文件覆盖好备份。
+# 结果写 SKIP_TRIAL_STATUS / SKIP_TRIAL_MESSAGE。
+skip_trial_recheck_internal() {
+    SKIP_TRIAL_STATUS=$(skip_trial_status)
+    SKIP_TRIAL_MESSAGE=$(skip_trial_message)
+    [ -f "$DATA/.skip_trial_pending" ] || return 0
+    _pf="$DATA/.skip_trial_pending"
+    _cand_sha=$(skip_kv_get "$_pf" candidate_sha256)
+    _old_present=$(skip_kv_get "$_pf" old_present)
+    _old_sha=$(skip_kv_get "$_pf" old_sha256)
+    _old_unique=$(skip_kv_get "$_pf" old_unique)
+    _old_sig=$(skip_kv_get "$_pf" old_sig)
+    _cur_sha=$(skip_file_sha "$DATA/skip_rules.json")
+    if [ -n "$_cand_sha" ] && [ "$_cur_sha" != "$_cand_sha" ]; then
+        rm -f "$_pf"
+        SKIP_TRIAL_STATUS=stale
+        SKIP_TRIAL_MESSAGE="跳过规则已被其它操作更换，旧试加载记录已作废"
+        skip_trial_write_result stale "$SKIP_TRIAL_MESSAGE" "$_old_unique" ""
+        return 0
+    fi
+    if [ "$(skip_load_state)" != "confirmed" ]; then
+        SKIP_TRIAL_STATUS=pending
+        SKIP_TRIAL_MESSAGE="新跳过规则已更新，真加载待确认（打开广告清理或稍后刷新界面会自动复核）"
+        return 0
+    fi
+    _new_unique=$(skip_num_or0 "$(skip_kv_get "$FLOAT_DIR/skip_rules_load.txt" total_unique_entries)")
+    if skip_trial_abnormal "$_old_unique" "$_new_unique"; then
+        _restored=0
+        if [ "$_old_present" = "1" ]; then
+            if [ -f "$DATA/skip_rules.json.prev" ] && \
+               { [ -z "$_old_sha" ] || [ "$(skip_file_sha "$DATA/skip_rules.json.prev")" = "$_old_sha" ]; }; then
+                skip_atomic_copy "$DATA/skip_rules.json.prev" "$DATA/skip_rules.json" && _restored=1
+            fi
+        else
+            rm -f "$DATA/skip_rules.json" 2>/dev/null; _restored=1
+        fi
+        if [ "$_restored" = "1" ]; then
+            skip_sync_float_rules
+            if [ -n "$_old_sig" ]; then
+                printf '%s\n' "$_old_sig" > "$DATA/.skip_rules_sig" 2>/dev/null
+            else
+                rm -f "$DATA/.skip_rules_sig" 2>/dev/null
+            fi
+            rm -f "$_pf"
+            SKIP_TRIAL_STATUS=rolled_back
+            SKIP_TRIAL_MESSAGE="新跳过规则试加载异常（可执行条目从 ${_old_unique:-未知} 变成 $_new_unique），已自动退回旧规则"
+            skip_trial_write_result rolled_back "$SKIP_TRIAL_MESSAGE" "$_old_unique" "$_new_unique"
+        else
+            SKIP_TRIAL_STATUS=pending
+            SKIP_TRIAL_MESSAGE="新跳过规则试加载异常，但旧规则备份对不上，未自动退回，请重新同步规则"
+        fi
+        return 0
+    fi
+    rm -f "$_pf"
+    SKIP_TRIAL_STATUS=confirmed
+    SKIP_TRIAL_MESSAGE="新跳过规则真加载已确认（可执行条目 $_new_unique 条）"
+    skip_trial_write_result confirmed "$SKIP_TRIAL_MESSAGE" "$_old_unique" "$_new_unique"
+    return 0
+}
+cmd_recheck_skip_rules_trial() {
+    ensure_defaults
+    skip_trial_recheck_internal
+    printf '{"ok":true,"trial_status":"%s","trial_message":"%s","load_state":"%s"}\n' \
+        "$SKIP_TRIAL_STATUS" "$(json_escape "$SKIP_TRIAL_MESSAGE")" "$(skip_load_state)"
+}
+skip_stats_json_from_kv() { # text prefix -> JSON 片段
+    _txt="$1"; _pre="$2"
+    printf '"objects":%s,"accepted_objects":%s,"rejected_objects":%s,"entries":%s,"accepted_entries":%s,"unique_entries":%s,"rejected_entries":%s,"duplicates":%s,"danger_entries":%s,"reasons":"%s"' \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_objects")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_accepted_objects")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_rejected_objects")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_entries")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_accepted_entries")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_unique_entries")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_rejected_entries")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_duplicates")")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_txt" "${_pre}_danger_entries")")" \
+        "$(json_escape "$(skip_kv_text_get "$_txt" "${_pre}_reasons")")"
+}
+cmd_preview_skip_rules() { # b64(json)：只预览不替换，确认导入时核对指纹
+    ensure_defaults
+    tmp="$DATA/.skip_rules_preview.$$"; rm -f "$tmp" "$tmp.parse"
+    if ! decode_limited "$1" "$tmp"; then
+        rm -f "$tmp"; printf '{"ok":false,"error":"导入文件过大（上限 64KB）或解码失败"}\n'; return 1
+    fi
+    _sz=$(wc -c < "$tmp" 2>/dev/null | tr -d ' ')
+    case "$_sz" in ''|*[!0-9]*|0) rm -f "$tmp"; echo '{"ok":false,"error":"导入文件为空，未导入"}'; return 1 ;; esac
+    if [ "$_sz" -gt 65536 ]; then
+        rm -f "$tmp"; echo '{"ok":false,"error":"导入文件超过 64KB 上限，未导入"}'; return 1
+    fi
+    _target=$(skip_target_slot "$tmp")
+    if ! skip_validate_candidate "$tmp"; then
+        _verr="$SKIP_RULES_ERR"; rm -f "$tmp"
+        printf '{"ok":false,"error":"规则文件不合规（%s），未导入，当前规则不变"}\n' "$(json_escape "${_verr:-格式不对}")"
+        return 1
+    fi
+    # 内置格式导入时会精确去重，预览按去重后口径算，与真加载一致
+    if [ "$_target" = "builtin" ]; then
+        skip_dedup_candidate "$tmp" "$tmp.parse" || cp -f "$tmp" "$tmp.parse" 2>/dev/null
+        _other="$DATA/custom_a11y_rules.json"
+    else
+        cp -f "$tmp" "$tmp.parse" 2>/dev/null
+        _other="$DATA/skip_rules.json"
+    fi
+    [ -f "$_other" ] || _other="-"
+    _stats=$(skip_parse_check preview "$_target" "$tmp.parse" "$_other")
+    if [ $? -ne 0 ] || [ -z "$_stats" ]; then
+        rm -f "$tmp" "$tmp.parse"
+        echo '{"ok":false,"error":"规则预览失败（本机校验程序不可用），未导入，当前规则不变"}'
+        return 1
+    fi
+    _sha=$(skip_file_sha "$tmp")
+    printf 'sha256=%s\ntarget=%s\ntime=%s\n' "$_sha" "$_target" "$(date +%s)" \
+        > "$DATA/.skip_preview.tmp.$$" 2>/dev/null && \
+        mv -f "$DATA/.skip_preview.tmp.$$" "$DATA/.skip_preview" 2>/dev/null
+    rm -f "$tmp" "$tmp.parse"
+    printf '{"ok":true,"preview":true,"target":"%s","candidate_sha256":"%s","version":"%s",%s,"total_unique_entries":%s,"total_rejected_entries":%s,"total_duplicates":%s,"total_danger_entries":%s}\n' \
+        "$_target" "$_sha" \
+        "$(json_escape "$(skip_kv_text_get "$_stats" candidate_version)")" \
+        "$(skip_stats_json_from_kv "$_stats" candidate)" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_stats" total_unique_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_stats" total_rejected_entries)")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_stats" total_duplicates)")" \
+        "$(skip_num_or0 "$(skip_kv_text_get "$_stats" total_danger_entries)")"
+}
+cmd_cancel_preview_skip_rules() {
+    rm -f "$DATA/.skip_preview" 2>/dev/null
+    echo '{"ok":true,"cancelled":true}'
+}
 cmd_skip_rules_info() {
     ensure_defaults
     meta=$(skip_rules_meta)
@@ -3104,8 +3414,11 @@ cmd_skip_rules_info() {
     fi
     _si_cnt=$(skip_rules_count "$DATA/skip_rules.json")
     _si_err=$(head -n 1 "$FLOAT_DIR/skip_rules_error.txt" 2>/dev/null | cut -c1-200)
-    printf '{"ok":true,"version":"%s","hits":%s,"rules":%s,"valid":%s,"url":"%s","rule_error":"%s","sync_with_dns":%s}\n' \
-        "${meta%%|*}" "${meta##*|}" "$_si_cnt" "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")" "$(json_escape "$_si_err")" "$(cfg_bool skip_rules_sync 1)"
+    printf '{"ok":true,"version":"%s","hits":%s,"rules":%s,"count":%s,"custom":%s,"valid":%s,"url":"%s","rule_error":"%s","sync_with_dns":%s,%s}\n' \
+        "${meta%%|*}" "${meta##*|}" "$_si_cnt" "$_si_cnt" \
+        "$([ -f "$DATA/custom_a11y_rules.json" ] && echo true || echo false)" \
+        "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")" "$(json_escape "$_si_err")" "$(cfg_bool skip_rules_sync 1)" \
+        "$(skip_load_json_fields full)"
 }
 cmd_update_skip_rules() { # [url|force] 仅用户点击/同步调用；force=强制重拉同一版本
     ensure_defaults
@@ -3171,9 +3484,68 @@ cmd_update_skip_rules() { # [url|force] 仅用户点击/同步调用；force=强
         rm -f "$_old_words" "$_new_words"
         case "$_s_add" in ''|*[!0-9]*) _s_add=0 ;; esac
         case "$_s_rm" in ''|*[!0-9]*) _s_rm=0 ;; esac
+        # v3.49 更新试加载预检：共享解析器语义统计与真加载同口径。
+        # 新版可执行为 0，或旧版不少于 20 且新版少于旧版一半，
+        # 判定异常不替换；预检程序不可用不阻断，替换后报告复核。
+        _trial_old_present=0; [ -f "$DATA/skip_rules.json" ] && _trial_old_present=1
+        _trial_old_sha=$(skip_file_sha "$DATA/skip_rules.json")
+        _trial_old_sig="$oldsig"
+        _trial_old_unique=-1; _trial_new_unique=-1
+        skip_dedup_candidate "$tmp" "$tmp.parse" || cp -f "$tmp" "$tmp.parse" 2>/dev/null
+        _old_builtin="$DATA/skip_rules.json"; [ -f "$_old_builtin" ] || _old_builtin="-"
+        _custom_file="$DATA/custom_a11y_rules.json"; [ -f "$_custom_file" ] || _custom_file="-"
+        _old_stats=$(skip_parse_check combined "$_old_builtin" "$_custom_file")
+        if [ $? -eq 0 ] && [ -n "$_old_stats" ]; then
+            _trial_old_unique=$(skip_num_or0 "$(skip_kv_text_get "$_old_stats" total_unique_entries)")
+        elif [ "$(skip_load_state)" = "confirmed" ]; then
+            _trial_old_unique=$(skip_num_or0 "$(skip_kv_get "$FLOAT_DIR/skip_rules_load.txt" total_unique_entries)")
+        fi
+        _new_stats=$(skip_parse_check preview builtin "$tmp.parse" "$_custom_file")
+        if [ $? -eq 0 ] && [ -n "$_new_stats" ]; then
+            _trial_new_unique=$(skip_num_or0 "$(skip_kv_text_get "$_new_stats" total_unique_entries)")
+        fi
+        rm -f "$tmp.parse"
+        if [ "$_trial_new_unique" -ge 0 ] && \
+           skip_trial_abnormal "$_trial_old_unique" "$_trial_new_unique"; then
+            _trial_msg="新跳过规则试加载异常（可执行条目从 $_trial_old_unique 变成 $_trial_new_unique），已保留旧规则，没有替换"
+            skip_trial_write_result rejected "$_trial_msg" "$_trial_old_unique" "$_trial_new_unique"
+            rm -f "$tmp" "$tmp.sha" "$tmp.sig"
+            printf '{"ok":false,"error":"%s","trial_status":"rolled_back","trial_message":"%s"}\n' \
+                "$(json_escape "$_trial_msg")" "$(json_escape "$_trial_msg")"
+            return 1
+        fi
         if skip_rules_install_file "$tmp"; then
             printf '%s\n' "$newsig" > "$DATA/.skip_rules_sig" 2>/dev/null
             rm -f "$tmp" "$tmp.sha" "$tmp.sig"
+            # v3.49 替换后试加载复核：核对真加载报告与候选指纹，
+            # 异常自动退回 .prev；无障碍未开/报告未到只记待确认。
+            _trial_cand_sha=$(skip_file_sha "$DATA/skip_rules.json")
+            printf 'candidate_sha256=%s\nold_present=%s\nold_sha256=%s\nold_unique=%s\nnew_unique=%s\nold_sig=%s\nversion=%s\ntime=%s\nmessage=%s\n' \
+                "$_trial_cand_sha" "$_trial_old_present" "$_trial_old_sha" \
+                "$_trial_old_unique" "$_trial_new_unique" "$_trial_old_sig" \
+                "$newver" "$(date +%s)" \
+                "新跳过规则已更新，真加载待确认（打开广告清理或稍后刷新界面会自动复核）" \
+                > "$DATA/.skip_trial_pending.tmp.$$" 2>/dev/null && \
+                mv -f "$DATA/.skip_trial_pending.tmp.$$" "$DATA/.skip_trial_pending" 2>/dev/null
+            if [ "$(a11y_running)" = "true" ]; then
+                _trial_wait="${ML_SKIP_TRIAL_WAIT_SEC:-7}"
+                case "$_trial_wait" in ''|*[!0-9]*) _trial_wait=7 ;; esac
+                [ "$_trial_wait" -gt 15 ] && _trial_wait=15
+                _trial_i=0
+                while [ "$_trial_i" -lt "$_trial_wait" ]; do
+                    skip_trial_recheck_internal
+                    [ "$SKIP_TRIAL_STATUS" != "pending" ] && break
+                    sleep 1; _trial_i=$(( _trial_i + 1 ))
+                done
+                if [ "$SKIP_TRIAL_STATUS" = "pending" ]; then
+                    skip_trial_recheck_internal
+                fi
+                if [ "$SKIP_TRIAL_STATUS" = "rolled_back" ]; then
+                    printf '{"ok":false,"error":"%s","trial_status":"rolled_back","trial_message":"%s"}\n' \
+                        "$(json_escape "$SKIP_TRIAL_MESSAGE")" "$(json_escape "$SKIP_TRIAL_MESSAGE")"
+                    return 1
+                fi
+            fi
             _info=$(cmd_skip_rules_info)
             printf '%s,"added":%s,"removed":%s,"custom_kept":%s,"forced":%s}\n' \
                 "${_info%\}}" "$_s_add" "$_s_rm" "$(custom_kept_count)" "$force"
@@ -3209,35 +3581,58 @@ cmd_set_skip_rules_url() { # b64(url)：规则库地址（默认已填，可删�
         echo '{"ok":false,"error":"写入 config.conf 失败"}'; return 1
     fi
 }
-cmd_import_skip_rules() { # b64(json)：只支持本项目自有格式 mylove-skip-rules/1
+cmd_import_skip_rules() { # b64(json) [candidate_sha256]
+    # v3.49 手动导入先预览后确认：没有预览标记、指纹/落点对不上
+    # 或预览过期，一律不导入，当前规则完全不变。
     ensure_defaults
-    tmp="$DATA/.skip_rules_imp.$$"; rm -f "$tmp"
-    if ! decode_limited "$1" "$tmp"; then rm -f "$tmp"; printf '{"ok":false,"error":"导入文件过大（上限 64KB）或解码失败"}
-'; return 1; fi
-    if [ "$(head -c 64 "$tmp" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)" = "[" ] \
-        || grep -q '"popup_rules"[[:space:]]*:' "$tmp" 2>/dev/null \
-        || { grep -q '"keywords"[[:space:]]*:' "$tmp" 2>/dev/null \
-             && ! grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$tmp" 2>/dev/null; }; then
-        if skip_rules_validate "$tmp"; then
-            if [ -x "$ENGINE" ]; then
-                _ec=$("$ENGINE" --check-skip-rules "$tmp" 2>/dev/null)
-                case "$_ec" in bad:*) _verr="${_ec#bad: }"; rm -f "$tmp"
-                    printf '{"ok":false,"error":"自定义规则文件不合规（%s），已拒绝并保留旧规则"}\n' "$_verr"; return 1 ;; esac
-            fi
-            cp -f "$DATA/custom_a11y_rules.json" "$DATA/custom_a11y_rules.json.prev" 2>/dev/null
-            cp -f "$tmp" "$DATA/custom_a11y_rules.json" 2>/dev/null
-            mkdir -p "$FLOAT_DIR" 2>/dev/null
-            cp -f "$tmp" "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null; chmod 666 "$FLOAT_DIR/custom_a11y_rules.json" 2>/dev/null
-            rm -f "$tmp"; cmd_skip_rules_info
-        else _verr="$SKIP_RULES_ERR"; rm -f "$tmp"
-            printf '{"ok":false,"error":"自定义规则文件不合规（%s），已拒绝并保留旧规则"}\n' "${_verr:-格式不对}"; return 1; fi
-    elif skip_rules_install_file "$tmp"; then
-        rm -f "$tmp" "$DATA/.skip_rules_sig"; cmd_skip_rules_info
-    else
-        _verr="$SKIP_RULES_ERR"; rm -f "$tmp"
-        printf '{"ok":false,"error":"规则文件不合规（%s），已拒绝并保留旧规则"}
-' "${_verr:-格式不对}"; return 1
+    tmp="$DATA/.skip_rules_import.$$"; rm -f "$tmp"
+    if ! decode_limited "$1" "$tmp"; then
+        rm -f "$tmp"; printf '{"ok":false,"error":"导入文件过大（上限 64KB）或解码失败"}\n'; return 1
     fi
+    _sz=$(wc -c < "$tmp" 2>/dev/null | tr -d ' ')
+    case "$_sz" in ''|*[!0-9]*|0) rm -f "$tmp"; echo '{"ok":false,"error":"导入文件为空，未导入"}'; return 1 ;; esac
+    if [ "$_sz" -gt 65536 ]; then
+        rm -f "$tmp"; echo '{"ok":false,"error":"导入文件超过 64KB 上限，未导入"}'; return 1
+    fi
+    _target=$(skip_target_slot "$tmp")
+    _sha=$(skip_file_sha "$tmp")
+    _want_sha="${2:-}"
+    _mark_sha=$(skip_kv_get "$DATA/.skip_preview" sha256)
+    _mark_target=$(skip_kv_get "$DATA/.skip_preview" target)
+    _mark_time=$(skip_kv_get "$DATA/.skip_preview" time)
+    case "$_mark_time" in ''|*[!0-9]*) _mark_time=0 ;; esac
+    if [ -z "$_sha" ] || [ "$_mark_sha" != "$_sha" ] || \
+       [ "$_mark_target" != "$_target" ] || \
+       { [ -n "$_want_sha" ] && [ "$_want_sha" != "$_sha" ]; } || \
+       [ $(( $(date +%s) - _mark_time )) -gt 600 ]; then
+        rm -f "$tmp"
+        echo '{"ok":false,"error":"请先预览这个规则文件，确认后再导入；当前规则不变"}'
+        return 1
+    fi
+    if ! skip_validate_candidate "$tmp"; then
+        _verr="$SKIP_RULES_ERR"; rm -f "$tmp"
+        printf '{"ok":false,"error":"规则文件不合规（%s），未导入，当前规则不变"}\n' "$(json_escape "${_verr:-格式不对}")"
+        return 1
+    fi
+    if [ "$_target" = "custom" ]; then
+        # 自定义格式落 custom_a11y_rules.json，留 .prev 备份，
+        # 原子替换并同步小应用目录；内置规则不动。
+        if [ -f "$DATA/custom_a11y_rules.json" ]; then
+            cp -f "$DATA/custom_a11y_rules.json" "$DATA/custom_a11y_rules.json.prev" 2>/dev/null
+        fi
+        if ! skip_atomic_copy "$tmp" "$DATA/custom_a11y_rules.json"; then
+            rm -f "$tmp"; echo '{"ok":false,"error":"自定义规则导入失败，当前规则不变"}'; return 1
+        fi
+        skip_sync_float_rules
+    else
+        if ! skip_rules_install_file "$tmp"; then
+            rm -f "$tmp"; echo '{"ok":false,"error":"规则文件安装失败，当前规则不变"}'; return 1
+        fi
+        rm -f "$DATA/.skip_rules_sig" 2>/dev/null
+    fi
+    rm -f "$tmp" "$DATA/.skip_preview"
+    info=$(cmd_skip_rules_info)
+    printf '%s\n' "$info" | sed "s/}$/,\"imported_target\":\"$_target\"}/"
 }
 version_linkage() { # 输出 ok|bad:原因；版本号全联动：prop/adclean/engine（customize 装完被管理器删，存在才比对）
     _vp=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r ')
@@ -3486,17 +3881,18 @@ cmd_diag_impl() {
         return
     fi
     if [ "$_diag_mode" = "diag_rules" ]; then
-        printf '{"ok":true,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"skip_rules_ok":%s}\n' \
+        printf '{"ok":true,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"skip_rules_ok":%s,%s}\n' \
             "$(json_escape "$skip_ver")" "$(_num "$skip_hits")" \
             "$(json_escape "$diag_block_top")" \
             "$(json_escape "$diag_block_top_white")" \
             "$(json_escape "$diag_leak")" \
             "$(_num "$(skip_rules_count "$DATA/skip_rules.json")")" \
             "$(_num "$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1)")" \
-            "$(skip_rules_ok_file "$DATA/skip_rules.json" && echo true || echo false)"
+            "$(skip_rules_ok_file "$DATA/skip_rules.json" && echo true || echo false)" \
+            "$(skip_load_json_fields compact)"
         return
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,"version_linkage":"%s"}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,%s,"version_linkage":"%s"}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -3534,6 +3930,7 @@ cmd_diag_impl() {
         "$(skip_rules_ok_file "$DATA/skip_rules.json" && echo true || echo false)" \
         "$(awk '{print $1}' "$DATA/.a11y_precheck" 2>/dev/null | head -n 1)" \
         "$(if command -v pm >/dev/null 2>&1 && pm list packages "$A11Y_PKG" 2>/dev/null | grep -qx "package:$A11Y_PKG"; then echo true; else echo false; fi)" \
+        "$(skip_load_json_fields compact)" \
         "$(json_escape "$(version_linkage)")"
 }
 
@@ -3730,7 +4127,7 @@ reload_or_warn() {
 # 只读与同步命令不占主锁（同步下载不阻塞手动启动，见锁说明）；
 # 其余写命令持主锁串行化，有界等待后报明占用者。
 case "$1" in
-    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|diag-part|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper|skip-rules-info|update-skip-rules|update-skip-rules-force) ;;
+    status|get-apps|get-app-lists|get-custom|get-sources|check-domain|open-url|get-log|mark-capture|open-a11y-settings|clean-fetch|get-clean-hide|sync|sync-auto|get-icon|gen-apps-meta|diag|diag-full|diag-part|watchdog|selfcheck|upload-issue|add-source|housekeeping|get-a11y-apps|get-wallpaper|skip-rules-info|update-skip-rules|update-skip-rules-force) ;;
     start) lock_acquire_main "启动" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
     watchdog-check) lock_acquire_main "看护拉起" 5 || { echo '{"ok":true,"watchdog":"skipped-busy"}'; exit 0; } ;;
     stop) lock_acquire_main "停止" || lock_busy "${ML_LOCK_TIMEOUT:-30}" ;;
@@ -3771,6 +4168,7 @@ case "$1" in
         echo '{"ok":true,"log_auto_off":false}' ;;
     status) cmd_status ;;
     diag) cmd_diag ;;
+    diag-full) cmd_diag_full ;;
     diag-part) cmd_diag_part "$2" ;;
     skip-rules-info) cmd_skip_rules_info ;;
     set-skip-rules-sync)
@@ -3779,7 +4177,10 @@ case "$1" in
     update-skip-rules) cmd_update_skip_rules "$2" "$3" ;;
     update-skip-rules-force) cmd_update_skip_rules force ;;
     set-skip-rules-url) cmd_set_skip_rules_url "$2" ;;
-    import-skip-rules) cmd_import_skip_rules "$2" ;;
+    preview-skip-rules) cmd_preview_skip_rules "$2" ;;
+    cancel-preview-skip-rules) cmd_cancel_preview_skip_rules ;;
+    recheck-skip-rules-trial) cmd_recheck_skip_rules_trial ;;
+    import-skip-rules) cmd_import_skip_rules "$2" "$3" ;;
     selfcheck) cmd_selfcheck ;;
     upload-issue) cmd_upload_issue "$2" ;;
     watchdog) cmd_watchdog ;;
