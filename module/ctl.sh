@@ -874,6 +874,16 @@ ensure_defaults_inner() {
     ensure_key autostart 1
     [ -f "$DATA/rules.txt" ] || activate_profile
     [ -f "$DATA/custom_rules.txt" ] || printf '# 自定义规则：一行一个域名，@@ 开头为白名单，也支持 hosts 格式\n' > "$DATA/custom_rules.txt"
+    # v3.35 内置离线跳过规则：只补缺，用户更新/导入过的永不覆盖
+    if [ ! -f "$DATA/skip_rules.json" ] && [ -f "$MODDIR/skip_rules.json" ]; then
+        cp -f "$MODDIR/skip_rules.json" "$DATA/skip_rules.json" 2>/dev/null
+    fi
+    if [ -f "$DATA/skip_rules.json" ]; then
+        mkdir -p "$FLOAT_DIR" 2>/dev/null
+        cmp -s "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null || \
+            cp -f "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null
+        chmod 666 "$FLOAT_DIR/skip_rules.json" 2>/dev/null
+    fi
     [ -f "$DATA/allow_apps.txt" ] || : > "$DATA/allow_apps.txt"
     [ -f "$DATA/block_apps.txt" ] || : > "$DATA/block_apps.txt"
     [ -f "$DATA/deep_apps.txt" ] || : > "$DATA/deep_apps.txt"
@@ -1870,19 +1880,29 @@ a11y_health() { # ok|missing|stale|off
     now_ms=$(( $(date +%s) * 1000 ))
     if [ $((now_ms - alive)) -gt 420000 ]; then echo stale; else echo ok; fi
 }
-a11y_selfheal() { # 看护调用：异常自动恢复，每小时最多关开一次防循环
-    case "$(a11y_health)" in
-        missing) elog "广告清理不在无障碍名单，自动重新启用"; a11y_enable >/dev/null 2>&1 ;;
-        stale)
-            stamp="$DATA/.a11y_heal_ts"; last=$(cat "$stamp" 2>/dev/null | tr -d ' \r\n')
-            case "$last" in ''|*[!0-9]*) last=0 ;; esac
-            now=$(date +%s)
-            if [ $((now - last)) -ge 3600 ]; then
-                printf '%s\n' "$now" > "$stamp" 2>/dev/null
-                elog "广告清理心跳停了（假死），自动关开一次恢复"
-                a11y_disable; sleep 1; a11y_enable >/dev/null 2>&1
-            fi ;;
-    esac
+a11y_selfheal() { # v3.35 冷却：10 分钟最多自愈一次，连续失败 3 次停手只上报
+    health=$(a11y_health)
+    case "$health" in missing|stale) ;; *) rm -f "$DATA/.a11y_heal_state" 2>/dev/null; return 0 ;; esac
+    stamp="$DATA/.a11y_heal_state"; last=0; fails=0
+    if [ -f "$stamp" ]; then
+        read -r last fails < "$stamp" 2>/dev/null
+        case "$last" in ''|*[!0-9]*) last=0 ;; esac
+        case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
+    fi
+    now="${ML_NOW:-$(date +%s)}"; case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+    if [ "$fails" -ge 3 ]; then
+        [ "$last" -gt 0 ] && [ $((now - last)) -lt 86400 ] && return 0
+        fails=0 # 停手一天后才再试，避免无障碍反复关开
+    fi
+    [ $((now - last)) -lt 600 ] && return 0
+    printf '%s %s\n' "$now" "$((fails + 1))" > "$stamp" 2>/dev/null
+    if [ "$health" = "missing" ]; then
+        elog "广告清理不在无障碍名单，自动重新启用（冷却 10 分钟，连续失败 $((fails + 1))/3）"
+        a11y_enable >/dev/null 2>&1
+    else
+        elog "广告清理心跳停了（假死），自动关开一次恢复（冷却 10 分钟，连续失败 $((fails + 1))/3）"
+        a11y_disable; sleep 1; a11y_enable >/dev/null 2>&1
+    fi
     return 0
 }
 a11y_disable() {
@@ -2283,6 +2303,91 @@ cmd_selfcheck() {
         "${wpid_sc:-0}" "$q2" "$b2" "$((q2 - q1))" "$((b2 - b1))" \
         "$checks" "$(profile_get)" "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")" "$(cfg_bool mp_ad "$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")")"
 }
+
+# v3.35 实际生效清理速度：读 Settings.Global 运行时值（退避降档后
+# 与 config.conf 配置值不同），读不到/非法回退配置值，平稳降级
+a11y_speed_effective() {
+    v=""
+    if command -v settings >/dev/null 2>&1; then
+        v=$(settings get global mylove_a11y_speed 2>/dev/null | tr -d ' \r\n')
+    fi
+    case "$v" in 0|1|2) echo "$v" ;; *) cfg_enum a11y_speed 2 0 1 2 ;; esac
+}
+# v3.35 开屏跳过规则库：内置离线规则随包，更新仅用户点击触发；
+# HTTPS 下载 + sha256 校验（无签名工具时哈希校验并如实说明），
+# 校验失败保留旧规则；导入限大小/条数，单条错由小应用跳过
+skip_rules_install_file() { # src -> 校验后原子替换 DATA 与小应用目录
+    src="$1"; sz=$(wc -c < "$src" 2>/dev/null | tr -d ' ')
+    case "$sz" in ''|*[!0-9]*|0) return 1 ;; esac
+    [ "$sz" -gt 524288 ] && return 2
+    head -c 4096 "$src" 2>/dev/null | grep -q 'matches' || return 1
+    cnt=$(grep -o 'matches' "$src" 2>/dev/null | wc -l | tr -d ' ')
+    case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
+    [ "$cnt" -gt 2000 ] && return 2
+    cp -f "$DATA/skip_rules.json" "$DATA/skip_rules.json.prev" 2>/dev/null
+    cp -f "$src" "$DATA/skip_rules.json.tmp.$$" 2>/dev/null && \
+        mv -f "$DATA/skip_rules.json.tmp.$$" "$DATA/skip_rules.json" 2>/dev/null || return 1
+    mkdir -p "$FLOAT_DIR" 2>/dev/null
+    cp -f "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null
+    chmod 666 "$FLOAT_DIR/skip_rules.json" 2>/dev/null
+    return 0
+}
+skip_rules_meta() { # 输出 version|hits
+    ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DATA/skip_rules.json" 2>/dev/null | head -n 1)
+    [ -n "$ver" ] || ver=builtin
+    hits=$(awk '{print $2}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1)
+    case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
+    printf '%s|%s' "$ver" "$hits"
+}
+cmd_skip_rules_info() {
+    ensure_defaults
+    meta=$(skip_rules_meta)
+    printf '{"ok":true,"version":"%s","hits":%s}\n' "${meta%%|*}" "${meta##*|}"
+}
+cmd_update_skip_rules() { # [url] [sha256] 仅用户点击调用
+    ensure_defaults
+    url="${1:-https://raw.githubusercontent.com/758126826/mylove-adblock/main/server/mylove-hosts/skip_rules.json}"
+    want="${2:-}"
+    case "$url" in https://*) ;; *) echo '{"ok":false,"error":"规则更新只允许 HTTPS"}'; return 1 ;; esac
+    tmp="$DATA/.skip_rules_dl.$$"; rm -f "$tmp" "$tmp.sha"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --max-time 30 --max-filesize 524288 -o "$tmp" "$url" 2>/dev/null || { rm -f "$tmp"; echo '{"ok":false,"error":"下载失败，已保留旧规则"}'; return 1; }
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 30 -O "$tmp" "$url" 2>/dev/null || { rm -f "$tmp"; echo '{"ok":false,"error":"下载失败，已保留旧规则"}'; return 1; }
+    else echo '{"ok":false,"error":"无下载工具，已保留旧规则"}'; return 1; fi
+    if [ -z "$want" ]; then
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL --max-time 15 -o "$tmp.sha" "$url.sha256" 2>/dev/null
+        elif command -v wget >/dev/null 2>&1; then
+            wget -q -T 15 -O "$tmp.sha" "$url.sha256" 2>/dev/null
+        fi
+        want=$(awk '{print $1}' "$tmp.sha" 2>/dev/null | head -n 1)
+    fi
+    case "$want" in ''|*[!0-9a-fA-F]*) rm -f "$tmp" "$tmp.sha"; echo '{"ok":false,"error":"拿不到校验值，已保留旧规则"}'; return 1 ;; esac
+    got=""
+    if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp" 2>/dev/null | awk '{print $1}'); fi
+    if [ -z "$got" ] || [ "$got" != "$want" ]; then
+        rm -f "$tmp" "$tmp.sha"; echo '{"ok":false,"error":"校验不通过，已保留旧规则"}'; return 1
+    fi
+    if skip_rules_install_file "$tmp"; then
+        rm -f "$tmp" "$tmp.sha"; cmd_skip_rules_info
+    else
+        rm -f "$tmp" "$tmp.sha"; echo '{"ok":false,"error":"规则文件不合规，已保留旧规则"}'; return 1
+    fi
+}
+cmd_import_skip_rules() { # b64(json)
+    ensure_defaults
+    tmp="$DATA/.skip_rules_imp.$$"
+    if ! decode_limited "$1" "$tmp"; then
+        rm -f "$tmp"; echo '{"ok":false,"error":"导入文件过大或解码失败"}'; return 1
+    fi
+    if skip_rules_install_file "$tmp"; then
+        rm -f "$tmp"; cmd_skip_rules_info
+    else
+        rm -f "$tmp"; echo '{"ok":false,"error":"规则文件不合规，已保留旧规则"}'; return 1
+    fi
+}
+
 cmd_diag() {
     # v1.5 诊断区数据源：自启/引擎/meta 日志尾部 + 关键状态，
     # Young 截图即可定位自启与图标问题，不用再盲试。
@@ -2331,7 +2436,9 @@ cmd_diag() {
     restarts=$(cat "$DATA/.engine_restarts" 2>/dev/null | tr -d ' \r\n')
     case "$restarts" in ''|*[!0-9]*) restarts=0 ;; esac
     a11y_clean_now=$(cfg_bool a11y_clean 0)
-    a11y_speed_now=$(cfg_enum a11y_speed 2 0 1 2)
+    a11y_speed_cfg=$(cfg_enum a11y_speed 2 0 1 2)
+    a11y_speed_now=$(a11y_speed_effective)
+    skip_meta=$(skip_rules_meta); skip_ver="${skip_meta%%|*}"; skip_hits="${skip_meta##*|}"
     a11y_has_browser_now=$(a11y_apps_has_browser)
     # v3.33 修订：诊断补浏览器节点树/多窗口落盘摘要（browser_tree.txt /
     # browser_windows.txt 由小应用落盘），页面与诊断导出可见
@@ -2395,7 +2502,7 @@ cmd_diag() {
         bo_now=$(grep -E '^lvl=' "$DATA/.a11y_backoff" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \r')
         case "$bo_now" in ''|*[!0-9]*) ;; *) diag_a11y_backoff="$bo_now" ;; esac
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"block_top":"%s","leak_candidates":"%s"}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","leak_candidates":"%s"}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2418,7 +2525,7 @@ cmd_diag() {
         "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
         "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
         "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')" \
-        "$diag_a11y_backoff" "$diag_block_top" "$diag_leak"
+        "$diag_a11y_backoff" "$a11y_speed_cfg" "$(json_escape "$skip_ver")" "$skip_hits" "$diag_block_top" "$diag_leak"
 }
 
 cmd_upload_issue() {
@@ -2611,6 +2718,9 @@ case "$1" in
         echo '{"ok":true,"log_auto_off":false}' ;;
     status) cmd_status ;;
     diag) cmd_diag ;;
+    skip-rules-info) cmd_skip_rules_info ;;
+    update-skip-rules) cmd_update_skip_rules "$2" "$3" ;;
+    import-skip-rules) cmd_import_skip_rules "$2" ;;
     selfcheck) cmd_selfcheck ;;
     upload-issue) cmd_upload_issue "$2" ;;
     watchdog) cmd_watchdog ;;

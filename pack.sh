@@ -61,7 +61,7 @@ files = {
 "uninstall.sh": 0o755, "ctl.sh": 0o755,
     "update_rules.sh": 0o755, "sources.conf": 0o644,
     "seed_rules.txt": 0o644, "young_hosts": 0o755, "appmeta.dex": 0o644, "adclean.apk": 0o644,
-    "adclean.version": 0o644,
+    "adclean.version": 0o644, "skip_rules.json": 0o644,
     "webroot/index.html": 0o644, "webroot/icon.png": 0o644,
     "META-INF/com/google/android/update-binary": 0o755,
     "META-INF/com/google/android/updater-script": 0o644,

@@ -735,6 +735,143 @@ public class AdCleanService extends AccessibilityService {
         } catch (Throwable t) { Log.w(TAG, "补扫失败（忽略）: " + t); }
     }
 
+
+    // v3.35 开屏跳过规则引擎（借鉴李跳跳识别方式，格式兼容其 JSON）：
+    // 按包名匹配，文字/描述/控件 id/位置支持包含/开头/结尾/全等，
+    // & 多条件组合；只点跳过语义小按钮，危险词规则整条不执行，
+    // 支付/银行/系统权限类应用不启用。规则文件 skip_rules.json
+    // 由模块内置/用户更新/导入写入本机，服务不联网。
+    private static final String[] RULE_DANGER = {
+        "支付","付款","登录","下载","安装","授权","删除","确认支付",
+        "立即下载","卸载","转账","提现","密码","验证码","同意","允许"};
+    private static class SkipRule { String pkg; String match; }
+    private java.util.List<SkipRule> skipRulesCache = null;
+    private long skipRulesMtime = -1;
+    private String skipRulesVersion = "builtin";
+    private boolean sensitivePkg(String pkg) {
+        String s = pkg == null ? "" : pkg.toLowerCase();
+        return s.contains("bank") || s.contains("alipay")
+            || s.contains("unionpay") || s.contains("wallet")
+            || s.contains("permissioncontroller")
+            || s.contains("packageinstaller")
+            || s.equals("com.android.settings")
+            || s.contains("systemui") || s.contains(".pay")
+            || s.contains("icbc") || s.contains("ccb.")
+            || s.contains("abchina") || s.contains("boc.cn")
+            || s.contains("cmbchina");
+    }
+    private java.util.List<SkipRule> skipRules() {
+        java.util.List<SkipRule> out = new java.util.ArrayList<>();
+        try {
+            File f = new File(floatDir(), "skip_rules.json");
+            long mt = f.exists() ? f.lastModified() : 0;
+            if (skipRulesCache != null && mt == skipRulesMtime)
+                return skipRulesCache;
+            skipRulesMtime = mt;
+            String json = "";
+            if (f.exists() && f.length() > 0 && f.length() <= 524288) {
+                FileInputStream in = new FileInputStream(f);
+                byte[] buf = new byte[(int) f.length()];
+                int n = 0, r;
+                while ((r = in.read(buf, n, buf.length - n)) > 0) n += r;
+                in.close();
+                json = new String(buf, 0, n, "UTF-8");
+            }
+            if (json.isEmpty()) {
+                json = "{\"version\":\"builtin\",\"rules\":["
+                    + "{\"package\":\"*\",\"matches\":[\"text*=跳过\"]},"
+                    + "{\"package\":\"*\",\"matches\":[\"text=关闭广告\",\"desc=关闭广告\"]},"
+                    + "{\"package\":\"*\",\"matches\":[\"id*=skip&text*=跳过\"]}]}";
+            }
+            Matcher vm = Pattern.compile(
+                "\"version\"\\s*:\\s*\"([^\"]{1,40})\"").matcher(json);
+            if (vm.find()) skipRulesVersion = vm.group(1);
+            Matcher mm = Pattern.compile(
+                "\"matches\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(json);
+            while (mm.find() && out.size() < 2000) {
+                String before = json.substring(0, mm.start());
+                String pkg = "*";
+                Matcher pm = Pattern.compile(
+                    "\"(?:package|pkg|packageName)\"\\s*:\\s*\"([^\"]*)\"")
+                    .matcher(before);
+                while (pm.find()) pkg = pm.group(1);
+                Matcher sm = Pattern.compile("\"((?:\\\\.|[^\"\\\\])*)\"")
+                    .matcher(mm.group(1));
+                while (sm.find() && out.size() < 2000) {
+                    String m = sm.group(1).replace("\\\"", "\"")
+                        .replace("\\\\", "\\").trim();
+                    if (m.isEmpty() || m.length() > 300) continue;
+                    boolean danger = false;
+                    for (String w : RULE_DANGER)
+                        if (m.contains(w)) { danger = true; break; }
+                    if (danger) continue;
+                    String low = m.toLowerCase();
+                    boolean semantic = m.contains("跳过")
+                        || m.contains("关闭广告") || m.contains("关闭弹窗")
+                        || low.contains("skip");
+                    if (!semantic) continue;
+                    SkipRule sr = new SkipRule();
+                    sr.pkg = pkg; sr.match = m; out.add(sr);
+                }
+            }
+        } catch (Throwable ignored) { }
+        skipRulesCache = out;
+        return out;
+    }
+    private boolean condMatch(String actual, String op, String want) {
+        if (actual == null) actual = "";
+        if ("*=".equals(op)) return actual.contains(want);
+        if ("^=".equals(op)) return actual.startsWith(want);
+        if ("$=".equals(op)) return actual.endsWith(want);
+        return actual.equals(want);
+    }
+    private boolean ruleMatchesNode(SkipRule sr, String pkg, String text,
+            String desc, String vid, Rect r, Rect rootRect) {
+        if (!"*".equals(sr.pkg) && !sr.pkg.equals(pkg)) return false;
+        for (String cond : sr.match.split("&")) {
+            cond = cond.trim();
+            if (cond.isEmpty()) return false;
+            String field = "text", op = "*=", want = cond;
+            Matcher cm = Pattern.compile(
+                "^(text|desc|id|bounds)(\\*=|\\^=|\\$=|=)(.+)$")
+                .matcher(cond);
+            if (cm.matches()) {
+                field = cm.group(1); op = cm.group(2); want = cm.group(3);
+            }
+            boolean ok;
+            if ("desc".equals(field)) ok = condMatch(desc, op, want);
+            else if ("id".equals(field))
+                ok = condMatch(vid == null ? "" : vid, op, want);
+            else if ("bounds".equals(field)) {
+                String[] p = want.split(",");
+                if (p.length != 4) return false;
+                try {
+                    ok = Math.abs(r.left - Integer.parseInt(p[0].trim())) <= 40
+                        && Math.abs(r.top - Integer.parseInt(p[1].trim())) <= 40
+                        && Math.abs(r.right - Integer.parseInt(p[2].trim())) <= 40
+                        && Math.abs(r.bottom - Integer.parseInt(p[3].trim())) <= 40;
+                } catch (Throwable e) { return false; }
+            } else ok = condMatch(text, op, want)
+                    || condMatch(desc, op, want);
+            if (!ok) return false;
+        }
+        return r.width() > 0 && r.width() <= 640 && r.height() > 0
+            && r.height() <= 300 && rootRect.contains(r.centerX(), r.centerY());
+    }
+    private void noteRuleHit() {
+        try {
+            int hits = 0;
+            String cur = readFile("skip_rule_hits.txt").trim();
+            String[] p = cur.split("\\s+");
+            if (p.length >= 2) hits = Integer.parseInt(p[1]);
+            FileOutputStream o = new FileOutputStream(
+                new File(floatDir(), "skip_rule_hits.txt"));
+            o.write((skipRulesVersion + " " + (hits + 1) + "\n")
+                .getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable ignored) { }
+    }
+
     private void scan(AccessibilityNodeInfo root, String pkg, long now) {
         // v3.28 窗口内容校验：root 包名/节点 id 分布对不上
         // 目标应用整窗不扫（事件包名是目标、活动窗口是桌面
@@ -757,6 +894,7 @@ public class AdCleanService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> skipNodes =
                 new java.util.ArrayList<>();
         AccessibilityNodeInfo dislikeNode = null;
+        AccessibilityNodeInfo ruleNode = null; // v3.35 规则引擎候选
         AccessibilityNodeInfo promptNode = null;
         java.util.List<Rect> adLabels = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
@@ -859,6 +997,20 @@ public class AdCleanService extends AccessibilityService {
                 if (freshEarly && n.isVisibleToUser()) {
                     triedEarlySkip = true;
                     if (clickNode(n, pkg, "跳过", now)) return;
+                }
+            }
+
+            // v3.35 规则引擎候选（非浏览器、非敏感应用、可见小按钮）
+            if (ruleNode == null && idOk && !isBrowser(pkg)
+                    && !sensitivePkg(pkg) && n.isVisibleToUser()
+                    && !n.isEditable() && !never(label)
+                    && label.length() <= 30) {
+                Rect rr = new Rect(); n.getBoundsInScreen(rr);
+                for (SkipRule sr : skipRules()) {
+                    if (ruleMatchesNode(sr, pkg, text, desc,
+                            n.getViewIdResourceName(), rr, rootRect)) {
+                        ruleNode = n; break;
+                    }
                 }
             }
             if (idOk && dislikeNode == null && isDislike(label)) dislikeNode = n;
@@ -997,6 +1149,11 @@ public class AdCleanService extends AccessibilityService {
             for (AccessibilityNodeInfo sn : skipNodes)
                 if (sn.isVisibleToUser()
                         && clickNode(sn, pkg, "跳过", now)) return;
+            // v3.35 规则引擎命中（同一新鲜/广告证据门槛，防误点正常跳过）
+            if (ruleNode != null && ruleNode.isVisibleToUser()
+                    && clickNode(ruleNode, pkg, "跳过", now)) {
+                noteRuleHit(); return;
+            }
         }
         // v3.22 启动页根治兜底；v3.24 放宽过严条件堵漏；
         // v3.25 根治（真机实锤：小应用已升级、服务活着、
@@ -1962,6 +2119,10 @@ public class AdCleanService extends AccessibilityService {
                 browserDumpSig = sig;
                 browserDumpMs = now;
             } else {
+                // v3.35 只保留启动页时段帧：首页/信息流帧不覆盖，
+                // 诊断看到的才是开屏识别现场
+                if (!splashLike && !adEvidence && skipCount == 0
+                        && now - lastWindowMs > 6000) return;
                 if (sig.equals(splashDumpSig) && now - splashDumpMs < 1500)
                     return;
                 splashDumpSig = sig;

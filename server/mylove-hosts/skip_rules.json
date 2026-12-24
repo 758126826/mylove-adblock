@@ -1,0 +1,1 @@
+{"rules":[{"matches":["text*=跳过"],"name":"通用跳过","package":"*"},{"matches":["text=关闭广告","desc=关闭广告"],"name":"通用关闭广告","package":"*"},{"matches":["id*=skip&text*=跳过"],"name":"跳过控件id","package":"*"},{"matches":["text^=Skip"],"name":"英文跳过","package":"*"}],"source":"My Love 内置离线规则（识别方式借鉴李跳跳，规则格式兼容其 JSON；社区规则导入时保留原作者署名与协议）","version":"2026.12.24.1"}

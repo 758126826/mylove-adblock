@@ -997,7 +997,11 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d" id="a11yDesc">默认关，名单默认是空的，选哪个应用就只清哪个（选哪个清哪个、选浏览器点浏览器弹窗的关闭叉），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统等有风险和正常弹窗多的应用）。作用：启动页广告自动点「跳过」，信息流广告卡自动点「关闭/不感兴趣」，浏览器弹窗广告自动点关闭叉。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
-        <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button></div>
+        <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button>
+        <button id="btnSkipRules" aria-label="更新开屏跳过规则库">更新规则库</button>
+        <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入规则</button>
+        <input type="file" id="skipRulesFile" accept=".json,application/json" style="display:none"></div>
+        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则（识别方式借鉴李跳跳，格式兼容其 JSON；导入社区规则保留原作者署名与协议）。点「更新规则库」才联网下载并校验，失败保留旧规则；导入规则含支付/登录/下载等词的不会执行。</div>
         <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；原始名单为空，勾选保存后才生效。清理速度（默认极速，闪窗最短接近人眼看不到；极速档误点风险略高，介意可调稳）：</div>
         <div class="seg" id="a11ySpeedSeg" role="group" aria-label="广告清理速度">
           <button type="button" data-speed="0" aria-label="清理速度稳">稳</button>
@@ -2001,7 +2005,12 @@ function renderTop(){
   if (!Array.isArray(top)) top = [];
   /* Top 未变不重建 DOM/不重绑按钮：renderStatus 每次乐观点击
      与轮询都跑，innerHTML 重建是其中最贵的一步。 */
-  const topSig = JSON.stringify(top.slice(0, 10));
+  if (!window.__whiteLoaded && typeof loadCustom === "function"){
+    window.__whiteLoaded = true; loadCustom();
+  }
+  const whiteSet = window.__whiteSet || new Set();
+  const topSig = JSON.stringify(top.slice(0, 10)) + "|" +
+    top.slice(0, 10).map(x => whiteSet.has(x.domain) ? 1 : 0).join("");
   if (renderTop._sig === topSig) return;
   renderTop._sig = topSig;
   $("#topList").innerHTML = top.length
@@ -2010,8 +2019,11 @@ function renderTop(){
         const c = typeof t === "string" ? "" : (t.count != null ? t.count : (t.hits != null ? t.hits : ""));
         return '<div class="toprow"><span class="dom">' + esc(d) + '</span>' +
           (c === "" ? "" : '<span class="cnt">' + fmt(c) + " 次</span>") +
-          '<button type="button" class="mini-white" data-topwhite="' + esc(d) +
-          '" aria-label="把 ' + esc(d) + ' 加入白名单">加白</button></div>';
+          ((window.__whiteSet || new Set()).has(d)
+            ? '<button type="button" class="mini-white" disabled aria-label="' +
+              esc(d) + ' 已在白名单">已加白</button>'
+            : '<button type="button" class="mini-white" data-topwhite="' + esc(d) +
+              '" aria-label="把 ' + esc(d) + ' 加入白名单">加白</button>') + '</div>';
       }).join("")
     : '<p style="padding:12px 0">暂无拦截记录。</p>';
   document.querySelectorAll("[data-topwhite]").forEach(b => b.onclick = async () => {
@@ -2023,7 +2035,9 @@ function renderTop(){
       b.textContent = "已加白"; return; }
     customLines.push(line);
     const r = await saveCustomLines("已加白名单并生效");
-    if (r && r.ok) b.textContent = "已加白";
+    if (r && r.ok){ b.textContent = "已加白"; b.disabled = true;
+      if (!window.__whiteSet) window.__whiteSet = new Set();
+      window.__whiteSet.add(b.dataset.topwhite); }
     else { b.disabled = false; b.textContent = "加白"; }
   });
 }
@@ -3548,6 +3562,10 @@ function parseCustomFull(text){
   return parseCustom(text);
 }
 function renderCustomList(){
+  window.__whiteSet = new Set(customLines.filter(x => x.startsWith("@@"))
+    .map(x => customKey(x).slice(2)));
+  window.__whiteLoaded = true;
+  if (typeof renderTop === "function"){ renderTop._sig = null; renderTop(); }
   const el = $("#customList");
   $("#customCount").textContent = "自定义规则共 " + customLines.length + " 条" +
     "（黑名单 " + customLines.filter(x => !x.startsWith("@@")).length +
@@ -3922,7 +3940,7 @@ async function loadDiag(){
         "，无障碍服务已启用(仅表示系统无障碍设置里服务启用，非清理开关)=" +
         d.a11y_running +
         "，清理开关(a11y_clean)=" + (d.a11y_clean ? "开" : "关") +
-        "，清理速度(a11y_speed)=" + d.a11y_speed +
+        "，清理速度实际生效=" + d.a11y_speed + "（配置=" + (d.a11y_speed_cfg != null ? d.a11y_speed_cfg : d.a11y_speed) + "）" +
         "，清理名单含浏览器=" + (d.a11y_has_browser ? "是" : "否"));
     if (d.a11y_browser_listed !== undefined)
       lines.push("广告清理诊断: 名单含浏览器(a11y_browser_listed)=" + d.a11y_browser_listed +
@@ -3931,6 +3949,8 @@ async function loadDiag(){
         "，browser_windows 落盘: " + (d.browser_windows_ok ? "有" : "无") +
         "，无障碍扫描退避=" + (d.a11y_backoff ? "降"
           + (Number(d.a11y_speed) - Number(d.a11y_backoff)) + "档" : "无"));
+    if (d.skip_rules_version !== undefined)
+      lines.push("开屏跳过规则: 版本=" + d.skip_rules_version + "，命中=" + (d.skip_rule_hits || 0) + " 次");
     if (d.block_top) lines.push("被拦最多(最近日志/引擎): " + d.block_top);
     if (d.leak_candidates) lines.push("漏网候选(最近日志允许): " + d.leak_candidates);
     lines.push("开机自启: " + (d.autostart ? "开" : "关") +
@@ -4086,6 +4106,37 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && hasBridge() &&
       pending.size === 0) refresh();
 });
+
+/* v3.35 规则库：仅用户点击才联网更新；导入本地 JSON */
+async function refreshSkipRulesState(){
+  try {
+    const r = await ctl("skip-rules-info");
+    const el = $("#skipRulesState");
+    if (el && r && r.ok) el.textContent =
+      "开屏跳过规则：版本 " + r.version + "，已命中 " + r.hits +
+      " 次。点「更新规则库」才联网下载并校验，失败保留旧规则；导入社区规则保留原作者署名与协议，含支付/登录/下载等词的规则不会执行。";
+  } catch(e) { }
+}
+$("#btnSkipRules").onclick = async (e) => {
+  const btn = e.currentTarget; setBtnBusy(btn, true);
+  try {
+    const r = await act("update-skip-rules", "规则库已更新");
+    if (r && r.ok) toast("规则库已更新：版本 " + r.version);
+    else toast((r && r.error) || "规则库更新失败，已保留旧规则");
+  } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
+};
+$("#btnSkipRulesImport").onclick = () => $("#skipRulesFile").click();
+$("#skipRulesFile").onchange = async (e) => {
+  const f = e.target.files && e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  if (f.size > 98304){ toast("规则文件过大（上限 96KB），未导入"); return; }
+  const text = await f.text();
+  const r = await act("import-skip-rules " + b64(text), "规则已导入");
+  if (r && r.ok) toast("规则已导入：版本 " + r.version);
+  else toast((r && r.error) || "规则导入失败，已保留旧规则");
+  refreshSkipRulesState();
+};
+refreshSkipRulesState();
 </script>
 </body>
 </html>
