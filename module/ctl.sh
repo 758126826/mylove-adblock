@@ -388,7 +388,7 @@ browser_pkg() { # $1 → 0=浏览器（与小应用 isBrowser 同口径，另补
             return 0 ;;
     esac
     case "$1" in
-        *browser*|*chrome*|*firefox*|*vivaldi*|*duckduckgo*|*ecosia*|*torbrowser*|\
+        *browser*|*sbrowser*|*chrome*|*firefox*|*vivaldi*|*duckduckgo*|*ecosia*|*torbrowser*|\
         *yandex*|*sogou.activity*|*quark*|*ucmobile*) return 0 ;;
     esac
     return 1
@@ -2010,7 +2010,8 @@ cmd_status() { # [fast|full] fast 只读快字段，慢项用上次全量缓存
     # v3.35：Top 榜里已被白名单覆盖的域名（每次都现读 custom_rules.txt，
     # 不缓存；用户删掉白名单后下一轮刷新即恢复普通显示）
     top_white=""
-    if [ "$_status_phase" = "full" ] && [ -n "$top" ]; then
+    # v3.62 fast/full都算top_white：fast段空值曾覆盖已加白徽标
+    if [ -n "$top" ]; then
         top_white=$(printf '%s\n' "$top" | tr ',' '\n' | white_cover_list)
     fi
     _quic_now="$_quic_cached"; _a11y_running_now="$_a11y_running_cached"
@@ -2400,8 +2401,10 @@ a11y_running() {
 }
 # v3.31 诊断：清理名单是否含浏览器（与 AdCleanService.isBrowser 同口径）
 a11y_apps_has_browser() {
-    _abf="$DATA/a11y_apps.txt"
-    [ -f "$_abf" ] || { echo false; return; }
+    # v3.62 名单含浏览器查重置路径：DATA 与 FLOAT 两处都查，
+    # 任一处有浏览器即 true，防重置/同步漏拷误报「否」
+    for _abf in "$DATA/a11y_apps.txt" "$FLOAT_DIR/a11y_apps.txt"; do
+    [ -f "$_abf" ] || continue
     while IFS= read -r _abp; do
         _abp=$(printf '%s' "$_abp" | tr -d ' \r\n')
         case "$_abp" in ''|'#'*) continue ;; esac
@@ -2411,10 +2414,11 @@ a11y_apps_has_browser() {
                 echo true; return ;;
         esac
         case "$_ablp" in
-            *browser*|*chrome*|*firefox*|*vivaldi*|*duckduckgo*|*ecosia*|*torbrowser*|*yandex*|*sogou.activity*|*quark*|*ucmobile*|*kiwi*)
+            *browser*|*sbrowser*|*chrome*|*firefox*|*vivaldi*|*duckduckgo*|*ecosia*|*torbrowser*|*yandex*|*sogou.activity*|*quark*|*ucmobile*|*kiwi*)
                 echo true; return ;;
         esac
     done < "$_abf"
+    done
     echo false
 }
 # v3.35 安装校验：按 APK 内容指纹判断要不要装，不再只看 versionCode
@@ -2769,9 +2773,9 @@ a11y_autoblock_process() {
 $(tail -n 100 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
 EOF
     printf '%s\n' "$maxwm" > "$DATA/.a11y_autoblock_wm" 2>/dev/null
-    # 点击记录只留最近 300 条防无限增长（水位已过的不再需要）
-    if [ "$(wc -l < "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tr -d ' ')" -gt 300 ] 2>/dev/null; then
-        tail -n 200 "$FLOAT_DIR/a11y_clicks.txt" > "$FLOAT_DIR/a11y_clicks.tmp" 2>/dev/null \
+    # 点击记录只留最近 200 条带锁防无限增长（水位已过的不再需要）
+    if [ "$(wc -l < "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tr -d ' ')" -gt 200 ] 2>/dev/null; then
+        ( flock -w 2 9 2>/dev/null || true; tail -n 200 "$FLOAT_DIR/a11y_clicks.txt" > "$FLOAT_DIR/a11y_clicks.tmp" ) 9>"$FLOAT_DIR/.a11y_clicks.lock" 2>/dev/null \
             && mv -f "$FLOAT_DIR/a11y_clicks.tmp" "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null
         chmod 666 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null
     fi
@@ -3260,7 +3264,7 @@ skip_rules_meta() { # 输出 version|hits（与 WebUI/诊断同口径）
     if [ -z "$ver" ]; then
         # DATA 无版本号（旧文件且刷新未成）：如实标注，不再空白/builtin 误导
         _bm=$(skip_rules_file_version "$MODDIR/skip_rules.json")
-        if [ -n "$_bm" ]; then ver="旧版无版本号（内置 $_bm）"; else ver="旧版无版本号"; fi
+        if [ -n "$_bm" ]; then ver="$_bm（内置）"; else ver="内置"; fi
     fi
     hits=$(awk '{print $2}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1)
     case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
@@ -3882,11 +3886,19 @@ cmd_diag_part() {
     _b=""; _total=0
     if [ -f "$_f" ]; then
         _total=$(wc -c < "$_f" 2>/dev/null | tr -d ' '); case "$_total" in ''|*[!0-9]*) _total=0 ;; esac
-        _b=$(tail -c "$_cap" "$_f" 2>/dev/null | base64 | tr -d '\n')
+        # v3.62 截断残片根治：tail -c从行中间切会出「导不一致」
+        # 这类残行，超限时丢掉第一行残片只留完整行。
+        if [ "$_total" -gt "$_cap" ]; then
+            _b=$(tail -c "$_cap" "$_f" 2>/dev/null | sed '1d' | base64 | tr -d '\n')
+        else
+            _b=$(tail -c "$_cap" "$_f" 2>/dev/null | base64 | tr -d '\n')
+        fi
     fi
     _trunc=false; [ "$_total" -gt "$_cap" ] && _trunc=true
     _ret="$_total"; [ "$_ret" -gt "$_cap" ] && _ret="$_cap"
-    printf '{"ok":true,"part":"%s","data_b64":"%s","total_bytes":%s,"returned_bytes":%s,"truncated":%s}\n' "$1" "$_b" "$_total" "$_ret" "$_trunc"
+    _mtime=0; [ -f "$_f" ] && _mtime=$(stat -c %Y "$_f" 2>/dev/null || echo 0)
+    case "$_mtime" in ''|*[!0-9]*) _mtime=0 ;; esac
+    printf '{"ok":true,"part":"%s","data_b64":"%s","total_bytes":%s,"returned_bytes":%s,"truncated":%s,"mtime":%s}\n' "$1" "$_b" "$_total" "$_ret" "$_trunc" "$_mtime"
 }
 cmd_diag_impl() {
     _diag_mode="${1:-lite}"
@@ -3948,10 +3960,7 @@ cmd_diag_impl() {
     a11y_has_browser_now=$(a11y_apps_has_browser)
     # v3.33 修订：诊断补浏览器节点树/多窗口落盘摘要（browser_tree.txt /
     # browser_windows.txt 由小应用落盘），页面与诊断导出可见
-    diag_browser_listed=false
-    if [ -f "$DATA/a11y_apps.txt" ] && grep -qiE 'browser|chrome|firefox|sbrowser|quark|ucmobile|kiwi|vivaldi|duckduckgo|ecosia|yandex|sogou' "$DATA/a11y_apps.txt" 2>/dev/null; then
-        diag_browser_listed=true
-    fi
+    diag_browser_listed="$a11y_has_browser_now"
     diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r' | cut -c1-300)
     diag_splash_scan=$(head -n 1 "$FLOAT_DIR/splash_scan.txt" 2>/dev/null | tr -d '\r' | cut -c1-400)
     diag_splash_timeline=$(tail -n 12 "$FLOAT_DIR/splash_timeline.txt" 2>/dev/null | tr -d '\r' | cut -c1-3000)
@@ -4030,9 +4039,10 @@ cmd_diag_impl() {
         case "$bo_now" in ''|*[!0-9]*) ;; *) diag_a11y_backoff="$bo_now" ;; esac
     fi
     # v3.37 点击记录统计：新旧动作名全算（关闭网页弹窗/关闭应用浮层并入）
-    diag_click_stats=""
+    diag_click_stats="跳过 0 · 关闭广告卡 0 · 关闭弹窗广告 0 · 关闭网页弹窗 0 · 关闭应用浮层 0 · 不感兴趣 0"
     if [ -f "$FLOAT_DIR/a11y_clicks.txt" ]; then
-        diag_click_stats=$(awk '{c[$2]++} END{printf "跳过 %d · 关闭广告卡 %d · 关闭弹窗广告 %d · 关闭网页弹窗 %d · 关闭应用浮层 %d · 不感兴趣 %d", c["跳过"], c["关闭广告卡"], c["关闭弹窗广告"], c["关闭网页弹窗"], c["关闭应用浮层"], c["不感兴趣"]}' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
+        diag_click_stats=$(awk '$1 ~ /^[0-9]+$/ {a=$2; sub(/-.*/,"",a); c[a]++} END{printf "跳过 %d · 关闭广告卡 %d · 关闭弹窗广告 %d · 关闭网页弹窗 %d · 关闭应用浮层 %d · 不感兴趣 %d", c["跳过"], c["关闭广告卡"], c["关闭弹窗广告"], c["关闭网页弹窗"], c["关闭应用浮层"], c["不感兴趣"]}' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
+        [ -n "$diag_click_stats" ] || diag_click_stats="跳过 0 · 关闭广告卡 0 · 关闭弹窗广告 0 · 关闭网页弹窗 0 · 关闭应用浮层 0 · 不感兴趣 0"
     fi
     # v3.44 字段全清洗：数值/布尔只许合法字面量，字符串
     # 全转义，任一字段坏掉都不再打坏整份 JSON
@@ -4400,6 +4410,17 @@ case "$1" in
     recheck-skip-rules-trial) cmd_recheck_skip_rules_trial ;;
     import-skip-rules) cmd_import_skip_rules "$2" "$3" ;;
     selfcheck) cmd_selfcheck ;;
+    fix-sig-conflict)
+        # v3.62 签名冲突一键修复：先备份名单/配置，卸旧装新后恢复，证书不换
+        ensure_defaults
+        _bk="$DATA/a11y_backup_$(date +%s)"; mkdir -p "$_bk" 2>/dev/null
+        cp "$DATA/a11y_apps.txt" "$DATA/config.conf" "$_bk/" 2>/dev/null
+        pm uninstall --user 0 "$A11Y_PKG" >/dev/null 2>&1 || true
+        rm -f "$DATA/.a11y_sig_conflict" "$DATA/a11y_install.err" 2>/dev/null
+        a11y_install >/dev/null 2>&1; a11y_enable >/dev/null 2>&1
+        [ -f "$_bk/a11y_apps.txt" ] && cp "$_bk/a11y_apps.txt" "$DATA/a11y_apps.txt" 2>/dev/null
+        [ -f "$DATA/a11y_apps.txt" ] && cp "$DATA/a11y_apps.txt" "$FLOAT_DIR/a11y_apps.txt" 2>/dev/null
+        echo '{"ok":true,"backup":"saved","cert":"unchanged"}' ;;
     upload-issue) cmd_upload_issue "$2" ;;
     watchdog) cmd_watchdog ;;
     watchdog-check) cmd_watchdog_check ;;

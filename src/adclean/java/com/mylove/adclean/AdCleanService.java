@@ -205,6 +205,11 @@ public class AdCleanService extends AccessibilityService {
 
     @Override
     public void onServiceConnected() {
+        // v3.62 API探测落盘：能力实测不猜
+        try { java.io.FileOutputStream o=new java.io.FileOutputStream(new File(floatDir(),"api_probe.txt"));
+            o.write(("time="+System.currentTimeMillis()+" root="+(getRootInActiveWindow()!=null)
+              +" windows="+(getWindows()!=null?getWindows().size():-1)+"\n").getBytes("UTF-8")); o.close();
+        } catch (Throwable ignored) {}
         Log.i(TAG, "广告清理已启用（只处理跳过名单应用）");
         ui.removeCallbacks(heartbeat);
         ui.post(heartbeat);
@@ -276,7 +281,7 @@ public class AdCleanService extends AccessibilityService {
     // v3.17 重复点间隔缩短：旧极速档 1 秒内第二个广告被跳过没点
     // （酷安评论区连着两张广告卡只关一张）；间隔只防同一按钮连点，
     // 不同位置的广告互不影响，缩短后闪窗更短不会更明显。
-    private long repeatGuardMs() { int v = speed(); return v == 0 ? 1500 : v == 1 ? 700 : 350; }
+    private long repeatGuardMs() { return 1500; } // v3.62 同位置1.5秒内不重复点
     private int maxClicksPerMinute() { int v = speed(); return v == 0 ? 20 : v == 1 ? 30 : 40; }
     private boolean cleanEnabled() { return flag("mylove_a11y_clean", 1); }
 
@@ -1867,9 +1872,9 @@ public class AdCleanService extends AccessibilityService {
         // 证据，不再被首页画像一票否决。无候选仍守首页禁点。
         // v3.61 corner 不绕门：只切前台15秒内、未锁开屏；
         // 内容画像（列表/评论）出现即锁 splashDone 本前台会话。
-        if ((homeLike || (textCount > 30 && clickableCount > 40))
+        if ((fgAgeMs > 60000 && (homeLike || textCount > 30)) || (homeLike || (textCount > 30 && clickableCount > 40))
                 && fgAgeMs > 6000 && !splashLocked) {
-            markSplashDone(pkg); splashLocked = true;
+            markSplashDone(pkg); splashLocked = true; // 只锁跳过/开屏兜底，弹窗广告卡永不锁
         }
         boolean cornerAllowed = fgAgeMs <= 15000 && !splashLocked
                 && ((!homeLike && splashLike)
@@ -2406,7 +2411,7 @@ public class AdCleanService extends AccessibilityService {
         if (never(beforeText) || never(beforeDesc)
                 || neverId(beforeId) || subtreeNever(n)
                 || actionDanger(beforeText, beforeDesc)) return false;
-        String sig = pkg + "|" + what + "|" + r.centerX() + "," + r.centerY();
+        String sig = pkg + "|coord|" + r.centerX() + "," + r.centerY(); // 防连点只同坐标
         if (sig.equals(lastVerifyFailSig)) return false; // v3.61 校验失败不重复点
         if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs()) return false;
         // v3.60 广告卡关闭全局间隔：连着两张广告第二张晚 450ms，
@@ -2564,17 +2569,43 @@ public class AdCleanService extends AccessibilityService {
         } catch (Throwable t) { return pkg + "|err"; }
     }
     private String lastVerifyFailSig = "";
+    private boolean targetGone(String pkg) {
+        try {
+            java.util.regex.Matcher bm = java.util.regex.Pattern
+                .compile("bounds=([0-9]+),([0-9]+)-([0-9]+),([0-9]+)")
+                .matcher(lastClickDetail);
+            java.util.regex.Matcher tm = java.util.regex.Pattern
+                .compile(" text=(\\S+)").matcher(lastClickDetail);
+            if (!bm.find() || !tm.find() || "-".equals(tm.group(1))) return false;
+            AccessibilityNodeInfo r = getRootInActiveWindow();
+            if (r == null) return true;
+            java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+            q.add(r); int seen = 0; boolean found = false;
+            while (!q.isEmpty() && seen < 800) {
+                AccessibilityNodeInfo n = q.poll(); seen++;
+                Rect b = new Rect(); n.getBoundsInScreen(b);
+                if (tm.group(1).equals(str(n.getText()).replaceAll("\\s+","_"))
+                        && Math.abs(b.left-Integer.parseInt(bm.group(1)))<8
+                        && Math.abs(b.top-Integer.parseInt(bm.group(2)))<8) { found=true; break; }
+                for (int i=0;i<n.getChildCount();i++){AccessibilityNodeInfo c=n.getChild(i); if(c!=null)q.add(c);}
+            }
+            try{r.recycle();}catch(Throwable ignored){}
+            return !found;
+        } catch (Throwable t) { return false; }
+    }
     private void verifyWindowChanged(final String pkg, final String what,
             final String beforeSig, final String clickSig) {
         ui.postDelayed(new Runnable() {
             @Override public void run() {
                 String after = windowSig(pkg);
-                if (after.equals(beforeSig)) {
-                    lastVerifyFailSig = clickSig;
-                    recordClick(what + "-未生效窗口签名未变", pkg);
-                } else {
-                    recordClick(what + "-成功窗口签名已变", pkg);
-                }
+                // v3.62 成功判定=目标消失或窗口变化，一条 verified
+                boolean gone = targetGone(pkg);
+                boolean winChanged = !after.equals(beforeSig);
+                boolean okv = gone || winChanged; // 原OR新，失败不重试
+                lastClickDetail += " verified=" + ((gone && winChanged) ? "2" : okv ? "1" : "0")
+                        + " targetGone=" + (gone ? "1" : "0");
+                if (!okv) lastVerifyFailSig = clickSig;
+                recordClick(what, pkg);
             }
         }, 350);
     }
@@ -3434,7 +3465,9 @@ public class AdCleanService extends AccessibilityService {
             if ("跳过".equals(what)) updateSplashScanResult("clicked-gone:node");
             java.io.FileOutputStream o = new java.io.FileOutputStream(
                     new File(floatDir(), "a11y_clicks.txt"), true);
-            o.write((now + " " + what + " " + pkg + " " + lastClickDetail + "\n")
+            String _det = lastClickDetail.contains("verified=")
+                    ? lastClickDetail : lastClickDetail + " verified=na";
+            o.write((now + " " + what + " " + pkg + " " + _det + "\n")
                     .getBytes("UTF-8"));
             o.close();
         } catch (Throwable ignored) { }
@@ -3699,6 +3732,7 @@ public class AdCleanService extends AccessibilityService {
             @Override public void run() {
                 try {
                     if (!menuStillPresent(pkg)) {
+                        lastClickDetail += " verified=1";
                         recordClick("不感兴趣", pkg);
                         return;
                     }
@@ -3710,6 +3744,8 @@ public class AdCleanService extends AccessibilityService {
                     } else {
                         dislikeFailSig = sig;
                         dislikeFailMs = System.currentTimeMillis();
+                        lastClickDetail += " verified=0";
+                        recordClick("不感兴趣", pkg);
                         Log.i(TAG, "不感兴趣菜单未消失，冷却60秒不重复点");
                     }
                 } catch (Throwable ignored) { }

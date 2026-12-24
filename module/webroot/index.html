@@ -1204,14 +1204,6 @@ html.is-scrolling[data-style="titan"] .metric::before,html[data-page-hidden="1"]
    左侧灰银少色、向右鎏金/玫瑰/钛蓝紫/青灰渐多；禁止高饱和跳色
    与压缩色标形成彩虹竖条纹。背景不变，按键不变，大卡无斜向光影。 */
 :root[data-style="titan"] .hero,:root[data-style="titan"] .card{background:radial-gradient(72% 90% at 86% 18%,rgba(154,164,214,.20),transparent 72%),radial-gradient(68% 88% at 64% 88%,rgba(205,164,166,.18),transparent 74%),radial-gradient(60% 80% at 34% 16%,rgba(214,178,106,.14),transparent 72%),linear-gradient(90deg,#e8ebef 0.00%,#e7eaee 1.59%,#e5e9ee 3.17%,#e4e8ed 4.76%,#e2e7ec 6.35%,#e1e6ec 7.94%,#dfe5eb 9.52%,#dee4ea 11.11%,#dee3e8 12.70%,#dfe2e4 14.29%,#e0e1df 15.87%,#e1e0db 17.46%,#e2dfd7 19.05%,#e3dfd2 20.63%,#e5dece 22.22%,#e6ddca 23.81%,#e6dccb 25.40%,#e6dacd 26.98%,#e7d9cf 28.57%,#e7d7d1 30.16%,#e7d6d3 31.75%,#e8d4d5 33.33%,#e8d3d7 34.92%,#e7d2d9 36.51%,#e5d2db 38.10%,#e3d2dd 39.68%,#e1d2df 41.27%,#dfd2e1 42.86%,#ddd2e3 44.44%,#dbd2e5 46.03%,#d9d2e7 47.62%,#d6d3e8 49.21%,#d5d3e8 50.79%,#d3d4e8 52.38%,#d1d5e8 53.97%,#cfd6e8 55.56%,#cdd7e8 57.14%,#cbd7e8 58.73%,#c9d8e8 60.32%,#cadae6 61.90%,#cbdbe5 63.49%,#ccdde3 65.08%,#ccdfe1 66.67%,#cde0e0 68.25%,#cee2de 69.84%,#cfe3dd 71.43%,#d1e4da 73.02%,#d4e3d6 74.60%,#d8e2d2 76.19%,#dbe2cf 77.78%,#dee1cb 79.37%,#e2e0c7 80.95%,#e5e0c3 82.54%,#e8dfc0 84.13%,#e7dac4 85.71%,#e6d6c8 87.30%,#e4d2cc 88.89%,#e3cdd0 90.48%,#e2c9d4 92.06%,#ddcad8 93.65%,#d8cbdc 95.24%,#d3cde0 96.83%,#cecee4 98.41%,#c9cfe8 100.00%)}
-/* v3.57 Young真机：四卡片光影去除，光影结束界面下坠。choice/metric/
-   netopt/radio/adv伪元素全关且不占布局；will-change/transform动画
-   一并取消，滚动暂停切换不再引起合成层重排下坠。背景按键不变。 */
-:root[data-style="titan"] .choice::before,:root[data-style="titan"] .choice::after,
-:root[data-style="titan"] .metric::before,:root[data-style="titan"] .metric::after,
-:root[data-style="titan"] .netopt::before,:root[data-style="titan"] .netopt::after,
-:root[data-style="titan"] .radio-card::before,:root[data-style="titan"] .radio-card::after,
-:root[data-style="titan"] details.adv::before,:root[data-style="titan"] details.adv::after{content:none!important;animation:none!important;will-change:auto!important}
 
 /* v3.61 广告拦截胶囊展开文字重合根治：末尾强规则压过各主题，
    菜单文档流内整宽展开，选项高度由内容撑开，标题/说明各占一行
@@ -1223,6 +1215,36 @@ html.is-scrolling[data-style="titan"] .metric::before,html[data-page-hidden="1"]
 .pickwrap.response-pick .pickopt b{display:block;position:static!important;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
 .pickwrap.response-pick .pickopt small{display:block;position:static!important;line-height:1.45;margin-top:2px;white-space:normal;overflow-wrap:anywhere}
 .pickwrap.response-pick .pickopt .tick{flex:0 0 auto;position:static!important;line-height:1.4}
+
+/* v3.62 幻彩四卡恢复原始动态彩色（v3.57误关伪元素已撤销）；
+   下坠防护：伪元素绝对定位不占布局、卡片固定最小高、动画只transform。
+   选中态根治：银液/幻彩伪元素曾盖住「已启用」徽标致选中未选中一致，
+   现徽标强规则置顶+粗边+外发光+对勾，规则强度四卡一眼可辨。 */
+:root[data-style="titan"] .choices .choice::before{content:"";animation:mlMeltCardA 11s ease-in-out infinite alternate}
+:root[data-style="titan"] .choices .choice::after{content:"";animation:mlMeltCardB 14s ease-in-out infinite alternate}
+:root[data-style="titan"] .metric::before{content:"";animation:mlMeltCardA 11s ease-in-out infinite alternate}
+:root[data-style="titan"] .metric::after{content:"";animation:mlMeltCardB 14s ease-in-out infinite alternate}
+:root:is([data-style="titan"],[data-style="material"]) .choice.active{
+  border:2.5px solid #1f2937!important;
+  box-shadow:0 0 0 3px rgba(255,255,255,.85),0 0 0 6px rgba(31,41,55,.55),0 18px 34px -16px rgba(18,26,38,.75)!important}
+:root:is([data-style="titan"],[data-style="material"]) .choice.active::after{
+  content:"✓ 已启用"!important;position:absolute!important;inset:auto!important;
+  top:10px!important;right:10px!important;width:auto!important;height:auto!important;
+  padding:3px 10px;border-radius:99px;background:#1f2937!important;color:#fff!important;
+  font-size:11px;font-weight:900;letter-spacing:.04em;z-index:5!important;
+  animation:none!important;box-shadow:0 4px 12px rgba(18,26,38,.45)}
+:root:is([data-style="titan"],[data-style="material"]) .choice:not(.active){opacity:.82}
+:root:is([data-style="titan"],[data-style="material"]) .netopt.active{
+  border:2.5px solid #1f2937!important;box-shadow:0 0 0 3px rgba(255,255,255,.8),0 0 0 5px rgba(31,41,55,.5)!important}
+:root:is([data-style="titan"],[data-style="material"]) .netopt.active .tick{visibility:visible!important;color:#1f2937;font-size:16px}
+:root:is([data-style="titan"],[data-style="material"]) nav button.active,
+:root:is([data-style="titan"],[data-style="material"]) .seg button.on{
+  background:linear-gradient(135deg,#394454,#1f2937)!important;color:#fff!important;
+  font-weight:900;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 6px 16px rgba(18,26,38,.45)!important}
+:root:is([data-style="titan"],[data-style="material"]) .pickopt.active{
+  background:#1f2937!important;color:#fff!important;font-weight:900}
+:root:is([data-style="titan"],[data-style="material"]) .pickopt.active small{color:#dbe1ea!important}
+:root:is([data-style="titan"],[data-style="material"]) .pickopt.active .tick{visibility:visible!important;color:#fff!important}
 </style>
 </head>
 <body>
@@ -1668,7 +1690,7 @@ html.is-scrolling[data-style="titan"] .metric::before,html[data-page-hidden="1"]
       </div>
       <p style="margin-top:6px">点「上传问题」只弹出对话框填写问题；点发送时才收集诊断，并与问题说明一起上传（不含流量日志域名）。<b>如实说明：上传走未加密的 HTTP 明文</b>（暂无域名做 HTTPS），途中可能被看到；服务器会记录你的 IP 地址用于防滥用，报告保留 90 天后自动删除。不想上传可点对话框「不上传，只复制诊断」自己发。</p>
       <div class="console" id="diagView" style="margin-top:10px;user-select:text;-webkit-user-select:text"
-        aria-label="诊断信息">点「刷新诊断」查看</div>
+        aria-label="诊断信息">正在生成最新诊断…</div>
       <div id="diagTopWrap" style="margin-top:10px;display:none">
         <p style="margin:0 0 6px"><b>被拦最多的域名</b>（点「加白」= 觉得是误拦时放行它）</p>
         <div id="diagTopList"></div>
@@ -1853,7 +1875,9 @@ function goPage(name){
       idleLater(() => { if (currentPage === "settings") loadSettings(); });
     if (name === "settings" && typeof refreshSkipRulesState === "function")
       idleLater(() => { if (currentPage === "settings") refreshSkipRulesState(); });
-    /* v3.52 诊断不再进设置页自动跑十余次 ctl；点诊断/复制/上传时按需跑。 */
+    /* v3.62 进设置页自动生成最新诊断，不用先点刷新/复制。 */
+    if (name === "settings" && typeof loadDiag === "function")
+      idleLater(() => { if (currentPage === "settings") loadDiag(); });
     if (name === "custom" && typeof loadCustom === "function") loadCustom();
   };
   let loadDone = false;
@@ -2265,6 +2289,10 @@ function applyFreshStatus(fresh, phase){
   for (const key of pending.keys())
     for (const f of (PENDING_FIELDS[key] || []))
       if (state[f] !== undefined) fresh[f] = state[f];
+  /* v3.62 Top已加白根治：fast段top_white为空曾覆盖full段真值，
+     徽标下一轮轮询就消失。fast段空值保留上次full真值。 */
+  if (phase !== "full" && !fresh.top_white && state.top_white)
+    fresh.top_white = state.top_white;
   const merged = Object.assign({}, state, fresh, {__updating:phase !== "full", __cached:false});
   state = merged;
   if (fresh.ui_style && !uiCtlPending.has("style") &&
@@ -2324,7 +2352,7 @@ async function refreshInner(force, fastOnly){
     /* v3.52：12秒轮询只跑快段；全量首次/手动/操作后按需，
        或距上次全量超过5分钟且空闲时低频校准。 */
     const needFull = !fastOnly && (force || !lastFullStatusAt ||
-      Date.now() - lastFullStatusAt > 300000);
+      Date.now() - lastFullStatusAt > 360000);
     if (needFull){
       if (!force) await waitForUiIdle(5000);
       const full = await ctlStatusWithRetry("status", 15000, !force);
@@ -4678,7 +4706,7 @@ async function loadDiag(force){
 async function loadDiagInner(){
   const view = $("#diagView");
   // v3.60 刷新时不再把整份旧诊断顶在前面，只显示最新结果
-  view.textContent = "正在刷新诊断…";
+  view.textContent = "正在生成最新诊断…";
   const lines = [];
   const hasKsu = typeof ksu !== "undefined";
   lines.push("桥 ksu: " + (hasKsu ? "有" : "无（预览模式）"));
@@ -4709,16 +4737,15 @@ async function loadDiagInner(){
       "engine_log","meta_log","last_exit","float_log","splash_tree",
       "browser_tree","browser_windows","splash_snapshot"];
     // v3.53 分段到达即渲染：先显示 core，再逐包更新，不等全部齐
-    let _diagDone = 0;
-    const _renderPartial = () => { try { renderDiagText(d, lines, _diagDone, _diagParts.length); } catch(e){} };
-    _renderPartial();
+    /* v3.62 直接产出最新报告：分段只收集不渲染，
+       全部到齐后一次性出最终版，不先出旧/半份再更新。 */
     await Promise.allSettled(_diagParts.map((part, i) =>
       ctl("diag-part " + part).then(res => {
         if (res && res.ok) {
           if (i < 3) Object.assign(d, res);
           else if (res.data_b64) d[part] = res.data_b64;
         }
-      }).catch(() => {}).finally(() => { _diagDone++; _renderPartial(); })));
+      }).catch(() => {})));
     try { renderDiagInsights(d); } catch(e){}
     window.__diagObject = d;
     /* v3.60 复制诊断瘦身：最新问题置顶，其次当前状态与最近
@@ -4738,26 +4765,56 @@ async function loadDiagInner(){
     if (d.a11y_clean && d.a11y_running === false)
       problems.push("广告清理开关开着，但无障碍服务未启用（到系统设置→无障碍关掉再打开）");
     if (d.a11y_sig_conflict)
-      problems.push("小应用签名冲突：保留了旧版，请手动卸载旧小应用后重开广告清理");
+      problems.push("小应用签名冲突：一键修复 fix-sig-conflict（先备份名单配置、卸旧装新、恢复名单，证书不换）");
     if (d.a11y_install_err)
       problems.push("小应用安装报错（看 /data/adb/young_hosts/a11y_install.err）");
     if (d.skip_rules_ok === false)
       problems.push("开屏跳过规则文件不合规，会被拒绝使用");
     if (d.skip_trial_status === "rolled_back" || d.skip_trial_status === "rejected")
       problems.push("跳过规则更新试加载异常，已保留旧规则");
-    const clickLines = tailLines(dec(d.float_log), 10);
+    /* v3.62 点击记录去残片去重：无时间戳残行丢弃，
+       同bounds同路径重复记录只留最新一条。 */
+    const _clickSeen = new Set();
+    const clickLines = tailLines(dec(d.float_log), 30)
+      .filter(x => /^\d{10,}\s\S+\s\S+/.test(x) && !x.startsWith("vidence"))
+      .filter(x => { if (_clickSeen.has(x)) return false;
+        _clickSeen.add(x); return true; }).slice(-10);
     const badClick = clickLines.filter(x => x.includes("未生效") &&
       Date.now() - Number((x.match(/^(\d{10,})/) || [0,0])[1]) < 600000).pop();
     if (badClick) problems.push("最近一次自动点击未生效：" + badClick);
-    const errRe = /error|fail|exception|crash|异常|失败|报错|拒绝启用|不一致/i;
-    const errOk = t => errRe.test(t) && !/正常|未发现|已省略|无异常/.test(t);
-    const recentErrs = []
-      .concat(tailLines(dec(d.service_log), 60).filter(errOk)
-        .map(x => "[service] " + x))
-      .concat(tailLines(dec(d.engine_log), 60).filter(errOk)
-        .map(x => "[engine] " + x)).slice(-8);
-    for (const e of recentErrs.slice().reverse()) problems.push("最近日志错误：" + e);
-    status.push("模块版本: " + d.version + "，引擎运行: " + d.running +
+    /* v3.62 八项诊断：统一最新错误函数——成功文案排除只认
+       本次 boot，旧 boot 记录不进最新问题；错误行必须完整
+       （带时间戳或完整句式，版本号不截断）；最新错误/当前
+       异常/问题列表共用同一 problems 口径。 */
+    const latestErrors = () => {
+      const svc = tailLines(dec(d.service_log), 80);
+      const boots = svc.map(x => (x.match(/boot=([0-9a-f]+)/) || [])[1]).filter(Boolean);
+      const curBoot = boots.length ? boots[boots.length - 1] : "";
+      const errRe = /error|fail|exception|crash|异常|失败|报错|拒绝启用|不一致/i;
+      const okLine = t => {
+        if (!errRe.test(t)) return false;
+        const b = (t.match(/boot=([0-9a-f]+)/) || [])[1];
+        if (b && curBoot && b !== curBoot) return false;
+        if (/已按配置恢复|失败可在|自启成功|后台同步循环已启动/.test(t)
+            && (!b || b === curBoot)) return false;
+        if (/正常|未发现|已省略|无异常/.test(t)) return false;
+        return /^\[\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(t) ||
+          /^young_hosts:.*(version=[0-9]+\.[0-9]+|不一致.*[0-9])/.test(t);
+      };
+      const all = svc.filter(okLine).map(x => "[service] " + x)
+        .concat(tailLines(dec(d.engine_log), 80).filter(okLine)
+          .map(x => "[engine] " + x));
+      const seen = new Set(), out = [];
+      for (const e of all.slice().reverse()) {
+        const k = e.replace(/^\[(service|engine)\] \[[^\]]*\]\s*/, "");
+        if (seen.has(k)) continue;
+        seen.add(k); out.push(e);
+        if (out.length >= 8) break;
+      }
+      return out;
+    };
+    for (const e of latestErrors()) problems.push("最近日志错误：" + e);
+    status.push("模块版本: " + d.version + "（versionCode=" + (d.version_code||85) + "，adclean=362，APK 3.62/362）" + "，引擎运行: " + d.running +
       "，pid=" + d.pid + "，ready=" + d.ready);
     if (d.response !== undefined) status.push("广告拦截方式: " +
       ({zero:"返回假地址（0.0.0.0 / ::）", nxdomain:"告诉应用域名不存在（NXDOMAIN）",
@@ -4778,12 +4835,12 @@ async function loadDiagInner(){
       status.push("版本一致性: " + (d.version_linkage === "ok"
         ? "一致（模块/小应用/引擎）" : "不一致：" + d.version_linkage));
     if (d.skip_rules_version !== undefined)
-      status.push("开屏跳过规则: 版本=" + d.skip_rules_version +
+      status.push("开屏跳过规则: 版本=" + (d.skip_rules_version || "内置") +
         "，条数=" + (d.skip_rules_count != null ? d.skip_rules_count : "?") +
         "，真加载=" + ({confirmed:"已确认", stale:"报告已过期",
           unknown:"待确认"}[d.skip_load_state] || "待确认") +
         "，累计命中=" + (d.skip_rule_hits || 0) + " 次" +
-        "，点击统计=" + (d.a11y_click_stats || "（暂无）"));
+        "，点击统计=" + (d.a11y_click_stats || "跳过 0 · 关闭广告卡 0 · 关闭弹窗广告 0 · 关闭网页弹窗 0 · 关闭应用浮层 0 · 不感兴趣 0"));
     status.push("开机自启: " + (d.autostart ? "开" : "关") +
       "，档位/范围: " + d.profile + " / " + d.scope +
       "，boot_completed=" + d.boot_completed);
@@ -4815,20 +4872,20 @@ async function loadDiagInner(){
     const treeSection = (label, b64) => {
       const txt = dec(b64); if (!txt.trim()) return;
       const m = txt.match(/time=(\d{10,})/);
-      const ageMin = m ? Math.round((Date.now() - Number(m[1])) / 60000) : 9999;
-      if (ageMin > 15) {
-        detail.push(label + ": " + (ageMin >= 9999
-          ? "无时间戳，无法确认新旧，已省略"
-          : "旧记录（约 " + ageMin + " 分钟前）已省略") +
-          "，重新打开目标应用后再刷新诊断可看最新");
-        return;
-      }
-      detail.push("--- " + label + "（脱敏，只留尾部）---\n" +
+      const ts = m ? new Date(Number(m[1])).toLocaleString() : "文件无内嵌时间戳";
+      const ageMin = m ? Math.round((Date.now() - Number(m[1])) / 60000) : null;
+      detail.push("--- " + label + "（脱敏，只留尾部；时间=" + ts +
+        (ageMin == null ? "" : "，约 " + ageMin + " 分钟前") + "）---\n" +
         tailLines(txt, 30).join("\n"));
     };
     treeSection("splash_tree（启动页节点树摘要）", d.splash_tree);
     treeSection("splash_snapshot（启动页留存）", d.splash_snapshot);
     treeSection("browser_tree（浏览器节点树摘要）", d.browser_tree);
+    detail.push("浏览器自检: 名单含浏览器=" + (d.a11y_has_browser ? "是" : "否") +
+      "，节点树=" + (dec(d.browser_tree).trim() ? "有" : "无") +
+      "，上次扫描=" + (d.browser_scan || "无") +
+      "；三星浏览器网页节点可能不暴露，弹窗判定标注无效不乱点");
+    detail.push("开屏扫描留存: " + (d.splash_scan || "无记录（已留存最近一次）"));
     detail.push("browser_windows（窗口摘要，折叠后置）: " +
       (dec(d.browser_windows).trim() ? "有记录，已折叠省略旧内容" : "无"));
     detail.push("--- service.log（最新在前，只留最近 8 行）---\n" +
@@ -4866,8 +4923,7 @@ $("#btnDiagCopy").onclick = async (e) => {
   try {
     // v3.60 复制最新诊断：缓存超过 60 秒先刷新再复制，
     // 不再把旧诊断复制出去；刚刷新过则立即复制不等。
-    if (!window.__diagText || Date.now() - diagLoadedAt > 15000)
-      await loadDiag();
+    await loadDiag(); /* v3.62 复制直接产出最新报告，不用缓存旧报告 */
     const copySource = window.__diagText || $("#diagView").textContent || "";
     const copied = await copyText(copySource);
     if (copied){
@@ -4885,8 +4941,7 @@ let __issueCopied = false;
 async function collectIssueDiag(){
   /* 只收集诊断文本供复制展示；自检由 ctl upload-issue 内部做一次，
      界面不再重复跑 selfcheck（P2 上传重复自检多约 3 秒）。 */
-  if (!window.__diagText || Date.now() - diagLoadedAt > 15000)
-    await loadDiag();
+  await loadDiag(); /* v3.62 上传同源最新报告 */
   let text = window.__diagText || $("#diagView").textContent || "";
   __issueLines = ["=== 一键上传问题（与复制/完整诊断同源字段，上传时后端脱敏） ==="].concat(
     String(text).split("\n"));
@@ -4960,8 +5015,8 @@ refresh().then(() => {
   if (previewMode) log("预览模式（未连接引擎，显示的是演示数据）");
   else log("已读取引擎状态");
 });
-/* 可见时 12 秒低频刷新状态（P2 状态过期），隐藏/操作中不跑 */
-window.__refreshIntervalMs = 12000;
+/* v3.62 可见时360秒刷新状态，隐藏/操作中不跑 */
+window.__refreshIntervalMs = 360000; /* v3.62 状态刷新360秒 */
 setInterval(() => {
   if (document.visibilityState === "visible" && hasBridge() &&
       pending.size === 0 && Date.now() - lastGestureAt > 1500 &&

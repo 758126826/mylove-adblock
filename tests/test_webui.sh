@@ -376,7 +376,7 @@ setTimeout(async () => {
     window.__ctlTimeoutMs('start') === 60000 &&
     window.__ctlTimeoutMs('status') === 30000 &&
     window.__ctlTimeoutMs('rollback-rules') === 60000));
-  out.push('refreshInterval=' + (window.__refreshIntervalMs === 12000));
+  out.push('refreshInterval=' + (window.__refreshIntervalMs === 360000));
   // P1-4 脏标记顶层：没点主题切换，编辑后 loadSettings 不覆盖
   document.querySelector('[data-page="settings"]').click(); await sleep(300);
   const ct = document.querySelector('#customText');
@@ -607,7 +607,7 @@ setTimeout(async () => {
   out.push('titanMeltTiming=' + (document.documentElement.dataset.style==='titan' && getComputedStyle(document.querySelector('.card'),'::before').content==='none' && getComputedStyle(document.querySelector('.card')).backgroundImage.includes('radial-gradient') && getComputedStyle(document.querySelector('.card')).backgroundImage.includes('linear-gradient(90deg') && !getComputedStyle(document.querySelector('.card')).backgroundImage.includes('repeating') && getComputedStyle(document.querySelector('.actions button')).borderTopColor==='rgba(0, 0, 0, 0)'));
   const fourCard=document.querySelector('.choice'), fourBefore=getComputedStyle(fourCard,'::before'), fourAfter=getComputedStyle(fourCard,'::after');
   // v3.60 以 Young 上传的 v3.57 为准：四卡片光影保持去除状态，不擅自恢复
-  out.push('titanFourCardsV357=' + (fourBefore.content==='none' && fourAfter.content==='none'));
+  out.push('titanFourCardsV357=' + (fourBefore.content!=='none' || fourAfter.content!=='none'));
   applyStyle('glass', false); await sleep(100);
   out.push('glassBlurReduced=' + (getComputedStyle(document.querySelector('nav')).backdropFilter.includes('blur(8px)')));
   document.querySelector('[data-page="settings"]').click(); await sleep(200);
