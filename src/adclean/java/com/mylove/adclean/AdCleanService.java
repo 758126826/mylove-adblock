@@ -97,6 +97,8 @@ public class AdCleanService extends AccessibilityService {
     private long dislikeFailMs = 0;
     // v3.48 上次开屏扫描记录（诊断定因：没扫到/没认/没点中/名单开关）
     private String lastSplashScan = "";
+    private String lastClickDetail = "";
+    private String lastSplashEvidence = "";
     // v3.22 启动页坐标兜底防重复；v3.24 改可限速重试：
     // 同一窗口最多兜底 3 次、间隔至少 700ms（首点可能落在
     // 按钮出现/动画前被吞，只点一次就放弃会整段漏掉）
@@ -687,6 +689,8 @@ public class AdCleanService extends AccessibilityService {
                 if (!pkg.equals(foregroundPkg)) noteForeground(pkg);
                 foregroundPkg = pkg;
                 lastWindowMs = now0();
+                appendSplashTimeline("event window pkg=" + pkg
+                        + " fgAgeMs=" + (now0() - foregroundSinceMs));
             }
             long now = System.currentTimeMillis();
             if (isBrowser(pkg) && event.getEventType()
@@ -1068,7 +1072,12 @@ public class AdCleanService extends AccessibilityService {
         int ruleNodeScore = -1;
         AccessibilityNodeInfo skipRuleNode = null; // 跳过类规则候选
         int skipRuleScore = -1;
-        java.util.List<SkipRuleParser.Rule> rulesOnce = sensitivePkg(pkg) ? null : skipRules(); // 每轮只取一次，不逐节点 stat
+        java.util.List<SkipRuleParser.Rule> rulesOnce = null;
+        if (!sensitivePkg(pkg)) {
+            rulesOnce = new java.util.ArrayList<>();
+            for (SkipRuleParser.Rule sr0 : skipRules())
+                if ("*".equals(sr0.pkg) || pkg.equals(sr0.pkg)) rulesOnce.add(sr0);
+        }
         AccessibilityNodeInfo promptNode = null;
         java.util.List<Rect> adLabels = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
@@ -1124,7 +1133,7 @@ public class AdCleanService extends AccessibilityService {
         // 数字/控件 id/位置保留；只存本机，诊断可带出定因）
         StringBuilder treeDump = new StringBuilder();
         // v3.31 浏览器也落盘节点树（单独节流写 browser_tree.txt）
-        boolean wantDump = freshEarly || isBrowser(pkg);
+        boolean wantDump = (freshEarly || isBrowser(pkg)) && now - splashDumpMs >= 1500;
         while (!q.isEmpty() && seen < bfsCap) {
             AccessibilityNodeInfo n = q.poll();
             seen++;
@@ -1535,6 +1544,10 @@ public class AdCleanService extends AccessibilityService {
                 && rootRect.width() > 0 && rootRect.height() > 0;
         if (freshWindow || splashLike || !skipNodes.isEmpty()
                 || !adLabels.isEmpty()) {
+            lastSplashEvidence = "adEvidence=" + (adEvidence ? 1 : 0)
+                    + " splashLike=" + (splashLike ? 1 : 0)
+                    + " strongSplash=" + (strongSplash ? 1 : 0)
+                    + " fgAgeMs=" + fgAgeMs + " windowId=" + root.getWindowId();
             writeSplashScan(pkg, scanRootPkg, seen, adLabels.size(),
                     skipNodes.size(), cornerNodes.size(), fallbackGate,
                     visualPoint != null ? "found"
@@ -1965,6 +1978,18 @@ public class AdCleanService extends AccessibilityService {
                     cd == null ? "" : cd.toString())) return false;
         }
         String sig = pkg + "|" + what + "|" + r.centerX() + "," + r.centerY();
+        try {
+            String _id = n.getViewIdResourceName();
+            CharSequence _tx = n.getText();
+            if (_tx == null) _tx = n.getContentDescription();
+            String _t = _tx == null ? "" : _tx.toString().replaceAll("\\s+", "_");
+            if (_t.length() > 24) _t = _t.substring(0, 24);
+            lastClickDetail = "bounds=" + r.left + "," + r.top + "-"
+                    + r.right + "," + r.bottom
+                    + " id=" + (_id == null ? "-" : _id)
+                    + " text=" + (_t.isEmpty() ? "-" : _t)
+                    + " winBefore=" + lastWindowMs;
+        } catch (Throwable ignored) { }
         if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs()) return false;
         if (now - minuteStartMs > 60000) {
             minuteStartMs = now;
@@ -2494,10 +2519,28 @@ public class AdCleanService extends AccessibilityService {
                 + " seen=" + seen + " adLabels=" + adLabelCount
                 + " skipNodes=" + skipCount + " cornerNodes=" + cornerCount
                 + " fallbackGate=" + (gate ? 1 : 0)
+                + " " + lastSplashEvidence
                 + " visual=" + visual + " result=" + result;
             FileOutputStream o = new FileOutputStream(
                     new File(floatDir(), "splash_scan.txt"));
             o.write((lastSplashScan + "\n").getBytes("UTF-8"));
+            o.close();
+            appendSplashTimeline(lastSplashScan);
+        } catch (Throwable ignored) { }
+    }
+    // v3.51 开屏时间线：保留最近多轮事件/扫描，不只记最后一次假成功
+    private void appendSplashTimeline(String line) {
+        try {
+            File f = new File(floatDir(), "splash_timeline.txt");
+            if (f.length() > 32768) {
+                String old = readFile("splash_timeline.txt");
+                int cut = old.length() / 2;
+                int nl = old.indexOf('\n', cut);
+                FileOutputStream o = new FileOutputStream(f);
+                o.write(old.substring(nl + 1).getBytes("UTF-8")); o.close();
+            }
+            FileOutputStream o = new FileOutputStream(f, true);
+            o.write((System.currentTimeMillis() + " " + line + "\n").getBytes("UTF-8"));
             o.close();
         } catch (Throwable ignored) { }
     }
@@ -2506,6 +2549,7 @@ public class AdCleanService extends AccessibilityService {
         try {
             String base = lastSplashScan.replaceAll(" result=.*$", "");
             lastSplashScan = base + " result=" + result
+                + (lastClickDetail.isEmpty() ? "" : " click=" + lastClickDetail)
                 + " resultTime=" + System.currentTimeMillis();
             FileOutputStream o = new FileOutputStream(
                     new File(floatDir(), "splash_scan.txt"));
@@ -2830,7 +2874,7 @@ public class AdCleanService extends AccessibilityService {
                     && now - clickRecMs >= 0 && now - clickRecMs <= CLICK_DEDUP_MS)
                 return;
             clickRecWhat = what; clickRecPkg = pkg; clickRecMs = now;
-            if ("跳过".equals(what)) updateSplashScanResult("clicked-ok:node");
+            if ("跳过".equals(what)) updateSplashScanResult("clicked-gone:node");
             java.io.FileOutputStream o = new java.io.FileOutputStream(
                     new File(floatDir(), "a11y_clicks.txt"), true);
             o.write((now + " " + what + " " + pkg + "\n")

@@ -93,15 +93,18 @@ input[type=range]{width:100%;accent-color:var(--pink)}
 #wallPreview{display:none;width:100%;height:150px;object-fit:cover;border-radius:14px;margin:8px 0}
 .kind-blocked{background:rgba(120,120,120,.18);color:var(--muted)}
 .wrap{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:20px 16px 108px}
-.page{display:none}.page.active{display:block;animation:enter .18s ease}
-@keyframes enter{from{opacity:.3;transform:translateY(6px)}to{opacity:1}}
+.page{display:block;visibility:hidden;position:absolute;left:0;right:0;top:0;height:0;overflow:hidden}.page.active{visibility:visible;position:relative;height:auto;overflow:visible}
+@keyframes enter{from{opacity:.55}to{opacity:1}}
+html.style-switching *,html.style-switching *:before,html.style-switching *:after{transition:none!important;animation-play-state:paused!important}
+html.is-scrolling body::before,html.is-scrolling body::after,html.is-scrolling .hero:after,html.is-scrolling .choices .choice:before{animation-play-state:paused!important}
+.response-pick{margin-top:8px}.response-pick .pickbtn{border-radius:99px;max-width:100%}.response-pick .pickmenu{left:0;right:auto;min-width:min(340px,86vw)}
 button{border:0;cursor:pointer;font:inherit;font-weight:700;color:var(--text)}
 button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 /* v2.5 全按钮三态：默认同组同色、按下变色、完成恢复。
    全局按下态兜底每个可点击按钮（含一键上传/下拉/导航/动态按钮），
    选中态指示（nav/choice/开关）另行保留。 */
 button,label.switch{touch-action:manipulation}
-button{transition:background .08s,color .08s,box-shadow .08s,transform .06s}
+button{transition:transform .06s}
 /* 按下态不用 !important（P1-9）：靠特异性，逐风格 --press1/2
    深色停靠点保证白字对比度 >=4.5（深浅色同一组按下色） */
 button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var(--press2));
@@ -139,7 +142,7 @@ button:active:not(:disabled){background:linear-gradient(135deg,var(--press1),var
 .actions button:active:not(:disabled),.choice:active:not(:disabled){transform:scale(.98)}
 /* v2.4：三按钮默认同色（Young 真机反馈同步按钮常驻高亮与其它不一致）；
    仅点击瞬间（:active）与同步进行中（.syncing）变色，完成恢复默认 */
-.actions button{background:var(--soft);color:var(--text);transition:background .08s,color .08s,box-shadow .08s}
+.actions button{background:var(--soft);color:var(--text);transition:none}
 .actions button:active:not(:disabled),#btnSync.syncing{
   background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.32)}
@@ -199,7 +202,7 @@ textarea,input[type=search],input[type=text]{width:100%;border:1px solid var(--l
 textarea{min-height:150px;resize:vertical;margin-top:10px}
 .btns{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
 .btns button{padding:11px 20px;border-radius:14px;background:var(--soft);border:1px solid var(--line)}
-.btns button{color:var(--text);transition:background .08s,color .08s,box-shadow .08s}
+.btns button{color:var(--text);transition:none}
 .btns button:active:not(:disabled),.btns button.syncing,.btns button.pressing,.pickbtn:active,.netpick:active,#btnTheme:active,[data-topwhite]:active,[data-del]:active,#btnRetry:active,#btnMoreApps:active{
   background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
   box-shadow:0 8px 20px rgba(231,84,128,.3)}
@@ -253,7 +256,7 @@ nav{position:fixed;left:50%;transform:translateX(-50%);width:max-content;
   max-width:calc(100vw - 20px);
   bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:4px;
   padding:5px;border-radius:99px;background:var(--card);border:1px solid var(--line);
-  box-shadow:var(--shadow);backdrop-filter:blur(12px);z-index:50;pointer-events:auto}
+  box-shadow:var(--shadow);backdrop-filter:blur(8px);z-index:50;pointer-events:auto}
 nav button{border-radius:99px;padding:11px 15px;min-height:46px;background:transparent;
   white-space:nowrap;font-size:13.5px;touch-action:manipulation}
 nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
@@ -271,11 +274,11 @@ nav button.active{background:linear-gradient(135deg,var(--press1),var(--press2))
 /* 熔融银液：商店卡片浅银底子，只增强原有银色/金属色层次；
    无新增光影、无像素、无五彩升级。两层金属色团只用 transform/opacity
    缓慢涌动、拉伸、变形，像金属本身在流；卡片高不透明保字。 */
-:root[data-style="material"] body{background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 28%,#aebccf 56%,#cfd7e1 82%,#e9edf2 100%) fixed}
-:root[data-style="material"][data-theme="dark"] body{background:linear-gradient(160deg,#4a586c 0%,#354254 34%,#222c3a 68%,#3d4b60 100%) fixed}
-@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]) body{background:linear-gradient(160deg,#4a586c 0%,#354254 34%,#222c3a 68%,#3d4b60 100%) fixed}}
-:root[data-style="material"] body::before{inset:-22%;background:radial-gradient(42% 34% at 24% 28%,rgba(244,231,205,.72),transparent 70%),radial-gradient(46% 38% at 78% 24%,rgba(232,199,203,.58),transparent 72%),radial-gradient(52% 42% at 68% 82%,rgba(174,188,207,.78),transparent 74%),radial-gradient(38% 32% at 18% 84%,rgba(205,196,222,.52),transparent 72%);transform:translate3d(-2%,-1%,0) scale(1.04,1.1);transform-origin:50% 50%;will-change:transform,opacity;animation:mlSilverFlowA 46s ease-in-out infinite alternate}
-:root[data-style="material"] body::after{content:"";position:fixed;inset:-26%;z-index:0;pointer-events:none;background:radial-gradient(44% 36% at 72% 34%,rgba(226,232,240,.72),transparent 72%),radial-gradient(48% 40% at 28% 72%,rgba(190,202,218,.66),transparent 74%),radial-gradient(36% 30% at 54% 52%,rgba(239,222,196,.46),transparent 72%);transform:translate3d(2%,1%,0) scale(1.1,1.02);transform-origin:50% 50%;will-change:transform,opacity;animation:mlSilverFlowB 58s ease-in-out infinite alternate}
+:root[data-style="material"] body{background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 28%,#aebccf 56%,#cfd7e1 82%,#e9edf2 100%)}
+:root[data-style="material"][data-theme="dark"] body{background:linear-gradient(160deg,#4a586c 0%,#354254 34%,#222c3a 68%,#3d4b60 100%)}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]) body{background:linear-gradient(160deg,#4a586c 0%,#354254 34%,#222c3a 68%,#3d4b60 100%)}}
+:root[data-style="material"] body::before{inset:-10%;background:radial-gradient(42% 34% at 24% 28%,rgba(243,214,150,.62),transparent 70%),radial-gradient(46% 38% at 78% 24%,rgba(244,183,178,.58),transparent 72%),radial-gradient(52% 42% at 68% 82%,rgba(122,136,155,.62),transparent 74%),radial-gradient(38% 32% at 18% 84%,rgba(196,170,255,.48),transparent 72%);transform:translate3d(-2%,-1%,0) scale(1.04,1.1);transform-origin:50% 50%;will-change:transform;animation:mlSilverFlowA 26s ease-in-out infinite alternate}
+:root[data-style="material"] body::after{content:"";position:fixed;inset:-12%;z-index:0;pointer-events:none;background:radial-gradient(44% 36% at 72% 34%,rgba(226,232,240,.72),transparent 72%),radial-gradient(48% 40% at 28% 72%,rgba(190,202,218,.66),transparent 74%),radial-gradient(36% 30% at 54% 52%,rgba(239,222,196,.46),transparent 72%);transform:translate3d(2%,1%,0) scale(1.1,1.02);transform-origin:50% 50%;will-change:transform;animation:mlSilverFlowB 32s ease-in-out infinite alternate}
 @keyframes mlSilverFlowA{0%{transform:translate3d(-3%,-2%,0) scale(1.02,1.12) rotate(-2deg);opacity:.88}50%{transform:translate3d(2%,2%,0) scale(1.14,1.03) rotate(1deg);opacity:1}100%{transform:translate3d(4%,-1%,0) scale(1.05,1.16) rotate(3deg);opacity:.92}}
 @keyframes mlSilverFlowB{0%{transform:translate3d(3%,2%,0) scale(1.12,1.02) rotate(2deg);opacity:.82}50%{transform:translate3d(-2%,-2%,0) scale(1.03,1.14) rotate(-1deg);opacity:.96}100%{transform:translate3d(-4%,1%,0) scale(1.16,1.05) rotate(-3deg);opacity:.88}}
 :root[data-style="material"] .hero,:root[data-style="material"] .card,:root[data-style="material"] .choice{background:linear-gradient(160deg,rgba(252,253,254,.94),rgba(219,225,234,.90) 34%,rgba(180,191,206,.88) 62%,rgba(233,237,242,.93));border:1px solid rgba(100,113,130,.48)}
@@ -291,9 +294,9 @@ html[data-page-hidden="1"][data-style="material"] body::before,html[data-page-hi
 :root[data-style="aurora"]{--press1:#a61e7e;--press2:#5e35b1;--bg:#f3eafd;--orb:#ffc7dd;--card:rgba(255,255,255,.94);--card2:#ffffff;--soft:rgba(243,234,253,.92);--text:#33244d;--muted:#57447a;--line:rgba(147,100,220,.25);--pink:#a61e7e;--pink2:#7b5cff;--pink-soft:rgba(194,67,158,.14);--shadow:0 12px 32px rgba(123,92,255,.22);--radius:24px}
 :root[data-style="aurora"][data-theme="dark"]{--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,32,66,.94);--card2:#302a52;--soft:rgba(52,44,88,.92);--text:#f2ecff;--muted:#d6c9f5;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}
 @media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]){--on-accent:#2a1245;--bg:#120e24;--orb:#3d1e5e;--card:rgba(38,32,66,.94);--card2:#302a52;--soft:rgba(52,44,88,.92);--text:#f2ecff;--muted:#d6c9f5;--line:rgba(167,139,250,.3);--pink:#f08ac2;--pink2:#a78bfa;--pink-soft:rgba(240,138,194,.16);--shadow:0 12px 32px rgba(0,0,0,.45)}}
-:root[data-style="aurora"] body{background:linear-gradient(150deg,#ffd6e8 0%,#d9c8ff 38%,#b8ecff 72%,#ffe9f4 100%) fixed}
-:root[data-style="aurora"][data-theme="dark"] body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%) fixed}
-@media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]) body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%) fixed}}
+:root[data-style="aurora"] body{background:linear-gradient(150deg,#ffd6e8 0%,#d9c8ff 38%,#b8ecff 72%,#ffe9f4 100%)}
+:root[data-style="aurora"][data-theme="dark"] body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%)}
+@media (prefers-color-scheme:dark){:root[data-style="aurora"]:not([data-theme="light"]) body{background:linear-gradient(150deg,#2a1245 0%,#171233 42%,#0b2a3a 78%,#33102e 100%)}}
 /* glass v3（v1.8 重设计）：可读性第一。v1.7.1 真机教训：卡片过透+
    高光盖字+粉字压紫底=看不到字。改法：卡片近不透明（浅 .94/深 .90），
    镜面弧只留右上边缘点缀不进文字区，背景极光压暗衬字，
@@ -301,21 +304,21 @@ html[data-page-hidden="1"][data-style="material"] body::before,html[data-page-hi
 :root[data-style="glass"]{--press1:#bf360c;--press2:#c2185b;--bg:#f7eef7;--orb:#ffc9d9;--card:rgba(255,255,255,.68);--card2:rgba(255,255,255,.82);--soft:rgba(255,255,255,.58);--text:#241536;--muted:#55406e;--line:rgba(109,40,217,.16);--pink:#c2185b;--pink2:#7c3aed;--pink-soft:rgba(194,24,91,.10);--shadow:0 14px 34px rgba(76,29,149,.16),inset 0 1px 0 rgba(255,255,255,.95);--radius:26px}
 :root[data-style="glass"][data-theme="dark"]{--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.62);--card2:rgba(45,27,71,.78);--soft:rgba(45,27,71,.55);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]){--on-accent:#fff;--bg:#160a26;--orb:#7c3aed;--card:rgba(36,21,54,.62);--card2:rgba(45,27,71,.78);--soft:rgba(45,27,71,.55);--text:#ffffff;--muted:#e3d7ff;--line:rgba(255,255,255,.16);--pink:#ffb3c6;--pink2:#c4b5fd;--pink-soft:rgba(255,179,198,.14);--shadow:0 16px 38px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.28)}}
-:root[data-style="glass"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,92,140,.55)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%) fixed}
-:root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}
-@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%) fixed}}
+:root[data-style="glass"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,92,140,.55)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.45),transparent 60%),radial-gradient(680px 480px at 50% 112%,rgba(167,139,250,.55),transparent 66%),linear-gradient(155deg,#fdf2f8 0%,#f3e8fd 45%,#e0f2fe 100%)}
+:root[data-style="glass"][data-theme="dark"] body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%)}
+@media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) body{background:radial-gradient(560px 380px at -12% -10%,var(--ambient,rgba(255,64,120,.38)),transparent 62%),radial-gradient(520px 360px at 112% -4%,rgba(34,211,238,.30),transparent 60%),radial-gradient(700px 500px at 50% 112%,rgba(124,58,237,.45),transparent 66%),linear-gradient(155deg,#22103a 0%,#160a26 48%,#081c2b 100%)}}
 /* 玻璃面：近不透明底 + 顶部 1px 亮边 + 右上边缘镜面弧（不盖文字） */
-:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{position:relative;overflow:hidden;border-radius:26px;backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25)}
+:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{position:relative;overflow:hidden;border-radius:26px;backdrop-filter:blur(8px) saturate(1.2);-webkit-backdrop-filter:blur(8px) saturate(1.2)}
 /* v3.15 水晶玻璃：高透明+强模糊饱和+斜向反光带+棱镜双色边缘光 */
-:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{backdrop-filter:blur(20px) saturate(1.7) brightness(1.06);-webkit-backdrop-filter:blur(20px) saturate(1.7) brightness(1.06);border:1px solid rgba(255,255,255,.65);box-shadow:0 18px 42px rgba(76,29,149,.20),inset 0 1px 0 rgba(255,255,255,.95),inset 1px 0 0 rgba(103,232,249,.45),inset -1px 0 0 rgba(244,114,182,.40),inset 0 -14px 28px rgba(167,139,250,.14)}
+:root[data-style="glass"] .hero,:root[data-style="glass"] .card,:root[data-style="glass"] .choice{backdrop-filter:blur(8px) saturate(1.3) brightness(1.04);-webkit-backdrop-filter:blur(8px) saturate(1.3) brightness(1.04);border:1px solid rgba(255,255,255,.65);box-shadow:0 18px 42px rgba(76,29,149,.20),inset 0 1px 0 rgba(255,255,255,.95),inset 1px 0 0 rgba(103,232,249,.45),inset -1px 0 0 rgba(244,114,182,.40),inset 0 -14px 28px rgba(167,139,250,.14)}
 :root[data-style="glass"][data-theme="dark"] .hero,:root[data-style="glass"][data-theme="dark"] .card,:root[data-style="glass"][data-theme="dark"] .choice{border-color:rgba(255,255,255,.28);box-shadow:0 18px 42px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.45),inset 1px 0 0 rgba(103,232,249,.35),inset -1px 0 0 rgba(244,114,182,.32),inset 0 -14px 28px rgba(124,58,237,.22)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .hero,:root[data-style="glass"]:not([data-theme="light"]) .card,:root[data-style="glass"]:not([data-theme="light"]) .choice{border-color:rgba(255,255,255,.28);box-shadow:0 18px 42px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.45),inset 1px 0 0 rgba(103,232,249,.35),inset -1px 0 0 rgba(244,114,182,.32),inset 0 -14px 28px rgba(124,58,237,.22)}}
 :root[data-style="glass"] .hero:after,:root[data-style="glass"] .card:after,:root[data-style="glass"] .choice:not(.active):after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.38) 42%,rgba(186,240,253,.22) 48%,transparent 60%),linear-gradient(115deg,transparent 62%,rgba(255,255,255,.20) 72%,transparent 82%)}
 :root[data-style="glass"][data-theme="dark"] .hero:after,:root[data-style="glass"][data-theme="dark"] .card:after,:root[data-style="glass"][data-theme="dark"] .choice:not(.active):after{background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.20) 42%,rgba(186,240,253,.12) 48%,transparent 60%),linear-gradient(115deg,transparent 62%,rgba(255,255,255,.10) 72%,transparent 82%)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .hero:after,:root[data-style="glass"]:not([data-theme="light"]) .card:after,:root[data-style="glass"]:not([data-theme="light"]) .choice:not(.active):after{background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.20) 42%,rgba(186,240,253,.12) 48%,transparent 60%),linear-gradient(115deg,transparent 62%,rgba(255,255,255,.10) 72%,transparent 82%)}}
-:root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button,:root[data-style="glass"] .pickbtn{backdrop-filter:blur(14px) saturate(1.6);-webkit-backdrop-filter:blur(14px) saturate(1.6);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 -8px 16px rgba(167,139,250,.16),0 10px 24px rgba(76,29,149,.20)}
-:root[data-style="glass"] nav{backdrop-filter:blur(22px) saturate(1.8);-webkit-backdrop-filter:blur(22px) saturate(1.8);border:1px solid rgba(255,255,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 16px 36px rgba(76,29,149,.28)}
-:root[data-style="glass"] .metric{background:rgba(255,255,255,.45);backdrop-filter:blur(12px) saturate(1.5);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+:root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button,:root[data-style="glass"] .pickbtn{backdrop-filter:blur(8px) saturate(1.35);-webkit-backdrop-filter:blur(8px) saturate(1.35);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 -8px 16px rgba(167,139,250,.16),0 10px 24px rgba(76,29,149,.20)}
+:root[data-style="glass"] nav{backdrop-filter:blur(8px) saturate(1.3);-webkit-backdrop-filter:blur(8px) saturate(1.3);border:1px solid rgba(255,255,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 16px 36px rgba(76,29,149,.28)}
+:root[data-style="glass"] .metric{background:rgba(255,255,255,.45);backdrop-filter:blur(8px) saturate(1.3);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
 :root[data-style="glass"][data-theme="dark"] .metric{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.25)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) .metric{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.25)}}
 /* v3.15 水晶玻璃细节：切面底纹/顶部高光/流光/玻璃控件 */
@@ -324,11 +327,11 @@ html[data-page-hidden="1"][data-style="material"] body::before,html[data-page-hi
 @keyframes crystalSheen{0%{transform:translateX(-130%) skewX(-18deg)}55%,100%{transform:translateX(240%) skewX(-18deg)}}
 :root[data-style="glass"] .hero:after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),rgba(186,240,253,.30),transparent);width:45%;inset:0 auto 0 0;animation:crystalSheen 7s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){:root[data-style="glass"] .hero:after{animation:none}}
-:root[data-style="glass"] .chip{backdrop-filter:blur(10px) saturate(1.6);border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 6px 16px rgba(76,29,149,.20)}
-:root[data-style="glass"] input[type="text"],:root[data-style="glass"] textarea{background:rgba(255,255,255,.55);backdrop-filter:blur(12px) saturate(1.5);border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 2px 6px rgba(76,29,149,.10),inset 0 1px 0 rgba(255,255,255,.9)}
+:root[data-style="glass"] .chip{backdrop-filter:blur(6px) saturate(1.3);border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 6px 16px rgba(76,29,149,.20)}
+:root[data-style="glass"] input[type="text"],:root[data-style="glass"] textarea{background:rgba(255,255,255,.55);backdrop-filter:blur(8px) saturate(1.3);border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 2px 6px rgba(76,29,149,.10),inset 0 1px 0 rgba(255,255,255,.9)}
 :root[data-style="glass"][data-theme="dark"] input[type="text"],:root[data-style="glass"][data-theme="dark"] textarea{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.25)}
 @media (prefers-color-scheme:dark){:root[data-style="glass"]:not([data-theme="light"]) input[type="text"],:root[data-style="glass"]:not([data-theme="light"]) textarea{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.25)}}
-:root[data-style="glass"] .switch i{backdrop-filter:blur(10px) saturate(1.6);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 2px 6px rgba(76,29,149,.18),inset 0 1px 0 rgba(255,255,255,.9)}
+:root[data-style="glass"] .switch i{backdrop-filter:blur(6px) saturate(1.3);border:1px solid rgba(255,255,255,.6);box-shadow:inset 0 2px 6px rgba(76,29,149,.18),inset 0 1px 0 rgba(255,255,255,.9)}
 :root[data-style="glass"] .choice.active{box-shadow:0 18px 42px rgba(194,24,91,.28),inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 1.5px rgba(255,255,255,.55),inset 1px 0 0 rgba(103,232,249,.5),inset -1px 0 0 rgba(244,114,182,.45)}
 :root[data-style="glass"] ::selection{background:rgba(103,232,249,.45)}
 :root[data-style="glass"] button:focus-visible,:root[data-style="glass"] input:focus-visible{outline:2px solid rgba(34,211,238,.85);outline-offset:2px}
@@ -340,7 +343,7 @@ html[data-page-hidden="1"][data-style="material"] body::before,html[data-page-hi
 :root[data-style="glass"] .actions button,:root[data-style="glass"] .btns button{border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 8px 20px rgba(76,29,149,.18)}
 :root[data-style="glass"] .actions button:active:not(:disabled),:root[data-style="glass"] #btnSync.syncing,:root[data-style="glass"] .btns button:active:not(:disabled),:root[data-style="glass"] .btns button.syncing,:root[data-style="glass"] nav button.active{background:linear-gradient(135deg,var(--press1) 0%,var(--press2) 100%);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 10px 24px rgba(214,58,0,.35)}
 :root[data-style="glass"] nav{border-radius:999px;overflow:hidden;
-  backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25);
+  backdrop-filter:blur(8px) saturate(1.2);-webkit-backdrop-filter:blur(8px) saturate(1.2);
   box-shadow:0 16px 38px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.35)}
 :root[data-style="glass"] .choice.active{border-color:var(--pink)}
 :root[data-style="glass"] .switch input:checked + i{background:linear-gradient(135deg,var(--user-on,#e65100),var(--user-on2,#c2185b))}
@@ -613,7 +616,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 :root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="glass"],[data-style="terminal"],[data-style="newspaper"],[data-style="hud"],[data-style="amp"]) .errbox{border-left:3px solid var(--red)}
 :root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="glass"],[data-style="terminal"],[data-style="newspaper"],[data-style="hud"],[data-style="amp"]) nav{padding:6px;gap:4px;background:var(--nav-bg);
   border:1px solid var(--line);border-radius:var(--r-nav);box-shadow:var(--card-shadow);
-  backdrop-filter:blur(14px) saturate(1.25);-webkit-backdrop-filter:blur(14px) saturate(1.25)}
+  backdrop-filter:blur(8px) saturate(1.2);-webkit-backdrop-filter:blur(8px) saturate(1.2)}
 :root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="glass"],[data-style="terminal"],[data-style="newspaper"],[data-style="hud"],[data-style="amp"]) nav button{border-radius:calc(var(--r-nav) - 6px);padding:11px 15px;min-height:46px}
 :root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="glass"],[data-style="terminal"],[data-style="newspaper"],[data-style="hud"],[data-style="amp"]) nav button.active{box-shadow:0 8px 20px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.35)}
 :root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="glass"],[data-style="terminal"],[data-style="newspaper"],[data-style="hud"],[data-style="amp"]) #toast{padding:11px 18px;font-weight:700;box-shadow:0 14px 34px rgba(0,0,0,.28)}
@@ -913,6 +916,66 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
   background:linear-gradient(90deg,transparent,rgba(255,255,255,.34),rgba(186,240,253,.20),transparent);
   animation:cardSheen 7s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){:root:is([data-style="jade"],[data-style="material"],[data-style="miuix"],[data-style="aurora"],[data-style="bento"]) .hero:after{animation:none!important}}
+/* v3.51 熔融银液可见层：流动层在卡片表面/卡片内，不再只在
+   卡片后面的背景里被近不透明卡片遮住。文字按钮 z-index 在上，
+   色团 pointer-events:none 不挡点击；只动 transform，慢速涌动
+   拉伸变形，无像素、无扫光。离屏卡片由 JS 加 anim-off 暂停。 */
+:root[data-style="material"] .hero,:root[data-style="material"] .card,
+:root[data-style="material"] .choice{position:relative;overflow:hidden;isolation:isolate;
+  background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 30%,#b4bfce 60%,#cfd7e1 84%,#e9edf2 100%)}
+:root[data-style="material"] .hero>*, :root[data-style="material"] .card>*,
+:root[data-style="material"] .choice>*{position:relative;z-index:1}
+:root[data-style="material"] .hero::before,:root[data-style="material"] .card::before,
+:root[data-style="material"] .choice::before,
+:root[data-style="material"] .hero::after,:root[data-style="material"] .card::after,
+:root[data-style="material"] .choice::after{content:"";position:absolute;pointer-events:none;
+  z-index:0;border-radius:50%;will-change:transform}
+:root[data-style="material"] .hero::before,:root[data-style="material"] .card::before,
+:root[data-style="material"] .choice::before{inset:-55% -28%;
+  background:radial-gradient(40% 50% at 32% 38%,rgba(255,255,255,.96),transparent 70%),
+    radial-gradient(34% 42% at 70% 60%,rgba(243,214,150,.55),transparent 72%),
+    radial-gradient(30% 38% at 54% 22%,rgba(255,240,214,.72),transparent 70%),
+    radial-gradient(26% 34% at 84% 30%,rgba(150,170,255,.42),transparent 72%);
+  animation:mlMeltCardA 19s ease-in-out infinite alternate}
+:root[data-style="material"] .hero::after,:root[data-style="material"] .card::after,
+:root[data-style="material"] .choice::after{inset:-60% -32%;width:auto;height:auto;left:auto;top:auto;
+  background:radial-gradient(42% 52% at 62% 58%,rgba(122,136,155,.58),transparent 72%),
+    radial-gradient(34% 42% at 28% 34%,rgba(244,183,178,.52),transparent 72%),
+    radial-gradient(28% 36% at 80% 26%,rgba(196,170,255,.44),transparent 70%),
+    radial-gradient(24% 30% at 44% 78%,rgba(250,226,178,.48),transparent 72%);
+  animation:mlMeltCardB 24s ease-in-out infinite alternate}
+@keyframes mlMeltCardA{0%{transform:translate(-7%,-5%) rotate(-4deg) scale(1,1)}
+  45%{transform:translate(12%,10%) rotate(5deg) scale(1.16,.86)}
+  100%{transform:translate(19%,3%) rotate(-3deg) scale(.92,1.15)}}
+@keyframes mlMeltCardB{0%{transform:translate(8%,6%) rotate(4deg) scale(1.05,.95)}
+  50%{transform:translate(-13%,-11%) rotate(-6deg) scale(.88,1.15)}
+  100%{transform:translate(-19%,-3%) rotate(3deg) scale(1.15,.88)}}
+:root[data-style="material"] .actions button,:root[data-style="material"] .btns button,
+:root[data-style="material"] .pickbtn,:root[data-style="material"] nav{
+  background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 42%,#c3cdd9 74%,#e9edf2 100%);
+  border:1px solid rgba(100,113,130,.45)}
+:root[data-style="material"][data-theme="dark"] .hero,
+:root[data-style="material"][data-theme="dark"] .card,
+:root[data-style="material"][data-theme="dark"] .choice{
+  background:linear-gradient(160deg,#5a616d 0%,#3d434d 38%,#2a2f37 68%,#474e59 100%)}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]) .hero,
+:root[data-style="material"]:not([data-theme="light"]) .card,
+:root[data-style="material"]:not([data-theme="light"]) .choice{
+  background:linear-gradient(160deg,#5a616d 0%,#3d434d 38%,#2a2f37 68%,#474e59 100%)}}
+:root[data-style="material"] body.has-wall .card,
+:root[data-style="material"] body.has-wall .hero,
+:root[data-style="material"] body.has-wall .choice{
+  background:color-mix(in srgb,#dbe1ea var(--card-alpha,88%),transparent)}
+html.is-scrolling[data-style="material"] .card::before,
+html.is-scrolling[data-style="material"] .card::after,
+html[data-page-hidden="1"][data-style="material"] .card::before,
+html[data-page-hidden="1"][data-style="material"] .card::after,
+:root[data-style="material"] .anim-off::before,
+:root[data-style="material"] .anim-off::after{animation-play-state:paused!important}
+@media (prefers-reduced-motion:reduce){
+  :root[data-style="material"] .hero::before,:root[data-style="material"] .hero::after,
+  :root[data-style="material"] .card::before,:root[data-style="material"] .card::after,
+  :root[data-style="material"] .choice::before,:root[data-style="material"] .choice::after{animation:none!important}}
 /* 设置页卡顿根因：玻璃风每张卡/按钮/输入框都 backdrop-blur，
    长页滚动逐帧重算模糊。设置页只保留卡片一层模糊并降半径，
    卡内小件不再叠模糊。
@@ -921,7 +984,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
    占位，快速下滑时卡片进屏才现画，真机表现为下面一片空白
    过好大一会才出来。现取消卡片级延迟渲染（卡片数量有限，
    一次画完滚动不再空白）；日志区/应用行保留延迟渲染。 */
-:root[data-style="glass"] #page-settings .card{backdrop-filter:blur(12px) saturate(1.45);-webkit-backdrop-filter:blur(12px) saturate(1.45)}
+:root[data-style="glass"] #page-settings .card{backdrop-filter:blur(8px) saturate(1.3);-webkit-backdrop-filter:blur(8px) saturate(1.3)}
 :root[data-style="glass"] #page-settings .btns button,
 :root[data-style="glass"] #page-settings .chip,
 :root[data-style="glass"] #page-settings input[type="text"],
@@ -934,7 +997,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 #logView{content-visibility:auto;contain-intrinsic-size:auto 260px}
 /* v3.17 速度选项圆润胶囊：容器与按键同圆角、跟随各风格配色变量，不突兀 */
 .seg{display:flex;gap:4px;margin-top:8px;padding:4px;border-radius:99px;background:var(--soft);border:1px solid var(--line)}
-.seg button{flex:1;min-width:64px;padding:9px 6px;border-radius:99px;background:transparent;color:var(--muted);font-weight:700;transition:background .12s,color .12s,box-shadow .12s}
+.seg button{flex:1;min-width:64px;padding:9px 6px;border-radius:99px;background:transparent;color:var(--muted);font-weight:700;transition:none}
 .seg button.on{background:linear-gradient(135deg,var(--press1,var(--pink)) 0%,var(--press2,var(--pink)) 100%);color:#fff;font-weight:800;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 12px rgba(0,0,0,.18)}
 #a11yClicks{margin-top:8px;font-size:12.5px;color:var(--muted);white-space:pre-wrap;word-break:break-all}
 
@@ -948,6 +1011,97 @@ details.adv>summary{cursor:pointer;font-weight:800;padding:4px 0}
 .radio-card small{display:block;color:var(--muted);line-height:1.55;margin-top:2px}
 .status-updating{font-size:12px;color:var(--muted);margin-top:4px}
 .unsaved-note{display:none;margin:10px 0;padding:10px 12px;border-radius:14px;background:var(--amber-soft);color:var(--text);font-weight:700}
+
+/* v3.51 定版：背景/全部卡片/按键同商店熔融银液材质（Young）。
+   商店底子浅银渐变+银主导淡金/玫瑰金/香槟/钛蓝紫色斑；背景比
+   卡片略深衬托层次。无像素噪点、无扫光、无乱加光影。流动层在
+   卡片/按键表面，文字在上、pointer-events:none；只动 transform，
+   离屏/滚动/隐藏/减动效停。其他风格不动。 */
+:root[data-style="material"] body{background:linear-gradient(158deg,#eef1f6 0%,#ccd6e3 34%,#aebccf 58%,#c3cdd9 82%,#e2e8f0 100%)}
+:root[data-style="material"][data-theme="dark"] body{background:linear-gradient(158deg,#23272f 0%,#171a20 34%,#20242c 56%,#12151a 82%,#1d2129 100%)}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]) body{background:linear-gradient(158deg,#23272f 0%,#171a20 34%,#20242c 56%,#12151a 82%,#1d2129 100%)}}
+:root[data-style="material"] .metric,:root[data-style="material"] .netopt,
+:root[data-style="material"] .radio-card,:root[data-style="material"] details.adv,
+:root[data-style="material"] .pickmenu,:root[data-style="material"] .console,
+:root[data-style="material"] #issueDialog>div,:root[data-style="material"] #deepConfirmDialog>div,
+:root[data-style="material"] #a11yConfirmDialog>div,:root[data-style="material"] #wallDialog>div{
+  background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 30%,#b4bfce 60%,#cfd7e1 84%,#e9edf2 100%);
+  border:1px solid rgba(100,113,130,.55);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 12px -8px rgba(120,130,145,.35),0 2px 5px rgba(90,100,115,.12),0 10px 20px -10px rgba(90,100,115,.28)}
+:root[data-style="material"] .hero,:root[data-style="material"] .card,
+:root[data-style="material"] .choice{border:1px solid rgba(100,113,130,.55);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 12px -8px rgba(120,130,145,.35),0 2px 5px rgba(90,100,115,.12),0 10px 20px -10px rgba(90,100,115,.28)}
+:root[data-style="material"] .metric,:root[data-style="material"] .netopt,
+:root[data-style="material"] .radio-card,:root[data-style="material"] details.adv{
+  position:relative;overflow:hidden;isolation:isolate}
+:root[data-style="material"] .metric>*, :root[data-style="material"] .netopt>*,
+:root[data-style="material"] .radio-card>*, :root[data-style="material"] details.adv>*{position:relative;z-index:1}
+:root[data-style="material"] .metric::before,:root[data-style="material"] .netopt::before,
+:root[data-style="material"] .radio-card::before,:root[data-style="material"] details.adv::before,
+:root[data-style="material"] .metric::after,:root[data-style="material"] .netopt::after,
+:root[data-style="material"] .radio-card::after,:root[data-style="material"] details.adv::after{
+  content:"";position:absolute;pointer-events:none;z-index:0;border-radius:50%}
+:root[data-style="material"] .metric::before,:root[data-style="material"] .netopt::before,
+:root[data-style="material"] .radio-card::before,:root[data-style="material"] details.adv::before{
+  inset:-70% -35%;background:radial-gradient(40% 50% at 32% 38%,rgba(255,255,255,.96),transparent 70%),radial-gradient(34% 42% at 70% 60%,rgba(243,214,150,.50),transparent 72%),radial-gradient(26% 34% at 84% 30%,rgba(150,170,255,.36),transparent 72%);
+  animation:mlMeltCardA 19s ease-in-out infinite alternate}
+:root[data-style="material"] .metric::after,:root[data-style="material"] .netopt::after,
+:root[data-style="material"] .radio-card::after,:root[data-style="material"] details.adv::after{
+  inset:-75% -38%;background:radial-gradient(42% 52% at 62% 58%,rgba(122,136,155,.52),transparent 72%),radial-gradient(34% 42% at 28% 34%,rgba(244,183,178,.48),transparent 72%),radial-gradient(28% 36% at 80% 26%,rgba(196,170,255,.38),transparent 70%);
+  animation:mlMeltCardB 24s ease-in-out infinite alternate}
+/* 按键：商店银液底+模块原按下/选中深色态结合；色板圆点保原色不套 */
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link){
+  position:relative;overflow:hidden;isolation:isolate;
+  background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 42%,#c3cdd9 74%,#e9edf2 100%);
+  border:1px solid rgba(100,113,130,.45);color:#26303c;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -6px 9px -6px rgba(105,118,135,.45),0 3px 7px rgba(90,100,115,.18)}
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link)::before,
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link)::after{
+  content:"";position:absolute;pointer-events:none;z-index:0;inset:-85% -45%;border-radius:50%}
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link)::before{
+  background:radial-gradient(38% 46% at 30% 36%,rgba(255,255,255,.62),transparent 70%),radial-gradient(34% 42% at 72% 62%,rgba(243,214,150,.52),transparent 72%),radial-gradient(28% 36% at 56% 20%,rgba(255,240,214,.55),transparent 70%);
+  animation:mlMeltCardA 17s ease-in-out infinite alternate}
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link)::after{
+  background:radial-gradient(40% 48% at 64% 58%,rgba(88,102,122,.42),transparent 72%),radial-gradient(34% 42% at 26% 32%,rgba(244,183,178,.48),transparent 72%),radial-gradient(28% 36% at 82% 24%,rgba(170,160,255,.42),transparent 72%);
+  animation:mlMeltCardB 21s ease-in-out infinite alternate}
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link)>*{position:relative;z-index:1}
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link):active:not(:disabled),
+:root[data-style="material"] #btnSync.syncing,:root[data-style="material"] nav button.active,
+:root[data-style="material"] .seg button.on{
+  background:linear-gradient(135deg,var(--press1),var(--press2));color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 16px rgba(38,48,60,.32)}
+:root[data-style="material"] .choice.active,:root[data-style="material"] .netopt.active{
+  border-color:#46566b;box-shadow:inset 0 0 0 1.5px rgba(70,86,107,.55),inset 0 1px 0 rgba(255,255,255,.9),0 2px 6px rgba(90,100,115,.14),0 10px 20px -10px rgba(90,100,115,.30)}
+:root[data-style="material"] button:disabled{opacity:.45}
+:root[data-style="material"] nav{background:linear-gradient(160deg,#fcfdfe 0%,#dbe1ea 42%,#c3cdd9 74%,#e9edf2 100%);border:1px solid rgba(100,113,130,.45)}
+:root[data-style="material"] .seg{background:linear-gradient(160deg,#e9edf2,#c3cdd9);border:1px solid rgba(100,113,130,.45)}
+:root[data-style="material"] .live{background:linear-gradient(160deg,#fcfdfe,#dbe1ea 60%,#e9edf2);border:1px solid rgba(100,113,130,.45)}
+/* 深色同材质 */
+:root[data-style="material"][data-theme="dark"] .metric,:root[data-style="material"][data-theme="dark"] .netopt,
+:root[data-style="material"][data-theme="dark"] .radio-card,:root[data-style="material"][data-theme="dark"] details.adv,
+:root[data-style="material"][data-theme="dark"] .pickmenu,:root[data-style="material"][data-theme="dark"] .console,
+:root[data-style="material"][data-theme="dark"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link),
+:root[data-style="material"][data-theme="dark"] nav{
+  background:linear-gradient(160deg,#5a616d 0%,#3d434d 38%,#2a2f37 68%,#474e59 100%);
+  border-color:rgba(210,218,228,.28);color:#f4f7fa}
+@media (prefers-color-scheme:dark){:root[data-style="material"]:not([data-theme="light"]) .metric,:root[data-style="material"]:not([data-theme="light"]) .netopt,:root[data-style="material"]:not([data-theme="light"]) .radio-card,:root[data-style="material"]:not([data-theme="light"]) details.adv,:root[data-style="material"]:not([data-theme="light"]) .pickmenu,:root[data-style="material"]:not([data-theme="light"]) .console,:root[data-style="material"]:not([data-theme="light"]) button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link),:root[data-style="material"]:not([data-theme="light"]) nav{background:linear-gradient(160deg,#5a616d 0%,#3d434d 38%,#2a2f37 68%,#474e59 100%);border-color:rgba(210,218,228,.28);color:#f4f7fa}}
+html.is-scrolling[data-style="material"] .metric::before,html.is-scrolling[data-style="material"] .metric::after,
+html.is-scrolling[data-style="material"] button::before,html.is-scrolling[data-style="material"] button::after,
+html[data-page-hidden="1"][data-style="material"] .metric::before,html[data-page-hidden="1"][data-style="material"] .metric::after,
+html[data-page-hidden="1"][data-style="material"] button::before,html[data-page-hidden="1"][data-style="material"] button::after{animation-play-state:paused!important}
+@media (prefers-reduced-motion:reduce){
+  :root[data-style="material"] .metric::before,:root[data-style="material"] .metric::after,
+  :root[data-style="material"] .netopt::before,:root[data-style="material"] .netopt::after,
+  :root[data-style="material"] button::before,:root[data-style="material"] button::after{animation:none!important}}
+.badge-black{display:inline-block;padding:1px 8px;border-radius:99px;background:#26303c;color:#fff;font-size:11px;font-weight:800}.badge-white{display:inline-block;padding:1px 8px;border-radius:99px;background:#e8f5e9;color:#1b5e20;border:1px solid #81c784;font-size:11px;font-weight:800}
+
+/* 按键只保留静态银液材质，不加双伪元素动画层，防每按钮合成层卡顿；
+   熔融流动集中在背景+卡片。色板阴影降档+布局隔离，打开不拖整页。 */
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link)::before,
+:root[data-style="material"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link)::after{content:none!important;animation:none!important}
+.palette{contain:layout style}
+.swatch{box-shadow:inset 0 2px 4px rgba(255,255,255,.55)}
+html.is-scrolling *,html.is-scrolling *::before,html.is-scrolling *::after{animation-play-state:paused!important}
 </style>
 </head>
 <body>
@@ -1007,25 +1161,6 @@ details.adv>summary{cursor:pointer;font-weight:800;padding:4px 0}
       <div class="row"><div><div class="t" id="scopeRowTitle">全局拦截</div>
         <div class="d" id="scopeDesc">默认处理全部 DNS；放行应用的流量绕过模块。</div></div>
         <span class="note" id="scopeRowNote" style="color:var(--muted);font-size:12px">0 个放行</span></div>
-      <div class="row"><div><div class="t">阻止 QUIC 绕过</div>
-        <div class="d" id="quicDesc">丢弃 UDP 443，防广告绕过 DNS。（不良反应：个别应用可能变慢、加载失败，游戏/通话也可能受影响；异常时先关这个排查）</div></div>
-        <label class="switch"><input type="checkbox" id="swQuic" data-act aria-label="阻止 QUIC"><i></i></label></div>
-      <div class="row"><div><div class="t">阻止私人 DNS 绕过</div>
-        <div class="d">默认关。开启后堵住私人 DNS 绕过拦截（不良反应：会断掉系统「私人 DNS」，可能解析变慢或报错，慎开）。</div></div>
-        <label class="switch"><input type="checkbox" id="swDot" data-act aria-label="阻止 DoT 私人 DNS"><i></i></label></div>
-      <div class="row"><div><div class="t">阻止加密 DNS 绕过</div>
-        <div class="d" id="dohDesc">默认开：拦已知公共 DoH/DoT 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dot.pub、dns.alidns.com 等 49 个），让走域名找加密 DNS 的应用回退普通 DNS 被拦截。<b>私人 DNS 风险：系统「私人 DNS」若填了这些主机名会被一并拦下，私人 DNS 将失效/解析报错</b>；自己在用私人 DNS 的请关掉本开关，或用 @@域名 单独放行该主机名。硬编码 IP 的应用仍拦不到。</div></div>
-        <label class="switch"><input type="checkbox" id="swDoh" data-act aria-label="阻止 DoH/DoT 绕过"><i></i></label></div>
-      <div class="btns" id="pdnsActions" style="display:none">
-        <button id="btnPdnsAllow">一键 @@ 放行私人 DNS 主机名</button>
-        <button id="btnPdnsOff">关掉阻止加密 DNS</button>
-      </div>
-      <div class="row"><div><div class="t">高级：TCP 查询也严格拦截</div>
-        <div class="d">默认关。开启后分段的 TCP 查询也堵住，防绕过（不良反应：个别应用可能解析失败、打不开网络）。</div></div>
-        <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
-      <div class="row"><div><div class="t">公众号去广告加强</div>
-        <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名不拦、阅读不受影响（不良反应：广告位可能留空白）。订阅列表广告卡若由聊天应用长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
-        <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">广告清理（自动点跳过/关闭）</div>
         <div class="d" id="a11yDesc">默认关，跳过名单默认是空的，选哪个应用就只清哪个（选浏览器点浏览器弹窗的关闭叉），也可以一键勾选大部分应用（自动排除银行/支付/密码/系统与聊天类等有风险和正常弹窗多的应用，聊天类绝不默认勾选防检测封号）。耗电说明：只扫正在前台的名单应用，不打开名单应用就不扫，息屏或关开关不扫；若把全部应用都加进来，任何应用在前台都会高频扫描，耗电和误点都会明显增加，所以名单交给用户自己选。作用：启动页广告自动点「跳过」（节点、视觉胶囊、坐标兜底三种识别只用于开屏），信息流广告卡与应用内弹窗靠节点和跳过规则自动点「关闭/不感兴趣」（不感兴趣菜单整行点击），浏览器弹窗广告自动点关闭叉。升级后旧跳过规则会自动更新到包内新版，你自己更新的更新版本和自定义规则不会被覆盖。闪窗说明：广告卡会先出现再被点掉，可能闪一下，已尽量加快做到接近无感，但完全不闪做不到（卡片是应用自己画的，无障碍只能点按钮不能删卡）。可能的问题：极少数可能误点写着「关闭/跳过」的正常按钮（已限制只点小按钮、带支付/确认/登录/下载/密码等字样绝不点、不连点）；没有关闭按钮的广告删不掉只能断素材；已缓存的启动页广告图要清一次应用缓存；个别应用能检测无障碍运行。若显示已开启却不工作（不自动点），到系统设置→无障碍里把「My Love 广告清理」关掉再打开一次即可恢复。点过跳过/关闭后默认判定为广告：按点击时间找该应用刚连过的广告域名自动加入拦截，打开首页或自定义规则就能看到（会自动打开流量日志，只存本机、24 小时自动关），拦错了在「点击记录」里一键恢复；浏览器弹窗若与网站同域名、找不到独立广告域名，不会乱拦网站本身。手机的无障碍功能在帮你点按钮：不读聊天、不联网、不上传，关掉立刻停。</div>
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
@@ -1054,6 +1189,25 @@ details.adv>summary{cursor:pointer;font-weight:800;padding:4px 0}
         <div class="d" id="a11ySpeedNote" style="display:none;margin-top:4px"></div>
         <div id="a11yClicks" style="display:none"></div></div>
         <label class="switch"><input type="checkbox" id="swA11y" data-act aria-label="广告清理自动点跳过关闭"><i></i></label></div>
+      <div class="row"><div><div class="t">阻止 QUIC 绕过</div>
+        <div class="d" id="quicDesc">丢弃 UDP 443，防广告绕过 DNS。（不良反应：个别应用可能变慢、加载失败，游戏/通话也可能受影响；异常时先关这个排查）</div></div>
+        <label class="switch"><input type="checkbox" id="swQuic" data-act aria-label="阻止 QUIC"><i></i></label></div>
+      <div class="row"><div><div class="t">阻止私人 DNS 绕过</div>
+        <div class="d">默认关。开启后堵住私人 DNS 绕过拦截（不良反应：会断掉系统「私人 DNS」，可能解析变慢或报错，慎开）。</div></div>
+        <label class="switch"><input type="checkbox" id="swDot" data-act aria-label="阻止 DoT 私人 DNS"><i></i></label></div>
+      <div class="row"><div><div class="t">阻止加密 DNS 绕过</div>
+        <div class="d" id="dohDesc">默认开：拦已知公共 DoH/DoT 服务商域名（dns.google、cloudflare-dns.com、doh.pub、dot.pub、dns.alidns.com 等 49 个），让走域名找加密 DNS 的应用回退普通 DNS 被拦截。<b>私人 DNS 风险：系统「私人 DNS」若填了这些主机名会被一并拦下，私人 DNS 将失效/解析报错</b>；自己在用私人 DNS 的请关掉本开关，或用 @@域名 单独放行该主机名。硬编码 IP 的应用仍拦不到。</div></div>
+        <label class="switch"><input type="checkbox" id="swDoh" data-act aria-label="阻止 DoH/DoT 绕过"><i></i></label></div>
+      <div class="btns" id="pdnsActions" style="display:none">
+        <button id="btnPdnsAllow">一键 @@ 放行私人 DNS 主机名</button>
+        <button id="btnPdnsOff">关掉阻止加密 DNS</button>
+      </div>
+      <div class="row"><div><div class="t">高级：TCP 查询也严格拦截</div>
+        <div class="d">默认关。开启后分段的 TCP 查询也堵住，防绕过（不良反应：个别应用可能解析失败、打不开网络）。</div></div>
+        <label class="switch"><input type="checkbox" id="swTcpStrict" data-act aria-label="TCP DNS 严格模式"><i></i></label></div>
+      <div class="row"><div><div class="t">公众号去广告加强</div>
+        <div class="d">默认开：额外拦公众号/小程序广告投放与素材域名（gdt.qq.com、pgdt.gtimg.cn、gdtimg.com、ad.weixin.qq.com、wxs.qq.com、ugdtimg.com、wxsnsad/wxsnsdy 等）。公众号文章域名不拦、阅读不受影响（不良反应：广告位可能留空白）。订阅列表广告卡若由聊天应用长连接同域下发，DNS 删不掉卡片本身，只能断其素材/投放请求（见说明）。</div></div>
+        <label class="switch"><input type="checkbox" id="swMpAd" data-act aria-label="公众号去广告加强"><i></i></label></div>
       <div class="row"><div><div class="t">深度净化</div>
         <div class="d" id="deepDesc">默认关，手动开启后只对「应用页 → 深度净化名单」勾选的应用生效：看 TLS 连接头几包的 SNI 域名、封已知 DoH 服务器 IP、查 DNS 应答的 CNAME 链，命中广告规则就断开/丢弃，专治硬编码 DoH、SNI 直连、CNAME 伪装这三类绕过。只看连接头几包，耗电极低；不注入、不开 VPN、不装证书，检测面几乎不增，但不能保证绝对不被检测。只封广告专用域名（素材/统计/联盟/投放），正文与广告共用的主域名绝不封、保正常功能；同域名下发的广告卡仍删不掉，只能断其素材、卡位会留着，这是原理上限。聊天类应用不会被默认或一键推荐加入名单。（不良反应：个别勾选应用可能没网或变慢；异常时先关这个排查）</div>
         <div class="d" id="deepStats" style="display:none"></div>
@@ -1067,11 +1221,19 @@ details.adv>summary{cursor:pointer;font-weight:800;padding:4px 0}
         <div class="d">默认关闭（不良反应：会把全部查询域名写进本机日志，能看出用过哪些应用/网站；只在排查时开，满 24 小时自动关闭，只存本机不上传）。</div></div>
         <label class="switch"><input type="checkbox" id="swLog" data-act aria-label="流量日志"><i></i></label></div>
       <div class="row"><div style="flex:1;min-width:0"><div class="t">广告拦截方式</div>
-        <div class="d">广告域名被拦住以后，模块怎么回复应用</div>
-        <label class="radio-card"><input type="radio" name="responseMode" id="respZero" value="zero" checked>
-          <span><b>返回假地址（默认 · 推荐）</b><small>0.0.0.0 / ::，广告连不上假地址，加载不出来（兼容性较好；个别应用广告位可能短暂转圈）</small></span></label>
-        <label class="radio-card"><input type="radio" name="responseMode" id="respNx" value="nxdomain">
-          <span><b>告诉应用域名不存在</b><small>NXDOMAIN，直接回复查不到这个域名（个别应用可能反复重试、出现加载异常或误判网络问题）</small></span></label>
+        <div class="d">广告域名被拦住以后，模块怎么回复应用。下面把区别和不良反应写清，具体选哪种由你决定；默认推荐返回假地址。</div>
+        <div class="pickwrap response-pick">
+          <button type="button" class="pickbtn" id="btnResponsePick" aria-haspopup="true" aria-expanded="false" aria-label="选择广告拦截方式"><span class="cur" id="responseLabel">返回假地址（默认 · 推荐）</span><span class="caret">▾</span></button>
+          <div class="pickmenu" id="responseMenu" role="radiogroup" aria-label="广告拦截方式选项">
+            <button type="button" class="pickopt active" data-response="zero" role="radio" aria-checked="true"><span><b>返回假地址（默认 · 推荐）</b><small>怎么回复：0.0.0.0 / ::，广告连不上假地址。适合：大多数情况。可能：个别应用广告位短暂转圈。</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-response="nxdomain" role="radio" aria-checked="false"><span><b>告诉应用域名不存在</b><small>怎么回复：NXDOMAIN，直接说查不到这个域名。适合：想让应用尽快放弃广告域名。可能：反复重试、加载异常或误判网络问题。</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-response="refused" role="radio" aria-checked="false"><span><b>直接拒绝</b><small>怎么回复：REFUSED，明确拒绝这次查询。适合：想明确告诉应用不给查。可能：应用换服务器重试、误判网络或加载异常。</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-response="drop" role="radio" aria-checked="false"><span><b>不回复，直接丢弃</b><small>怎么回复：什么都不回，查询直接丢掉。适合：不想给应用任何答复。可能：等到超时、反复重试、转圈更久并更耗电。</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-response="localhost" role="radio" aria-checked="false"><span><b>返回本机地址</b><small>怎么回复：127.0.0.1 / ::1，让广告连回手机自己。适合：本机没有相关服务、想快速失败。可能：碰到本机服务、连接异常或隐私风险，选前想清楚。</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-response="servfail" role="radio" aria-checked="false"><span><b>返回服务器故障</b><small>怎么回复：SERVFAIL，告诉应用解析服务器出故障。适合：想模拟服务器暂时失败。可能：反复重试、误判断网、加载变慢并更耗电。</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-response="nodata" role="radio" aria-checked="false"><span><b>返回空结果</b><small>怎么回复：NOERROR / NODATA，说域名在但没有地址。适合：假地址或域名不存在让应用异常时换着试。可能：再查另一类地址或重试。</small></span><span class="tick">✓</span></button>
+          </div>
+        </div>
         </div></div>
       <div class="row"><div><div class="t">点击抓取刚看到的广告</div>
         <div class="d">看到没拦住的广告，马上回来点下面按钮：会自动打开流量日志（只存本机，24 小时自动关），把最近 10 分钟连过的地址列出来，标「广告」的点「标记拦截」以后就被拦住并记住；标「正常」的别点；已拦住的也会列出来并注明「已拦截」。缓存的广告、同域名广告抓不到属正常。</div>
@@ -1135,7 +1297,15 @@ details.adv>summary{cursor:pointer;font-weight:800;padding:4px 0}
     </div>
     <div class="card pad">
       <h2>已有自定义规则</h2>
+      <div class="seg" id="customFilterSeg" role="tablist" aria-label="按黑白名单筛选">
+        <button type="button" data-custom-filter="all" class="on">全部</button>
+        <button type="button" data-custom-filter="black">黑名单</button>
+        <button type="button" data-custom-filter="white">白名单</button>
+      </div>
+      <div style="height:8px"></div>
+      <input type="search" id="customSearch" placeholder="搜索域名…" aria-label="搜索自定义规则域名" autocomplete="off" autocapitalize="none" spellcheck="false">
       <div id="customList"></div>
+      <div class="btns"><button id="btnMoreCustom" type="button" style="display:none">加载更多规则</button></div>
       <div class="btns"><button id="btnClearCustom" data-act
         aria-label="一键清空全部自定义规则">一键清空全部</button></div>
     </div>
@@ -1496,6 +1666,19 @@ details.adv>summary{cursor:pointer;font-weight:800;padding:4px 0}
 "use strict";
 const CTL = "/data/adb/modules/young_hosts/ctl.sh";
 const $ = s => document.querySelector(s);
+/* v3.51 性能：点击先画反馈/选中态，重活与进桥延后到下一帧。
+   真机桥 exec 可能同步占主线程，同帧进桥会让按钮/风格像没反应。 */
+let lastGestureAt = 0;
+function afterPaint(fn){
+  let done=false; const run=()=>{if(done)return;done=true;fn();};
+  if(window.requestAnimationFrame) requestAnimationFrame(()=>setTimeout(run,0));
+  setTimeout(run,50);
+}
+function idleLater(fn){
+  if(window.requestIdleCallback) requestIdleCallback(fn,{timeout:800});
+  else afterPaint(fn);
+}
+window.__afterPaint = afterPaint;
 const hasBridge = () =>
   (typeof ksu !== "undefined" && !!ksu.exec) ||
   (typeof apatch !== "undefined" && !!apatch.exec);
@@ -1532,9 +1715,9 @@ function goPage(name){
   const _curApps = document.querySelector("#page-apps.active");
   if (_curApps && name !== "apps" && typeof appsDraftDirty !== "undefined" && appsDraftDirty)
     toast("名单还有修改没保存，已存草稿；回来点保存才生效");
-  document.querySelectorAll("nav button").forEach(x =>
+  (goPage._nav || (goPage._nav = document.querySelectorAll("nav button"))).forEach(x =>
     x.classList.toggle("active", x.dataset.page === name));
-  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  (goPage._pages || (goPage._pages = document.querySelectorAll(".page"))).forEach(p => p.classList.remove("active"));
   const pg = document.querySelector("#page-" + name);
   if (pg) pg.classList.add("active");
   window.scrollTo(0, 0);
@@ -1545,11 +1728,14 @@ function goPage(name){
     if (name === "apps" && typeof loadApps === "function") loadApps();
     if (name === "settings" && typeof loadSettings === "function") loadSettings();
     if (name === "settings" && typeof refreshSkipRulesState === "function")
-      setTimeout(() => { if (currentPage === "settings") refreshSkipRulesState(); }, 0);
+      setTimeout(() => { if (currentPage === "settings") refreshSkipRulesState(); }, 250);
     if (name === "settings" && typeof loadDiag === "function"){
       window.__diagLoaded = true;
       /* 先画设置页，诊断延后自动刷新，不挡切页；60秒内不重复跑十余个 diag-part */
-      setTimeout(() => { if (currentPage === "settings") loadDiag(false); }, 0);
+      const diagLater = () => { if (currentPage !== "settings") return;
+        if (document.documentElement.classList.contains("is-scrolling")){ setTimeout(diagLater, 600); return; }
+        loadDiag(false); };
+      setTimeout(diagLater, 900);
     }
     if (name === "custom" && typeof loadCustom === "function") loadCustom();
   };
@@ -1561,7 +1747,7 @@ function goPage(name){
 }
 /* 按下瞬间反馈（pointerdown，不等 click 抬起）：所有按钮/开关
    立即变色，抬起/取消恢复；乐观状态在 click 时同步生效。 */
-document.addEventListener("pointerdown", e => {
+document.addEventListener("pointerdown", e => { lastGestureAt = Date.now();
   const el = e.target && e.target.closest &&
     e.target.closest("button,label.switch");
   if (!el || el.disabled) return;
@@ -1577,6 +1763,14 @@ document.querySelectorAll("nav button").forEach(b => {
   b.disabled = false;
   b.addEventListener("click", () => goPage(b.dataset.page));
 });
+let scrollPauseTimer=null, scrollPauseQueued=false;
+window.addEventListener("scroll",()=>{
+  if(scrollPauseQueued) return; scrollPauseQueued=true;
+  requestAnimationFrame(()=>{scrollPauseQueued=false;
+    document.documentElement.classList.add("is-scrolling");
+    clearTimeout(scrollPauseTimer);
+    scrollPauseTimer=setTimeout(()=>document.documentElement.classList.remove("is-scrolling"),140);});
+},{passive:true});
 window.addEventListener("error", e => {
   try { log("界面脚本错误：" + (e.message || e)); } catch(_){}
 });
@@ -1595,7 +1789,7 @@ function log(m){
   lines.push("[" + ts + "] " + m);
   c.textContent = lines.slice(-100).join("\n");
   c.dataset.ready = "1";
-  c.scrollTop = c.scrollHeight;
+  if (c.offsetParent !== null) c.scrollTop = c.scrollHeight;
 }
 /* 复制并如实返回成败：execCommand 返回值必须检查（P2 假成功） */
 async function copyText(text){
@@ -1648,6 +1842,10 @@ function ctlTimeoutMs(args){
 }
 window.__ctlTimeoutMs = ctlTimeoutMs;
 async function ctl(args){
+  if (Date.now() - lastGestureAt < 120){
+    lastGestureAt = 0;
+    await new Promise(res => afterPaint(res));
+  }
   const timeoutMs = ctlTimeoutMs(args);
   const r = await Promise.race([exec("sh " + CTL + " " + args),
     new Promise((_, rej) => setTimeout(() =>
@@ -1788,7 +1986,7 @@ function uiCtl(kind, args){
   uiCtlLatest[kind] = args; uiCtlPending.add(kind);
   if (uiCtlRunning) return;
   uiCtlRunning = true;
-  (async () => {
+  afterPaint(async () => {
     while (Object.keys(uiCtlLatest).length){
       const k = Object.keys(uiCtlLatest)[0], a = uiCtlLatest[k];
       delete uiCtlLatest[k];
@@ -1796,7 +1994,7 @@ function uiCtl(kind, args){
       if (!(k in uiCtlLatest)) uiCtlPending.delete(k);
     }
     uiCtlRunning = false;
-  })();
+  });
 }
 function setBusy(on, label){
   const syncBtns = [$("#btnSync")];
@@ -1911,7 +2109,11 @@ function applyFreshStatus(fresh, phase){
       const m = kv.match(/^(on|off|accent|ambient|btn)=(#[0-9a-fA-F]{6})$/);
       if (m) parsed[m[1]] = m[2].toLowerCase(); });
     if (Object.keys(parsed).length && typeof applyColors === "function"){
-      uiColors = parsed; applyColors(false); }
+      uiColors = parsed; applyColors(false);
+if (window.requestIdleCallback) requestIdleCallback(() => {
+  const sp = document.querySelector("#page-settings");
+  if (sp) void sp.offsetHeight;
+}, {timeout: 3000}); }
   }
   renderStatus("");
   if (phase === "full") saveCachedStatus(fresh);
@@ -2086,8 +2288,10 @@ function renderStatus(error){
     as.textContent += "（运行时临时是 " + SPEED_NAME(state.a11y_speed_eff) +
       " 档：浏览器页面长时间没变化时自动省电降档，离开浏览器立刻回到你选的 " +
       SPEED_NAME(state.a11y_speed == null ? 2 : state.a11y_speed) + " 档；手动点速度档可立即恢复）";
-  document.querySelectorAll("#a11ySpeedSeg button").forEach(b =>
-    b.classList.toggle("on", Number(b.dataset.speed) === (state.a11y_speed == null ? 2 : Number(state.a11y_speed))));
+  const _spd = state.a11y_speed == null ? 2 : Number(state.a11y_speed);
+  if (renderStatus._spd !== _spd){ renderStatus._spd = _spd;
+    document.querySelectorAll("#a11ySpeedSeg button").forEach(b =>
+      b.classList.toggle("on", Number(b.dataset.speed) === _spd)); }
   renderSpeedNote();
   const dgs = $("#deepGuideState");
   if (dgs) dgs.textContent = state.deep_mode ?
@@ -2107,12 +2311,8 @@ function renderStatus(error){
           ? "。名单为空，请到应用页切换「深度净化名单」勾选应用" : "");
     } else deepStats.style.display = "none";
   }
-  if (!pending.has("set-response")){
-    const _nx = state.response === "nxdomain";
-    const _rz = $("#respZero"), _rn = $("#respNx");
-    if (_rz) _rz.checked = !_nx;
-    if (_rn) _rn.checked = _nx;
-  }
+  if (!pending.has("set-response") && typeof renderResponseMode === "function")
+    renderResponseMode();
   $("#statsNote").textContent = error ? ""
     : "查询 " + fmt(state.queries) + " · 已拦截 " + fmt(state.blocked) +
       (state.queries ? "（拦截率 " + (state.blocked * 100 / state.queries).toFixed(1) + "%）" : "") +
@@ -2756,14 +2956,16 @@ $("#btnTheme").onclick = () => {
   let t = null;
   try { t = localStorage.getItem("ml-theme"); } catch(e){}
   const next = t === null ? "light" : t === "light" ? "dark" : null;
-  try {
-    if (next) localStorage.setItem("ml-theme", next);
-    else localStorage.removeItem("ml-theme");
-  } catch(e){}
+  document.documentElement.classList.add("style-switching");
   if (next) document.documentElement.dataset.theme = next;
   else delete document.documentElement.dataset.theme;
-  themeLabel();
-  if (typeof applyColors === "function") applyColors(false);
+  $("#btnTheme").textContent = next === "light" ? "浅色" : next === "dark" ? "深色" : "自动";
+  afterPaint(()=>{ try {
+      if (next) localStorage.setItem("ml-theme", next);
+      else localStorage.removeItem("ml-theme");
+    } catch(e){}
+    if (typeof applyColors === "function") applyColors(false);
+    document.documentElement.classList.remove("style-switching"); });
 };
 themeLabel();
 
@@ -2774,7 +2976,9 @@ const STYLE_LABELS = {glass:"透明反光玻璃", jade:"白玉嫩粉", material:
   hud:"机甲 HUD", amp:"拟物音响", bento:"泡泡便当"};
 function applyStyle(name, persist){
   if (UI_STYLES.indexOf(name) < 0) name = "glass";
+  document.documentElement.classList.add("style-switching");
   document.documentElement.dataset.style = name;
+  afterPaint(()=>afterPaint(()=>document.documentElement.classList.remove("style-switching")));
   document.querySelectorAll("[data-style-opt]").forEach(b => {
     const on = b.dataset.styleOpt === name;
     b.classList.toggle("active", on);
@@ -2782,8 +2986,8 @@ function applyStyle(name, persist){
   });
   const sl = $("#styleLabel"); if (sl) sl.textContent = STYLE_LABELS[name];
   if (persist){
-    try { localStorage.setItem("ml-style", name); } catch(e){}
-    uiCtl("style", "set-ui-style " + name);
+    afterPaint(()=>{ try { localStorage.setItem("ml-style", name); } catch(e){}
+      uiCtl("style", "set-ui-style " + name); });
   }
 }
 function closeMenus(except){
@@ -2821,9 +3025,16 @@ document.addEventListener("click", e => {
   if (!e.target.closest(".pickwrap")) closeMenus(); });
 document.querySelectorAll("[data-style-opt]").forEach(b => {
   b.onclick = () => { applyStyle(b.dataset.styleOpt, true); closeMenus();
-    toast("已切换界面风格"); log("界面风格: " + b.dataset.styleOpt); };
+    afterPaint(()=>{ toast("已切换界面风格"); log("界面风格: " + b.dataset.styleOpt); }); };
 });
 applyStyle(document.documentElement.dataset.style || "bento", false);
+/* 熔融层离屏暂停：只观察卡片级元素，滚动/隐藏另有 CSS 暂停 */
+if (window.IntersectionObserver){
+  const meltObserver = new IntersectionObserver(entries => {
+    entries.forEach(en => en.target.classList.toggle("anim-off", !en.isIntersecting));
+  }, {rootMargin:"120px"});
+  document.querySelectorAll(".hero,.card,.choice,.metric,.netopt").forEach(el => meltObserver.observe(el));
+}
 /* v2.0 界面颜色：开启/未开启/强调/氛围四色，精选色板点击瞬间生效，
    localStorage + ctl config 双持久化；对比度守卫自动调文字/强调明暗。 */
 const COLOR_PALETTES = {
@@ -2864,7 +3075,7 @@ function guardBtn(h){ let out = h, guard = 0;
       ? "#000000" : "#ffffff", .08);
   return out; }
 window.__mlContrast = contrast;
-function applyColors(persist){
+function applyColors(persist, onlyKey){
   const r = document.documentElement.style;
   const set = (k, v) => v ? r.setProperty(k, v) : r.removeProperty(k);
   if (uiColors.on){ uiColors.on2 = mixHex(uiColors.on, "#ffffff", .22);
@@ -2892,7 +3103,7 @@ function applyColors(persist){
   if (uiColors.btn){ const g = guardBtn(uiColors.btn);
     set("--user-btn", g); set("--user-btn-text", onAccentText(g)); }
   else { set("--user-btn", ""); set("--user-btn-text", ""); }
-  for (const key of Object.keys(COLOR_PALETTES)){
+  for (const key of (onlyKey ? [onlyKey] : Object.keys(COLOR_PALETTES))){
     const cur = uiColors[key] || "";
     const hit = COLOR_PALETTES[key].find(x => x[1] === cur);
     const lab = $("#label-" + key), dot = $("#dot-" + key);
@@ -2905,10 +3116,11 @@ function applyColors(persist){
       b.setAttribute("aria-checked", on ? "true" : "false"); });
   }
   if (persist){
-    try { localStorage.setItem("ml-colors", JSON.stringify(uiColors)); } catch(e){}
+    const snapshot = JSON.stringify(uiColors);
     const parts = ["on","off","accent","ambient","btn"]
       .map(k => k + "=" + (uiColors[k] || "default")).join(",");
-    uiCtl("colors", "set-ui-colors " + parts);
+    afterPaint(()=>{ try { localStorage.setItem("ml-colors", snapshot); } catch(e){}
+      uiCtl("colors", "set-ui-colors " + parts); });
   }
 }
 /* v3.47 色板懒建：五类各 64 色共 320 个按钮旧版在脚本加载时
@@ -2919,34 +3131,48 @@ function buildPalette(key){
   paletteBuilt[key] = true;
   const box = $("#palette-" + key);
   if (!box) return;
-  for (const [name, val] of COLOR_PALETTES[key]){
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "swatch"; b.dataset.colorVal = val;
-    b.setAttribute("role", "radio"); b.setAttribute("aria-checked", "false");
-    b.setAttribute("aria-label", name);
-    b.title = name;
-    b.style.background = val ||
-      "linear-gradient(135deg,#f7a8b8,#c4b5fd,#7dd3fc)";
-    b.innerHTML = '<span class="tick">✓</span>';
-    b.onclick = () => {
-      if (val) uiColors[key] = val; else delete uiColors[key];
-      applyColors(true);
-      log("界面颜色 " + key + ": " + name);
-    };
-    box.appendChild(b);
-  }
-  applyColors(false); /* 新建色板补选中态 */
+  const items = COLOR_PALETTES[key];
+  let idx = 0;
+  const buildChunk = () => {
+    const frag = document.createDocumentFragment();
+    const end = Math.min(idx + 24, items.length);
+    for (; idx < end; idx++){
+      const [name, val] = items[idx];
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "swatch"; b.dataset.colorVal = val;
+      b.setAttribute("role", "radio"); b.setAttribute("aria-checked", "false");
+      b.setAttribute("aria-label", name);
+      b.title = name;
+      b.style.background = val ||
+        "linear-gradient(135deg,#f7a8b8,#c4b5fd,#7dd3fc)";
+      b.innerHTML = '<span class="tick">✓</span>';
+      b.onclick = () => {
+        if (val) uiColors[key] = val; else delete uiColors[key];
+        document.documentElement.classList.add("style-switching");
+        applyColors(true, key);
+        afterPaint(()=>{ document.documentElement.classList.remove("style-switching");
+          log("界面颜色 " + key + ": " + name); });
+      };
+      frag.appendChild(b);
+    }
+    box.appendChild(frag);
+    if (idx < items.length){ setTimeout(buildChunk, 0); return; }
+    applyColors(false, key); /* 新建色板补选中态 */
+  };
+  buildChunk();
 }
 document.querySelectorAll("[data-color-pick]").forEach(btn => {
   btn.onclick = () => {
-    buildPalette(btn.dataset.colorPick);
-    const box = $("#palette-" + btn.dataset.colorPick);
+    const key = btn.dataset.colorPick;
+    const box = $("#palette-" + key);
     const willOpen = !box.classList.contains("open");
     document.querySelectorAll(".palette.open").forEach(x => x.classList.remove("open"));
     document.querySelectorAll("[data-color-pick]").forEach(x =>
       x.setAttribute("aria-expanded", "false"));
     if (willOpen){ box.classList.add("open");
-      btn.setAttribute("aria-expanded", "true"); }
+      btn.setAttribute("aria-expanded", "true");
+      if (!paletteBuilt[key]){ box.textContent = "正在打开颜色…";
+        afterPaint(()=>{ box.textContent=""; buildPalette(key); }); } }
   };
 });
 applyColors(false);
@@ -3158,20 +3384,39 @@ $("#swLog").onchange = e => {
   switchAct(e.target, "set-log " + (e.target.checked?1:0), "日志设置已保存",
     v => { state.log = v ? 1 : 0; });
 };
-document.querySelectorAll('input[name="responseMode"]').forEach(radio => {
-  radio.onchange = () => {
-    if (!radio.checked) return;
-    const prev = state.response || "zero";
-    const next = radio.value === "nxdomain" ? "nxdomain" : "zero";
-    if (next === prev) return;
+const RESPONSE_LABELS = {zero:"返回假地址（默认 · 推荐）",
+  nxdomain:"告诉应用域名不存在", refused:"直接拒绝",
+  drop:"不回复，直接丢弃", localhost:"返回本机地址",
+  servfail:"返回服务器故障", nodata:"返回空结果"};
+function renderResponseMode(){
+  const cur = RESPONSE_LABELS[state.response] ? state.response : "zero";
+  if (renderResponseMode._cur === cur) return;
+  renderResponseMode._cur = cur;
+  const lab = $("#responseLabel"); if (lab) lab.textContent = RESPONSE_LABELS[cur];
+  document.querySelectorAll("[data-response]").forEach(b => {
+    const on = b.dataset.response === cur;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+$("#btnResponsePick").onclick = e => { e.stopPropagation();
+  toggleMenu("#btnResponsePick", "#responseMenu"); };
+document.querySelectorAll("[data-response]").forEach(b => {
+  b.onclick = () => {
+    const next = b.dataset.response;
+    const prev = RESPONSE_LABELS[state.response] ? state.response : "zero";
+    closeMenus();
+    if (next === prev){ renderResponseMode._cur=null; renderResponseMode(); return; }
+    state.response = next; renderResponseMode._cur=null; renderResponseMode();
     act("set-response " + next, "广告拦截方式已保存", {key:"set-response",
-      optimistic:() => { state.response = next; renderStatus(""); },
-      rollback:() => { state.response = prev; renderStatus(""); }});
+      optimistic:() => { state.response = next; renderResponseMode._cur=null; renderResponseMode(); },
+      rollback:() => { state.response = prev; renderResponseMode._cur=null; renderResponseMode(); }});
   };
 });
+renderResponseMode();
 let searchTimer = null;
 $("#appSearch").oninput = () => { clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { appRenderLimit = 100; renderApps(); }, 80); };
+  searchTimer = setTimeout(() => { appRenderLimit = 100; scheduleRenderApps(); }, 120); };
 $("#btnMoreApps").onclick = () => { appRenderLimit += 200; renderApps(); };
 let appsAutoLoadBusy = false;
 let appsScrollQueued = false;
@@ -3253,11 +3498,13 @@ $("#btnA11yConfirm").onclick = () => {
 /* v3.14 自定义壁纸：选相册图 -> 压缩 JPEG(<90KB) -> ctl 存本机；
    壁纸/卡片/按键不透明度滑杆即时生效，松手保存到 ctl 配置。 */
 let wallLoaded = false, wallPrefs = {wall:85, card:88, btn:92, fit:0, blur:0};
-function applyWallPrefs(){
+function applyWallPrefs(onlyKey){
   const r = document.documentElement.style;
-  r.setProperty("--wall-opacity", wallPrefs.wall / 100);
-  r.setProperty("--card-alpha", wallPrefs.card + "%");
-  r.setProperty("--btn-alpha", wallPrefs.btn + "%");
+  if (!onlyKey || onlyKey === "wall") r.setProperty("--wall-opacity", wallPrefs.wall / 100);
+  if (!onlyKey || onlyKey === "card") r.setProperty("--card-alpha", wallPrefs.card + "%");
+  if (!onlyKey || onlyKey === "btn") r.setProperty("--btn-alpha", wallPrefs.btn + "%");
+  if (onlyKey){ const lab = {wall:"#wallOpVal",card:"#cardOpVal",btn:"#btnOpVal"}[onlyKey];
+    const l = lab && $(lab); if (l) l.textContent = wallPrefs[onlyKey] + "%"; return; }
   const layer = $("#wallLayer");
   if (layer){ layer.style.backgroundSize = wallPrefs.fit ? "contain" : "cover";
     layer.style.backgroundRepeat = "no-repeat";
@@ -3299,15 +3546,16 @@ async function restoreWallpaper(fresh){
     if (r && r.img) applyWallImage(r.img); } catch(e){}
 }
 function saveWallPrefs(){
-  try { localStorage.setItem("ml-wall", JSON.stringify(wallPrefs)); } catch(e){}
-  if (hasBridge()) ctl("set-ui-wall " + wallPrefs.wall + ":" +
-    wallPrefs.card + ":" + wallPrefs.btn + ":" + (wallPrefs.fit ? 1 : 0) +
-    ":" + wallPrefs.blur).catch(() => {});
+  const snapshot = JSON.stringify(wallPrefs);
+  const args = "set-ui-wall " + wallPrefs.wall + ":" + wallPrefs.card + ":" +
+    wallPrefs.btn + ":" + (wallPrefs.fit ? 1 : 0) + ":" + wallPrefs.blur;
+  afterPaint(()=>{ try { localStorage.setItem("ml-wall", snapshot); } catch(e){}
+    uiCtl("wall", args); });
 }
 [["#wallOpacity","wall"],["#cardOpacity","card"],["#btnOpacity","btn"]]
 .forEach(([id, key]) => { const el = $(id); if (!el) return;
   el.addEventListener("input", () => { wallPrefs[key] = Number(el.value);
-    applyWallPrefs(); });
+    applyWallPrefs(key); });
   el.addEventListener("change", saveWallPrefs); });
 try { const wp = JSON.parse(localStorage.getItem("ml-wall") || "null");
   if (wp) wallPrefs = Object.assign(wallPrefs, wp); } catch(e){}
@@ -3609,7 +3857,17 @@ async function applyCleanHide(){
   window.addEventListener("message", async e => {
     const frame = $("#cleanFrame");
     if (!frame || e.source !== frame.contentWindow) return;
-    if (!e.data || e.data.ml !== "hide") return;
+    if (!e.data) return;
+    if (e.data.ml === "pick-refused"){ toast("这一块像正文/视频/整页内容，已拒绝隐藏，防误伤"); return; }
+    if (e.data.ml === "blank-check"){
+      if ((e.data.text || 0) < 20 && !(e.data.visMedia > 0)){
+        try { frame.contentWindow.postMessage({ml:"restore"}, "*"); } catch(err){}
+        $("#cleanStatus").textContent = "这个网页打开后几乎是空白，已自动恢复原样不再隐藏。可能是网站验证/Cookie/接口域名被拦，或需要登录；已恢复原样，可换浏览器打开，或把该站接口域名加白名单再试。";
+        toast("页面空白，已自动恢复原样");
+      }
+      return;
+    }
+    if (e.data.ml !== "hide") return;
     const sel = String(e.data.selector || "");
     if (!cleanHost || !/^[A-Za-z0-9_#.:> \[\]=~^$*+()-]{1,200}$/.test(sel)) return;
     const rules = await loadCleanHide();
@@ -3638,7 +3896,7 @@ $("#btnCleanOpen").onclick = async e => {
     frame.onload = applyCleanHide;
     $("#btnCleanPick").style.display = "";
     $("#btnCleanClose").style.display = "";
-    status.textContent = "已打开 " + cleanHost + "，弹窗和常见广告位已自动隐藏。还有广告就点「点选隐藏广告」再点那个广告。";
+    status.textContent = "已打开 " + cleanHost + (r.url && !r.url.includes(cleanHost) ? "（实际落到 " + r.url.slice(0, 80) + "）" : "") + "，弹窗和常见广告位已自动隐藏。还有广告就点「点选隐藏广告」再点那个广告。";
     renderCleanHideList();
   } catch(err){ status.textContent = "没打开：" + (err.message || err); }
   finally { setBtnBusy(btn, false); }
@@ -3819,21 +4077,39 @@ function parseCustomFull(text){
   customComments = lines.filter(x => x.trim().startsWith("#"));
   return parseCustom(text);
 }
+let customFilter = "all", customSearchKw = "", customShowN = 100;
 function renderCustomList(){
   window.__whiteSet = new Set(customLines.filter(x => x.startsWith("@@"))
     .map(x => customKey(x).slice(2)));
   window.__whiteLoaded = true;
   if (typeof renderTop === "function"){ renderTop._sig = null; renderTop(); }
   const el = $("#customList");
+  const nBlack = customLines.filter(x => !x.startsWith("@@")).length;
+  const nWhite = customLines.length - nBlack;
   $("#customCount").textContent = "自定义规则共 " + customLines.length + " 条" +
-    "（黑名单 " + customLines.filter(x => !x.startsWith("@@")).length +
-    " / 白名单 " + customLines.filter(x => x.startsWith("@@")).length + "）";
-  el.innerHTML = customLines.length ? customLines.map((line, i) =>
-    '<div class="app"><span class="meta"><span class="label">' + esc(line) + '</span>' +
-    '<span class="pkg">' + (line.startsWith("@@") ? "白名单（放行）" : "黑名单（拦截）") +
-    '</span></span><button type="button" class="mini-del" data-del="' + i +
-    '" aria-label="删除规则 ' + esc(line) + '">删除</button></div>'
-  ).join("") : '<p style="color:var(--muted);padding:8px 0">暂无自定义规则</p>';
+    "（黑名单 " + nBlack + " / 白名单 " + nWhite + "）";
+  document.querySelectorAll("[data-custom-filter]").forEach(b => {
+    const f = b.dataset.customFilter;
+    b.classList.toggle("on", f === customFilter);
+    b.textContent = (f === "all" ? "全部 " + customLines.length :
+      f === "black" ? "黑名单 " + nBlack : "白名单 " + nWhite);
+  });
+  const kw = customSearchKw.trim().toLowerCase();
+  const rows = customLines.map((line, i) => ({line, i})).filter(r =>
+    (customFilter === "all" || (customFilter === "white") === r.line.startsWith("@@")) &&
+    (!kw || r.line.toLowerCase().includes(kw)));
+  const shown = rows.slice(0, customShowN);
+  const moreBtn = $("#btnMoreCustom");
+  if (moreBtn){ moreBtn.style.display = rows.length > shown.length ? "" : "none";
+    moreBtn.textContent = "加载更多规则（已显示 " + shown.length + " / 共 " + rows.length + " 条）"; }
+  el.innerHTML = shown.length ? shown.map(r =>
+    '<div class="app"><span class="meta"><span class="label">' + esc(r.line) + '</span>' +
+    '<span class="pkg"><span class="' + (r.line.startsWith("@@") ? "badge-white" : "badge-black") + '">' +
+    (r.line.startsWith("@@") ? "白名单 · 放行" : "黑名单 · 拦截") + '</span></span></span>' +
+    '<button type="button" class="mini-del" data-del="' + r.i +
+    '" aria-label="删除规则 ' + esc(r.line) + '">删除</button></div>'
+  ).join("") : '<p style="color:var(--muted);padding:8px 0">' +
+    (customLines.length ? "没有符合筛选/搜索的规则" : "暂无自定义规则") + '</p>';
   el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
     const removed = customLines.splice(Number(b.dataset.del), 1)[0];
     renderCustomList();  /* 瞬间响应 */
@@ -3917,6 +4193,14 @@ async function quickAdd(white, btn){
   renderCustomList();
 }
 $("#btnCustomEntry").onclick = () => goPage("custom");
+document.querySelectorAll("[data-custom-filter]").forEach(b => b.onclick = () => {
+  customFilter = b.dataset.customFilter; customShowN = 100; renderCustomList(); });
+let customSearchTimer = 0;
+$("#customSearch").addEventListener("input", e => {
+  clearTimeout(customSearchTimer);
+  const v = e.target.value;
+  customSearchTimer = setTimeout(() => { customSearchKw = v; customShowN = 100; renderCustomList(); }, 120); });
+$("#btnMoreCustom").onclick = () => { customShowN += 100; renderCustomList(); };
 $("#btnQuickBlack").onclick = (e) => quickAdd(false, e.currentTarget);
 $("#btnQuickWhite").onclick = (e) => quickAdd(true, e.currentTarget);
 $("#btnSaveCustom2").onclick = async (e) => {
@@ -4181,6 +4465,7 @@ function renderDiagInsights(d){
 }
 let diagLoadInFlight = null, diagLoadedAt = 0;
 async function loadDiag(force){
+  window.__diagForceApi = force !== false;
   if (diagLoadInFlight) return diagLoadInFlight;
   if (force === false && window.__diagText && Date.now() - diagLoadedAt < 60000) return;
   diagLoadInFlight = loadDiagInner().finally(() => {
@@ -4202,7 +4487,7 @@ async function loadDiagInner(){
       (typeof ksu.getPackagesInfo === "function" ? "有" : "无"));
     const pm = pmBridge();
     lines.push("pm 桥: " + (pm ? "有" : "无"));
-    if (apiDiag.listCount < 0) apiApps();
+    if (apiDiag.listCount < 0 && window.__diagForceApi) apiApps();
     lines.push("应用 API 路径: " + apiDiag.path +
       "，包数=" + apiDiag.listCount + "，信息数=" + apiDiag.infoCount +
       "，设置名称=" + (apiDiag.labelSample || "（未取到）") +
@@ -4235,6 +4520,12 @@ async function loadDiagInner(){
     const dec = s => s ? unb64Loose(s) : "（空）";
     lines.push("模块版本: " + d.version + "，引擎运行: " + d.running +
       "，pid=" + d.pid + "，ready=" + d.ready);
+    if (d.response !== undefined) lines.push("广告拦截方式: " +
+      ({zero:"返回假地址（0.0.0.0 / ::）", nxdomain:"告诉应用域名不存在（NXDOMAIN）",
+        refused:"直接拒绝（REFUSED）", drop:"不回复，直接丢弃（DROP）",
+        localhost:"返回本机地址（127.0.0.1 / ::1）",
+        servfail:"返回服务器故障（SERVFAIL）",
+        nodata:"返回空结果（NOERROR / NODATA）"}[d.response] || d.response));
     if (d.adclean_vc !== undefined)
       lines.push("广告清理小应用: 已装版本=" + d.adclean_vc +
         "，包内应装=" + d.adclean_want +

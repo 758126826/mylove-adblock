@@ -1839,7 +1839,7 @@ cmd_status() { # [fast|full] fast 只读快字段，慢项用上次全量缓存
     eval "$(status_fields)"
     profile=light; [ "$cfg_profile" = "full" ] && profile=full
     scope=global; [ "$cfg_scope" = "apps" ] && scope=apps
-    response=zero; [ "$cfg_response" = "nxdomain" ] && response=nxdomain
+    case "$cfg_response" in nxdomain|nodata|refused|drop|localhost|servfail) response="$cfg_response" ;; *) response=zero ;; esac
     case "$cfg_update_network" in
         wifi|mobile|both) update_network="$cfg_update_network" ;;
         *) if [ "$(bool_or "$cfg_wifi_only" 1)" = "0" ]; then update_network=both
@@ -2003,7 +2003,7 @@ cmd_status() { # [fast|full] fast 只读快字段，慢项用上次全量缓存
             mv -f "$_slow_cache.tmp.$$" "$_slow_cache" 2>/dev/null
     fi
     _status_ms=$(( $(status_now_ms) - _status_t0 )); [ "$_status_ms" -ge 0 ] || _status_ms=0
-    printf '%s %s\n' "$_status_phase" "$_status_ms" > "$DATA/.status_timing" 2>/dev/null
+    printf '%s %s\n' "$_status_phase" "$_status_ms" > "$DATA/.status_timing.$_status_phase" 2>/dev/null
     printf '{"running":%s,"pid":%s,"version":"%s","ready":%s,"ipv4_active":%s,"ipv6_active":%s,"quic_dropped":%s,"black":%s,"white":%s,"queries":%s,"blocked":%s,"allowed":%s,"errors":%s,"enobufs":%s,"verdict_errors":%s,"forge_ok":%s,"forge4":%s,"forge6":%s,"load_error":%s,"load_error_msg":"%s","top":"%s","scope":"%s","block_quic":%s,"block_dot":%s,"block_doh":%s,"tcp_strict":%s,"log":%s,"log_since":%s,"log_auto_off":%s,"response":"%s","updated":%s,"profile":"%s","light_black":%s,"full_black":%s,"allow_count":%s,"block_count":%s,"update_network":"%s","wifi_only":%s,"package_bytes":%s,"autostart":%s,"ui_style":"%s","ui_colors":"%s","ui_wall":"%s","wall_on":%s,"mp_ad":%s,"tencent_ad":%s,"wechat_ad":%s,"rules_version":"%s","prev_available":%s,"rolled_back":%s,"sync_degraded":%s,"sync_reason":"%s","unsigned_sources":%s,"private_dns_mode":"%s","private_dns_hostname":"%s","private_dns_blocked":%s,"scope_empty":%s,"deep_mode":%s,"deep_count":%s,"deep_blocked":%s,"sni_blocked":%s,"cname_blocked":%s,"doh_ip_blocked":%s,"float_mark":%s,"float_running":%s,"a11y_clean":%s,"a11y_running":%s,"a11y_count":%s,"a11y_speed":%s,"a11y_health":"%s","a11y_speed_eff":%s,"boot_ready_sec":%s,"top_white":"%s","status_phase":"%s","status_ms":%s}\n' \
         "$running" "${pid:-0}" "$(json_escape "$version")" "$ready" \
         "$ipv4_active" "$ipv6_active" "$_quic_now" "$black" "$white" \
@@ -2874,21 +2874,22 @@ cmd_clean_fetch() { # b64(url)
     esac
     host=$(clean_url_host "$url")
     [ -n "$host" ] || { echo '{"ok":false,"error":"不能打开本机/局域网地址或网址不对"}'; return 1; }
-    tmp="$DATA/.clean_fetch.$$"; hdr="$DATA/.clean_hdr.$$"
+    tmp="$DATA/.clean_fetch.$$"; hdr="$DATA/.clean_hdr.$$"; jar="$DATA/.clean_cookies.$$"
     if command -v "$CURL_BIN" >/dev/null 2>&1; then
         # 重定向逐跳校验（v3.7 SSRF）：不自动跟随，每跳 Location
         # 重新验主机名，跳内网/本机一律拒绝；相对跳转拼回原站。
         hops=0
         while :; do
             "$CURL_BIN" -s --max-time 15 --max-filesize 2097152 --max-redirs 0 \
-                --proto '=http,https' \
+                --proto '=http,https' -b "$jar" -c "$jar" \
+                -H 'Accept: text/html,application/xhtml+xml' -H 'Accept-Language: zh-CN,zh;q=0.9' \
                 -A 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' \
                 -D "$hdr" -o "$tmp" "$url" 2>/dev/null
             code=$(head -n 1 "$hdr" 2>/dev/null | awk '{print $2}')
             case "$code" in 301|302|303|307|308) ;; *) break ;; esac
             loc=$(grep -i '^location:' "$hdr" 2>/dev/null | head -n 1 | sed 's/^[Ll]ocation:[[:space:]]*//' | tr -d '\r\n')
             [ -n "$loc" ] || break
-            hops=$((hops+1)); [ $hops -gt 5 ] && { rm -f "$tmp" "$hdr"; echo '{"ok":false,"error":"跳转次数太多，已停止打开"}'; return 1; }
+            hops=$((hops+1)); [ $hops -gt 5 ] && { rm -f "$tmp" "$hdr" "$jar"; echo '{"ok":false,"error":"跳转次数太多，已停止打开"}'; return 1; }
             case "$loc" in
                 http://*|https://*) url="$loc" ;;
                 //*) url="${url%%:*}:$loc" ;;
@@ -2896,9 +2897,9 @@ cmd_clean_fetch() { # b64(url)
                 *) url="$(printf '%s' "$url" | sed -E 's#^(https?://.*/)[^/]*$#\1#')$loc" ;;
             esac
             host=$(clean_url_host "$url")
-            [ -n "$host" ] || { rm -f "$tmp" "$hdr"; echo '{"ok":false,"error":"该网页跳转到本机/局域网地址，已拒绝打开"}'; return 1; }
+            [ -n "$host" ] || { rm -f "$tmp" "$hdr" "$jar"; echo '{"ok":false,"error":"该网页跳转到本机/局域网地址，已拒绝打开"}'; return 1; }
         done
-        rm -f "$hdr"
+        rm -f "$hdr" "$jar"
     elif command -v "$WGET_BIN" >/dev/null 2>&1; then
         # wget 无逐跳校验：禁重定向（不支持该参数时失败如实报错），限 2MB
         "$WGET_BIN" -q -T 15 --max-redirect=0 -O - "$url" 2>/dev/null | head -c 2097153 > "$tmp"
@@ -2918,15 +2919,79 @@ cmd_clean_fetch() { # b64(url)
     fi
     [ -n "$hide_sels" ] || hide_sels=".ml-none-xyz"
     esc_url=$(printf '%s' "$url" | sed 's/&/\&amp;/g; s/"/\&quot;/g; s/</\&lt;/g')
-    inject='<base href="'"$esc_url"'"><style id="ml-clean">[class*="ad-"],[class*="-ad"],[id*="ad-"],[class*="advert"],[class*="banner-ad"],[class*="popup"],[class*="pop-up"],ins.adsbygoogle,iframe[src*="doubleclick"],iframe[src*="googlesyndication"]{display:none!important}'"$hide_sels"'{display:none!important}</style><script>window.open=function(){return null};var mlPick=false;window.addEventListener("message",function(e){if(e.data&&e.data.ml==="pick")mlPick=!!e.data.on});document.addEventListener("click",function(e){if(mlPick){e.preventDefault();e.stopPropagation();var el=e.target,sel;if(el.id)sel="#"+el.id;else{var c=[].slice.call(el.classList||[]).slice(0,2);sel=c.length?el.tagName.toLowerCase()+"."+c.join("."):el.tagName.toLowerCase()}el.style.display="none";parent.postMessage({ml:"hide",selector:sel},"*");return}var a=e.target.closest&&e.target.closest("a");if(a&&a.target==="_blank"){e.preventDefault();location.href=a.href}},true);</script>'
+    inject='<base href="'"$esc_url"'"><style id="ml-clean">.ml-none-xyz{display:none!important}</style><script>(function(){
+try{var _t="__ml_t";localStorage.setItem(_t,"1");localStorage.removeItem(_t)}catch(e){var _m={},_s={getItem:function(k){return k in _m?_m[k]:null},setItem:function(k,v){_m[k]=String(v)},removeItem:function(k){delete _m[k]},clear:function(){_m={}},key:function(i){return Object.keys(_m)[i]||null}};Object.defineProperty(_s,"length",{get:function(){return Object.keys(_m).length}});try{Object.defineProperty(window,"localStorage",{value:_s})}catch(e2){}try{Object.defineProperty(window,"sessionStorage",{value:_s})}catch(e3){}}
+window.open=function(){return null};
+var mlPick=false,mlHidden=[],mlStop=false;
+function mlProtected(el){
+ if(!el||!el.tagName)return true;
+ var tag=el.tagName;
+ if(tag==="HTML"||tag==="BODY"||tag==="MAIN"||tag==="HEADER"||tag==="NAV"||tag==="FOOTER"||tag==="ARTICLE"||tag==="VIDEO"||tag==="IMG")return true;
+ if(el.querySelector&&el.querySelector("video"))return true;
+ var txt=(el.innerText||el.textContent||"").replace(/\s+/g," ").trim();
+ if(txt.length>300)return true;
+ if(el.querySelectorAll&&el.querySelectorAll("img").length>=3)return true;
+ if(el.querySelectorAll&&el.querySelectorAll("a[href]").length>8)return true;
+ var r=el.getBoundingClientRect?el.getBoundingClientRect():{width:0,height:0};
+ var vw=window.innerWidth||360,vh=window.innerHeight||640;
+ if(r.width>vw*0.85&&r.height>vh*0.6)return true;
+ if(r.width*r.height>vw*vh*0.55)return true;
+ return false;
+}
+function mlHide(){
+ if(mlStop||!document.body)return;
+ var sels="[class*=ad-],[class*=-ad],[id*=ad-],[class*=advert],[class*=banner-ad],[class*=popup],[class*=pop-up],ins.adsbygoogle,dialog,iframe[src*=doubleclick],iframe[src*=googlesyndication],'"$hide_sels"'";
+ var list;try{list=document.querySelectorAll(sels)}catch(e){return}
+ [].forEach.call(list,function(el){
+  if(el.dataset&&el.dataset.mlHidden)return;
+  if(mlProtected(el))return;
+  if(el.dataset)el.dataset.mlHidden="1";
+  mlHidden.push([el,el.style.display]);
+  el.style.setProperty("display","none","important");
+ });
+}
+function mlRestore(){
+ mlStop=true;
+ mlHidden.forEach(function(p){try{p[0].style.display=p[1]||"";if(p[0].dataset)delete p[0].dataset.mlHidden}catch(e){}});
+ mlHidden=[];
+}
+window.addEventListener("message",function(e){
+ if(!e.data)return;
+ if(e.data.ml==="pick")mlPick=!!e.data.on;
+ if(e.data.ml==="restore")mlRestore();
+});
+document.addEventListener("DOMContentLoaded",function(){mlHide();setTimeout(mlHide,800);setTimeout(mlHide,2000)});
+setTimeout(mlHide,1200);
+setTimeout(function(){
+ var txt=document.body?(document.body.innerText||"").replace(/\s+/g," ").trim():"";
+ var media=document.querySelectorAll("video,img,iframe").length;
+ var visMedia=0;[].forEach.call(document.querySelectorAll("video,img"),function(m){var r=m.getBoundingClientRect();if(r.width>40&&r.height>40)visMedia++});
+ parent.postMessage({ml:"blank-check",text:txt.length,media:media,visMedia:visMedia,hidden:mlHidden.length},"*");
+},2800);
+document.addEventListener("click",function(e){
+ if(mlPick){
+  e.preventDefault();e.stopPropagation();
+  var el=e.target;
+  if(mlProtected(el)){parent.postMessage({ml:"pick-refused"},"*");return}
+  var sel;
+  if(el.id)sel="#"+el.id;
+  else{var c=[].slice.call(el.classList||[]).slice(0,2);sel=c.length?el.tagName.toLowerCase()+"."+c.join("."):el.tagName.toLowerCase()}
+  el.style.setProperty("display","none","important");
+  parent.postMessage({ml:"hide",selector:sel},"*");
+  return;
+ }
+ var a=e.target.closest&&e.target.closest("a");
+ if(a&&a.target==="_blank"){e.preventDefault();location.href=a.href}
+},true);
+})();</script>'
     out="$DATA/.clean_out.$$"
-    if grep -qi '</head>' "$tmp"; then
-        awk -v inj="$inject" 'BEGIN{done=0} !done && /<\/head>/i {sub(/<\/head>/i, inj "</head>"); done=1} {print}' "$tmp" > "$out"
+    if grep -qi '<head' "$tmp"; then
+        awk -v inj="$inject" 'BEGIN{done=0} !done && /<head[^>]*>/i {sub(/<head[^>]*>/i, "&" inj); done=1} {print}' "$tmp" > "$out"
     else
         { printf '%s' "$inject"; cat "$tmp"; } > "$out"
     fi
     rm -f "$tmp"
-    printf '{"ok":true,"host":"%s","html":"%s"}\n' "$host" \
+    printf '{"ok":true,"host":"%s","url":"%s","html":"%s"}\n' "$host" "$(json_escape "$url")" \
         "$(base64 < "$out" | tr -d '\n')"
     rm -f "$out"
 }
@@ -3840,6 +3905,7 @@ cmd_diag_impl() {
     fi
     diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r' | cut -c1-300)
     diag_splash_scan=$(head -n 1 "$FLOAT_DIR/splash_scan.txt" 2>/dev/null | tr -d '\r' | cut -c1-400)
+    diag_splash_timeline=$(tail -n 12 "$FLOAT_DIR/splash_timeline.txt" 2>/dev/null | tr -d '\r' | cut -c1-3000)
     diag_browser_tree_ok=false; [ -f "$FLOAT_DIR/browser_tree.txt" ] && diag_browser_tree_ok=true
     diag_browser_windows_ok=false; [ -f "$FLOAT_DIR/browser_windows.txt" ] && diag_browser_windows_ok=true
     # v3.34 诊断折进：被拦域名 Top8（流量日志开着时按最近 256KB 日志统计，
@@ -3923,7 +3989,7 @@ cmd_diag_impl() {
     # 全转义，任一字段坏掉都不再打坏整份 JSON
     _num() { case "$1" in ''|*[!0-9-]*) echo "${2:-0}" ;; *) echo "$1" ;; esac; }
     # v3.50 诊断同源：复制/完整/上传共用字段清单；每段标总长与截断
-    diag_fields="core,a11y,scans,skip_rules,logs,trees,status_timing,version_linkage"
+    diag_fields="core,response,a11y,scans,skip_rules,logs,trees,status_timing,version_linkage"
     _fsize() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
     service_log_total=$(_fsize "$DATA/service.log"); case "$service_log_total" in ''|*[!0-9]*) service_log_total=0 ;; esac
     engine_log_total=$(_fsize "$DATA/engine.log"); case "$engine_log_total" in ''|*[!0-9]*) engine_log_total=0 ;; esac
@@ -3932,17 +3998,16 @@ cmd_diag_impl() {
     engine_log_truncated=false; [ "$engine_log_total" -gt 1024 ] && engine_log_truncated=true
     float_log_truncated=false; [ "$float_log_total" -gt 1024 ] && float_log_truncated=true
     diag_truncation="分段每包尾1024B；完整/上传同源，超限只带尾部并标总长"
-    status_timing=$(cat "$DATA/.status_timing" 2>/dev/null | tr -d '\r')
-    status_ms=$(printf '%s' "$status_timing" | awk '{print $2+0}'); case "$status_ms" in ''|*[!0-9]*) status_ms=0 ;; esac
-    status_fast_ms=0; [ "$(printf '%s' "$status_timing" | awk '{print $1}')" = "fast" ] && status_fast_ms="$status_ms"
+    status_ms=$(awk '{print $2+0}' "$DATA/.status_timing.full" 2>/dev/null | head -n 1); case "$status_ms" in ''|*[!0-9]*) status_ms=0 ;; esac
+    status_fast_ms=$(awk '{print $2+0}' "$DATA/.status_timing.fast" 2>/dev/null | head -n 1); case "$status_fast_ms" in ''|*[!0-9]*) status_fast_ms=0 ;; esac
     _bool() { case "$1" in true|false) echo "$1" ;; *) echo false ;; esac; }
     if [ "$_diag_mode" = "lite" ]; then
-        printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"boot_completed":"%s","profile":"%s","scope":"%s","adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
+        printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"boot_completed":"%s","profile":"%s","scope":"%s","response":"%s","adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
             "$(json_escape "$version")" \
             "$([ -n "$pid" ] && echo true || echo false)" "$(_num "${pid:-0}")" \
             "$(_bool "$ready_ok")" "$(_num "$(cfg_bool autostart 1)")" \
             "$boot_completed" "$(profile_get)" \
-            "$(cfg_enum scope global global apps)" \
+            "$(cfg_enum scope global global apps)" "$(cfg_enum response zero zero nxdomain nodata refused drop localhost servfail)" \
             "$(_num "$adclean_vc")" "$(_num "$adclean_want")" \
             "$(_bool "$(a11y_running)")" "$(_num "$a11y_clean_now")" \
             "$(_num "$a11y_speed_now" 2)" \
@@ -3963,10 +4028,11 @@ cmd_diag_impl() {
         return
     fi
     if [ "$_diag_mode" = "diag_a11y" ]; then
-        printf '{"ok":true,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"a11y_click_stats":"%s","a11y_sig_conflict":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s}\n' \
+        printf '{"ok":true,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","splash_timeline":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"a11y_click_stats":"%s","a11y_sig_conflict":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s}\n' \
             "$(_bool "$a11y_has_browser_now")" "$(_bool "$diag_browser_listed")" \
             "$(json_escape "$diag_browser_scan")" \
             "$(json_escape "$diag_splash_scan")" \
+            "$(json_escape "$diag_splash_timeline")" \
             "$(_bool "$diag_browser_tree_ok")" "$(_bool "$diag_browser_windows_ok")" \
             "$(_num "$diag_a11y_backoff")" "$(_num "$a11y_speed_cfg" 2)" \
             "$(_num "$diag_a11y_speed_eff" -1)" "$(json_escape "$diag_a11y_fg")" \
@@ -3991,14 +4057,14 @@ cmd_diag_impl() {
             "$(skip_load_json_fields compact)"
         return
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","response":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","splash_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,%s,"version_linkage":"%s","diag_fields":"%s","diag_truncation":"%s","service_log_total":%s,"service_log_truncated":%s,"engine_log_total":%s,"engine_log_truncated":%s,"float_log_total":%s,"float_log_truncated":%s,"status_ms":%s,"status_fast_ms":%s}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
         "$(cfg_bool autostart 1)" \
         "$([ -f "$DATA/.autostart_off" ] && echo true || echo false)" \
         "$boot_completed" "$(profile_get)" \
-        "$(cfg_enum scope global global apps)" \
+        "$(cfg_enum scope global global apps)" "$(cfg_enum response zero zero nxdomain nodata refused drop localhost servfail)" \
         "$(meta_state)" "$meta_lines" "$icons_count" "$(json_escape "$tools")" \
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
@@ -4390,7 +4456,7 @@ case "$1" in
         esac
         ;;
     set-response)
-        case "$2" in zero|nxdomain) ensure_defaults; cfg_set response "$2"; reload_engine_only ;; *) echo '{"ok":false}'; exit 1 ;; esac
+        case "$2" in zero|nxdomain|nodata|refused|drop|localhost|servfail) ensure_defaults; cfg_set response "$2"; reload_engine_only ;; *) echo '{"ok":false}'; exit 1 ;; esac
         ;;
     open-url)
         # v3.4 浏览器净化一键直达：只许固定白名单地址，绝不拼用户输入

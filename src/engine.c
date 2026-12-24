@@ -611,7 +611,7 @@ typedef struct {
     int scope_apps;      /* 0=global (allow list exempts), 1=apps (only listed) */
     int block_quic;
     int log_enabled;
-    int response_nxdomain; /* 0=zero address, 1=NXDOMAIN */
+    int response_mode; /* 0=zero 1=NXDOMAIN 2=NODATA 3=REFUSED 4=DROP 5=localhost 6=SERVFAIL */
     int queue_num;
     int profile_full;      /* 0=light seed rules, 1=full merged rules */
     int block_dot;         /* script-layer iptables switch; engine
@@ -631,7 +631,7 @@ typedef struct {
 } Config;
 void config_defaults(Config *c) {
     c->scope_apps = 0; c->block_quic = 1; c->log_enabled = 0;
-    c->response_nxdomain = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
+    c->response_mode = 0; c->queue_num = DEFAULT_QUEUE; c->profile_full = 0;
     c->block_dot = 0; c->tcp_strict = 0; c->mp_ad = 1; c->block_doh = 1;
     c->deep_mode = 0;
 }
@@ -650,7 +650,13 @@ int config_load(Config *c, const char *path) {
         if (strcmp(k, "scope") == 0) c->scope_apps = (strcmp(v, "apps") == 0);
         else if (strcmp(k, "block_quic") == 0) c->block_quic = atoi(v) != 0;
         else if (strcmp(k, "log") == 0) c->log_enabled = atoi(v) != 0;
-        else if (strcmp(k, "response") == 0) c->response_nxdomain = (strcmp(v, "nxdomain") == 0);
+        else if (strcmp(k, "response") == 0)
+            c->response_mode = strcmp(v, "nxdomain") == 0 ? 1 :
+                strcmp(v, "nodata") == 0 ? 2 :
+                strcmp(v, "refused") == 0 ? 3 :
+                strcmp(v, "drop") == 0 ? 4 :
+                strcmp(v, "localhost") == 0 ? 5 :
+                strcmp(v, "servfail") == 0 ? 6 : 0;
         else if (strcmp(k, "queue") == 0) { int q = atoi(v); if (q > 0 && q < 65536) c->queue_num = q; }
         else if (strcmp(k, "profile") == 0) c->profile_full = (strcmp(v, "full") == 0);
         else if (strcmp(k, "block_dot") == 0) c->block_dot = atoi(v) != 0;
@@ -892,17 +898,22 @@ uint16_t dns_query_edns_size(const uint8_t *buf, size_t len, size_t qend) {
  * A/AAAA: zero-address answer, TTL 10 (short, so unblocking takes
  * effect fast), qclass preserved. HTTPS(65)/SVCB(64): NODATA
  * (empty NOERROR) instead of NXDOMAIN, which would break ECH /
- * connection setup for the whole name. Other types: NXDOMAIN in
- * zero mode. EDNS OPT echoed when the query had one (DO cleared:
+ * connection setup for the whole name. Modes: zero/localhost
+ * answer A/AAAA (other types NXDOMAIN), NXDOMAIN=3, NODATA=empty
+ * NOERROR, REFUSED=5, SERVFAIL=2, DROP=no response at all. EDNS OPT
+ * echoed when the query had one (DO cleared:
  * we do not do DNSSEC validation). */
 size_t dns_build_response(const uint8_t *query, size_t qlen, uint16_t qtype,
-                          int nxdomain_mode, uint8_t *out, size_t outsz) {
+                          int response_mode, uint8_t *out, size_t outsz) {
     char qname[MAX_DOMAIN + 1]; uint16_t qt, qc; size_t qend;
     if (!dns_parse_question(query, qlen, qname, sizeof(qname), &qt, &qc, &qend)) return 0;
     (void)qtype; qtype = qt;
+    if (response_mode == 4) return 0; /* DROP: intentionally no reply */
     int answer = 0, rcode = 0;
-    if (qtype == 65 || qtype == 64) { answer = 0; rcode = 0; } /* NODATA */
-    else if (nxdomain_mode) rcode = 3;
+    if (qtype == 65 || qtype == 64 || response_mode == 2) { answer = 0; rcode = 0; } /* NODATA */
+    else if (response_mode == 1) rcode = 3;
+    else if (response_mode == 3) rcode = 5;
+    else if (response_mode == 6) rcode = 2;
     else if (qtype == 1 || qtype == 28) answer = 1;
     else rcode = 3;
     uint16_t edns = dns_query_edns_size(query, qlen, qend);
@@ -925,8 +936,11 @@ size_t dns_build_response(const uint8_t *query, size_t qlen, uint16_t qtype,
         uint16_t cls = qc ? qc : 1;
         *p++ = cls >> 8; *p++ = cls & 0xff; /* preserve qclass */
         *p++ = 0; *p++ = 0; *p++ = 0; *p++ = 10; /* TTL 10s */
-        if (qtype == 1) { *p++ = 0; *p++ = 4; memset(p, 0, 4); p += 4; }
-        else { *p++ = 0; *p++ = 16; memset(p, 0, 16); p += 16; }
+        if (qtype == 1) { *p++ = 0; *p++ = 4; memset(p, 0, 4);
+            if (response_mode == 5) { p[0] = 127; p[3] = 1; } p += 4; }
+        else { *p++ = 0; *p++ = 16; memset(p, 0, 16);
+            if (response_mode == 5) p[15] = 1;
+            p += 16; }
     }
     if (edns) {
         *p++ = 0;                            /* root name */
@@ -2822,6 +2836,7 @@ int verdict_for_blocked(int is_udp, int forge_ok) {
  * use UDP and legit large-EDNS TCP queries can segment). Strict
  * mode drops it to close the segmentation bypass, at the risk of
  * breaking those legit queries until they retry. */
+int response_tcp_rst(int response_mode) { return response_mode != 4; }
 int verdict_for_tcp_incomplete(int tcp_strict) {
     return tcp_strict ? NF_DROP : NF_ACCEPT;
 }
@@ -3138,10 +3153,13 @@ static void handle_packet_ex(Daemon *d, uint32_t packet_id,
             uint8_t resp[2048];
             size_t rlen = dns_build_response(pi.payload, pi.payload_len,
                                              dec.qtype,
-                                             d->cfg.response_nxdomain,
+                                             d->cfg.response_mode,
                                              resp, sizeof(resp));
-            forge_ok = rlen && forge_response(d, &pi, resp, rlen, scope) == 0;
-            if (!forge_ok) d->stat_errors++;
+            if (d->cfg.response_mode == 4) forge_ok = 1; /* DROP is intentional, not an error */
+            else {
+                forge_ok = rlen && forge_response(d, &pi, resp, rlen, scope) == 0;
+                if (!forge_ok) d->stat_errors++;
+            }
             verdict = verdict_for_blocked(1, forge_ok);
         }
         settle_decisions(d, &dec, 1, verdict, uid, uid_known);
@@ -3185,7 +3203,8 @@ static void handle_packet_ex(Daemon *d, uint32_t packet_id,
     if (any_blocked) {
         verdict = NF_DROP;
         g_stage = STAGE_FORGE;
-        forge_tcp_rst(d, &pi, scope); /* best-effort fast fail */
+        if (response_tcp_rst(d->cfg.response_mode))
+            forge_tcp_rst(d, &pi, scope); /* DROP mode: no reply/RST */
     } else if (incomplete) {
         verdict = verdict_for_tcp_incomplete(d->cfg.tcp_strict);
     } else {

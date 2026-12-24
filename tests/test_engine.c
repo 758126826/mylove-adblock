@@ -289,6 +289,29 @@ int main(void) {
     CHECK((resp[3] & 0x0f) == 3 && resp[7] == 0);
     rlen = dns_build_response(q, qlen, 1, 1, resp, sizeof(resp)); /* nxdomain mode */
     CHECK((resp[3] & 0x0f) == 3);
+    qlen = build_query(q, "ads.example.com", 1);
+    rlen = dns_build_response(q, qlen, 1, 2, resp, sizeof(resp)); /* nodata mode */
+    CHECK((resp[3] & 0x0f) == 0 && resp[7] == 0 && rlen == qend);
+    qlen = build_query(q, "ads.example.com", 28);
+    rlen = dns_build_response(q, qlen, 28, 2, resp, sizeof(resp));
+    CHECK((resp[3] & 0x0f) == 0 && resp[7] == 0 && rlen == qend);
+    /* v3.51 seven response modes */
+    qlen = build_query(q, "ads.example.com", 1);
+    rlen = dns_build_response(q, qlen, 1, 3, resp, sizeof(resp)); /* REFUSED */
+    CHECK((resp[3] & 0x0f) == 5 && resp[7] == 0);
+    CHECK(dns_build_response(q, qlen, 1, 4, resp, sizeof(resp)) == 0); /* DROP */
+    CHECK(response_tcp_rst(4) == 0 && response_tcp_rst(0) == 1);
+    rlen = dns_build_response(q, qlen, 1, 5, resp, sizeof(resp)); /* localhost v4 */
+    CHECK(resp[7] == 1 && resp[rlen-4] == 127 && resp[rlen-1] == 1);
+    qlen = build_query(q, "ads.example.com", 28);
+    rlen = dns_build_response(q, qlen, 28, 5, resp, sizeof(resp)); /* localhost v6 */
+    CHECK(resp[7] == 1 && resp[rlen-1] == 1 && resp[rlen-16] == 0);
+    qlen = build_query(q, "ads.example.com", 1);
+    rlen = dns_build_response(q, qlen, 1, 6, resp, sizeof(resp)); /* SERVFAIL */
+    CHECK((resp[3] & 0x0f) == 2 && resp[7] == 0);
+    qlen = build_query(q, "ads.example.com", 65);
+    rlen = dns_build_response(q, qlen, 65, 3, resp, sizeof(resp)); /* HTTPS stays NODATA */
+    CHECK((resp[3] & 0x0f) == 0 && resp[7] == 0);
     /* malformed DNS */
     uint8_t bad[12] = {0};
     CHECK(!dns_parse_question(bad, sizeof(bad), qname, sizeof(qname), &qt, &qc, &qend));
@@ -339,9 +362,15 @@ int main(void) {
                "wifi_only=1\nsome_future_key=xyz\n");
     Config c2; CHECK(config_load(&c2, "/tmp/yh_test_config.conf") == 0);
     CHECK(c2.scope_apps == 1 && c2.block_quic == 0 && c2.log_enabled == 1 &&
-          c2.response_nxdomain == 1 && c2.profile_full == 1 &&
+          c2.response_mode == 1 && c2.profile_full == 1 &&
           c2.queue_num == 12345 && c2.block_dot == 1 && c2.tcp_strict == 1);
     /* reload must ignore queue change (bound queue wins) */
+    { const char *modes[] = {"zero","nxdomain","nodata","refused","drop","localhost","servfail"};
+      for (int i = 0; i < 7; i++) { char buf[64];
+        snprintf(buf, sizeof(buf), "response=%s\n", modes[i]);
+        write_text("/tmp/yh_test_config.conf", buf);
+        Config cm; CHECK(config_load(&cm, "/tmp/yh_test_config.conf") == 0);
+        CHECK(cm.response_mode == i); } }
     CHECK(config_reload_preserve_queue(&c2, 42137) == 1 && c2.queue_num == 42137);
     CHECK(config_reload_preserve_queue(&c2, 42137) == 0);
     CHECK(config_reload_preserve_queue(&c2, 0) == 0 && c2.queue_num == 42137);

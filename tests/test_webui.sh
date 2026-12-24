@@ -29,7 +29,7 @@ window.ksu = {exec: async cmd => {
     private_dns_hostname:window.__pdnsHost||'', scope_empty:!!window.__scopeEmpty,
     blocked:0, scope:window.__scope, profile:window.__profile, light_black:13209, full_black:window.__updated?237297:13209,
     allow_count:0, block_count:0, update_network:window.__net||'wifi', block_quic:1, block_dot:0, block_doh:1, mp_ad:1, tencent_ad:1, wechat_ad:1, ui_style:window.__uiStyle||'glass',
-    tcp_strict:0, log:0, response:"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
+    tcp_strict:0, log:0, response:window.__response||"zero", updated:window.__updated, queries:120, blocked:45, top:"ads.example.com:30,tracker.example.net:15"})};
   if (cmd.includes(' diag')) return {errno:0, stdout: JSON.stringify({ok:true, version:"v2.0",
     running:true, pid:123, ready:true, autostart:1, autostart_off_marker:false,
     boot_completed:"1", profile:"light", scope:"global", meta_state:"ready",
@@ -62,6 +62,7 @@ window.ksu = {exec: async cmd => {
   if (cmd.includes(' set-profile light')) window.__profile='light';
   if (cmd.includes(' set-scope apps')) window.__scope='apps';
   if (cmd.includes(' set-scope global')) window.__scope='global';
+  const rm = cmd.match(/set-response (zero|nxdomain|refused|drop|localhost|servfail|nodata)/); if (rm) window.__response=rm[1];
   const nm = cmd.match(/set-update-network (wifi|mobile|both)/);
   if (nm) window.__net = nm[1];
   if (cmd.includes(' get-sources')) return {errno:0, stdout: JSON.stringify(
@@ -161,6 +162,15 @@ setTimeout(async () => {
   document.querySelector('#btnQuickWhite').click(); await waitFor(() => window.__custom.includes('@@good.test.com'));
   out.push('quickWhite=' + window.__custom.includes('@@good.test.com$important'));
   out.push('customCountShown=' + document.querySelector('#customCount').textContent.includes('条'));
+  document.querySelector('[data-custom-filter="white"]').click(); await sleep(100);
+  out.push('customFilterWhite=' + (document.querySelector('#customList').textContent.includes('good.test.com') && !document.querySelector('#customList').textContent.includes('ads.test.com') && document.querySelector('[data-custom-filter="white"]').textContent.includes('1')));
+  document.querySelector('[data-custom-filter="black"]').click(); await sleep(100);
+  out.push('customFilterBlack=' + (document.querySelector('#customList').textContent.includes('ads.test.com') && !!document.querySelector('.badge-black')));
+  const cs=document.querySelector('#customSearch'); cs.value='good'; cs.dispatchEvent(new Event('input')); await sleep(300);
+  out.push('customSearchNone=' + document.querySelector('#customList').textContent.includes('没有符合'));
+  document.querySelector('[data-custom-filter="all"]').click(); await sleep(300);
+  out.push('customSearchHit=' + (document.querySelector('#customList').textContent.includes('good.test.com') && !!document.querySelector('.badge-white')));
+  cs.value=''; cs.dispatchEvent(new Event('input')); await sleep(300);
   const del = document.querySelector('[data-del="0"]');
   if (del) del.click(); await sleep(700);
   out.push('customDeleted=' + !window.__custom.includes('ads.test.com'));
@@ -570,8 +580,54 @@ setTimeout(async () => {
   document.querySelector('#btnCustomEntry').click(); await sleep(200);
   out.push('customRepeatNoCtl=' +
     (window.__calls.filter(c => c.includes(' get-custom')).length === customCalls0));
+  // v3.51 顺序/胶囊/性能量化
+  const pos = (a,b) => !!(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING);
+  out.push('adCleanUnderGlobal=' + (pos('#scopeGlobal','#swA11y') && pos('#scopeRowTitle','#swA11y') && pos('#swA11y','#swQuic') &&
+    !!document.querySelector('#btnA11yApps') && !!document.querySelector('#btnA11yClicks') &&
+    !!document.querySelector('#btnSkipRules') && !!document.querySelector('#btnSkipRulesImport') &&
+    !!document.querySelector('#skipRulesUrl') && !!document.querySelector('#a11ySpeedSeg') &&
+    !!document.querySelector('#scopeApps') && !!document.querySelector('#goWall')));
+  const styleCalls351 = window.__calls.filter(c=>c.includes('set-ui-style')).length;
+  document.querySelector('[data-style-opt="material"]').click();
+  out.push('styleVisualBeforeCtl=' + (document.documentElement.dataset.style==='material' &&
+    window.__calls.filter(c=>c.includes('set-ui-style')).length===styleCalls351));
+  await sleep(400);
+  out.push('styleCtlAfterPaint=' + (window.__calls.filter(c=>c.includes('set-ui-style material')).length>=1));
+  const matBefore = getComputedStyle(document.body,'::before');
+  out.push('materialLayerReduced=' + (matBefore.willChange==='transform'));
+  applyStyle('glass', false); await sleep(100);
+  out.push('glassBlurReduced=' + (getComputedStyle(document.querySelector('nav')).backdropFilter.includes('blur(8px)')));
+  document.querySelector('[data-page="settings"]').click(); await sleep(200);
+  document.querySelector('[data-color-pick="accent"]').click(); await sleep(200);
+  const colorCalls351 = window.__calls.filter(c=>c.includes('set-ui-colors')).length;
+  document.querySelector('#palette-accent .swatch[data-color-val="#0f9d63"]').click();
+  out.push('colorVisualBeforeCtl=' + (getComputedStyle(document.documentElement).getPropertyValue('--pink').trim()!=='' &&
+    window.__calls.filter(c=>c.includes('set-ui-colors')).length===colorCalls351));
+  await sleep(400);
+  out.push('colorCtlAfterPaint=' + (window.__calls.filter(c=>c.includes('set-ui-colors')).length>colorCalls351));
+  document.querySelector('[data-page="home"]').click(); await sleep(150);
+  document.querySelector('#btnResponsePick').click();
+  out.push('responseCapsuleOpen=' + document.querySelector('#responseMenu').classList.contains('open'));
+  document.querySelector('[data-response="nodata"]').click();
+  out.push('responseNodataInstant=' + (document.querySelector('#responseLabel').textContent.includes('空结果') &&
+    document.querySelector('[data-response="nodata"]').classList.contains('active') &&
+    !document.querySelector('#responseMenu').classList.contains('open')));
+  await sleep(700);
+  out.push('responseNodataCtl=' + window.__calls.some(c=>c.includes('set-response nodata')));
+  out.push('responseSevenOptions=' + (document.querySelectorAll('[data-response]').length===7 &&
+    ['zero','nxdomain','refused','drop','localhost','servfail','nodata'].every(m=>document.querySelector('[data-response="'+m+'"]'))));
+  for (const m of ['refused','drop','localhost','servfail','nxdomain']) {
+    document.querySelector('#btnResponsePick').click();
+    document.querySelector('[data-response="'+m+'"]').click(); await sleep(500);
+  }
+  out.push('responseAllModesCtl=' + ['refused','drop','localhost','servfail','nxdomain'].every(m=>
+    window.__calls.some(c=>c.includes('set-response '+m))));
+  document.querySelector('#btnResponsePick').click();
+  document.querySelector('[data-response="zero"]').click(); await sleep(700);
+  out.push('responseZeroRestored=' + (document.querySelector('#responseLabel').textContent.includes('返回假地址') &&
+    window.__calls.some(c=>c.includes('set-response zero'))));
   localStorage.setItem('ml-last-status', JSON.stringify(Object.assign({}, state,
-    {running:true, ready:true, version:'v3.50', block_quic:1})));
+    {running:true, ready:true, version:'v3.51', block_quic:1})));
   out.push('cachedStatusFirst=' + (loadCachedStatus() &&
     document.querySelector('#btnToggle').textContent === '停止' &&
     document.querySelector('#swQuic').checked &&
@@ -588,7 +644,7 @@ echo "$out"
 rm -rf "$T"
 for want in 'appsInstant=true' 'apps=true' 'labelShown=true' 'pkgShown=true' 'iconSrc=true' 'iconFallback=true' 'searchByLabel=true' 'searchByPkg=true' 'settings=true' 'home=true' 'btnOrder=btnToggle,btnSync,btnCustomEntry' 'startToast=已启动' 'toggleShowsStop=true' 'toggleShowsStart=true' \
             'stopToast=已停止' 'syncBtnDefaultNoHighlight=true' 'syncBtnHighlightDuringSync=true' 'syncBtnRestoredAfterSync=true' 'navEnabledDuringSync=true' 'appsDuringSync=true' \
-            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'style_terminal=true' 'style_newspaper=true' 'style_hud=true' 'style_amp=true' 'style_bento=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorNavOnly=true' 'choiceAmbientBadge=true' 'choiceOldStyleRestored=true' 'switchFlipBackSync=true' 'switchFlipBackFinal=true' 'switchFlipBackCtl=true' 'toggleBackSync=true' 'toggleNotDisabledPending=true' 'toggleBackFinal=true' 'scopeOptimisticSync=true' 'scopeNotDisabledPending=true' 'scopeBackSync=true' 'scopeBackFinal=true' 'profileFullOptimisticSync=true' 'profileFullAfterSync=true' 'styleRapidVisualSync=true' 'styleRapidCtlCoalesced=true' 'newspaperMenuReadable=true' 'hudCardNotClipped=true' 'terminalNoBrackets=true' 'floatMarkCard=true' 'floatSwitches=true' 'cleanBrowseCard=true' 'cleanHideRevoke=true' 'singleSyncBtn=true' 'noForceSkipBtn=true' 'settingsRepeatNoCtl=true' 'customRepeatNoCtl=true' 'cachedStatusFirst=true'; do
+            'quicCall=true' 'settingsDuringSlowStatus=true' 'consoleLogs=true' 'consoleTime=true' 'topShown=true' 'topOrder=true' 'profileFull=true' 'profileLight=true' 'scopeApps=true' 'scopeGlobal=true' 'customPage=true' 'quickBlack=true' 'quickWhite=true' 'customCountShown=true' 'customFilterWhite=true' 'customFilterBlack=true' 'customSearchNone=true' 'customSearchHit=true' 'customDeleted=true' 'customClearBtns=true' 'customClearCancel=true' 'customCleared=true' 'customClearRestored=true' 'customClearToast=true' 'netDefaultLabel=true' 'netOptionsOpen=true' 'netMobileCall=true' 'netMobileLabel=true' 'netMobileActive=true' 'netBothLabel=true' 'optimisticSwitch=true' 'optimisticToggle=true' 'rollbackSwitch=true' 'autostartSwitch=true' 'diagApi=true' 'diagServiceLog=true' 'diagAutostart=true' 'diagWatchdog=true' 'diagCopy=true' 'diagCopyToast=true' 'logCopy=true' 'logCopyToast=true' 'logCopyRestored=true' 'addSourceCall=true' 'addSourceCleared=true' 'styleDefaultGlass=true' 'styleLabelDefault=true' 'styleMenuOpen=true' 'styleMenuClosed=true' 'styleLabelMaterial=true' 'style_jade=true' 'style_material=true' 'style_miuix=true' 'style_aurora=true' 'style_glass=true' 'style_terminal=true' 'style_newspaper=true' 'style_hud=true' 'style_amp=true' 'style_bento=true' 'styleCtlCall=true' 'mpSwitchOn=true' 'dohSwitchOn=true' 'issueReceiptShown=true' 'selfcheckShown=true' 'issueDialogOpen=true' 'noPrimaryClass=true' 'allButtonsPressedRule=true' 'btnGroupSameColor=true' 'issueDialogInstant=true' 'issueNoCollectOnClick=true' 'issueCollectOnSend=true' 'navFixed=true' 'navCompact=true' 'navCentered=true' 'settingIcons=true' 'colorRows=true' 'paletteOpen=true' 'colorOnApplied=true' 'colorOnLabel=true' 'colorPersist=true' 'colorCtlCall=true' 'colorContrastGuard=true' 'ambientGlowVar=true' 'ambientLayerFixed=true' 'btnColorApplied=true' 'btnColorText=true' 'btnColorOnButton=true' 'ctlTimeouts=true' 'refreshInterval=true' 'dirtyPreserved=true' 'rollbackBtnEnabled=true' 'rollbackCall=true' 'rollbackToast=true' 'issuePrivacyShown=true' 'issueCopyOnly=true' 'diagCopyFailHonest=true' 'logCopyTruncatedHonest=true' 'saveBtnPressing=true' 'saveBtnRestored=true' 'appsCacheNoRerun=true' 'iconCacheCapped=true' 'uiStyleRestored=true' 'privateDnsWarn=true' 'versionFromCtl=true' 'scopeEmptyWarn=true' 'pressContrastAllStyles=true' 'pressNoImportant=true' 'btnColorNavOnly=true' 'choiceAmbientBadge=true' 'choiceOldStyleRestored=true' 'switchFlipBackSync=true' 'switchFlipBackFinal=true' 'switchFlipBackCtl=true' 'toggleBackSync=true' 'toggleNotDisabledPending=true' 'toggleBackFinal=true' 'scopeOptimisticSync=true' 'scopeNotDisabledPending=true' 'scopeBackSync=true' 'scopeBackFinal=true' 'profileFullOptimisticSync=true' 'profileFullAfterSync=true' 'styleRapidVisualSync=true' 'styleRapidCtlCoalesced=true' 'newspaperMenuReadable=true' 'hudCardNotClipped=true' 'terminalNoBrackets=true' 'floatMarkCard=true' 'floatSwitches=true' 'cleanBrowseCard=true' 'cleanHideRevoke=true' 'singleSyncBtn=true' 'noForceSkipBtn=true' 'settingsRepeatNoCtl=true' 'customRepeatNoCtl=true' 'cachedStatusFirst=true' 'adCleanUnderGlobal=true' 'styleVisualBeforeCtl=true' 'styleCtlAfterPaint=true' 'materialLayerReduced=true' 'glassBlurReduced=true' 'colorVisualBeforeCtl=true' 'colorCtlAfterPaint=true' 'responseCapsuleOpen=true' 'responseNodataInstant=true' 'responseNodataCtl=true' 'responseZeroRestored=true' 'responseSevenOptions=true' 'responseAllModesCtl=true'; do
   case "$out" in *"$want"*) ;; *) echo "FAIL webui: missing $want"; exit 1 ;; esac
 done
 echo "WEBUI INTERACTION TESTS PASSED"
