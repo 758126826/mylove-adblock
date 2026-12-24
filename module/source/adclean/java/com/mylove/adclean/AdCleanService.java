@@ -280,7 +280,7 @@ public class AdCleanService extends AccessibilityService {
                     delay = hit == null ? 2000
                             : isBrowser(hit)
                                 ? (speed() == 2 ? 250 : speed() == 1 ? 400 : 800)
-                                : (speed() == 2 ? 600 : speed() == 1 ? 900 : 1500);
+                                : (speed() == 2 ? (System.currentTimeMillis() - foregroundSinceMs < 6000 ? 200 : 600) : speed() == 1 ? 900 : 1500);
                 }
             } catch (Throwable ignored) { }
             ui.postDelayed(this, delay);
@@ -652,7 +652,7 @@ public class AdCleanService extends AccessibilityService {
                 final String p = pkg;
                 long[] delays = speed() == 0 ? new long[]{600, 1500, 2500}
                         : speed() == 1 ? new long[]{120, 350, 800, 1600}
-                        : new long[]{50, 120, 250, 500, 1000, 1800};
+                        : new long[]{0, 80, 180, 350, 700, 1200};
                 for (final long d : delays) {
                     ui.postDelayed(new Runnable() {
                         @Override public void run() { rescan(p); }
@@ -1393,9 +1393,12 @@ public class AdCleanService extends AccessibilityService {
         // v3.28 坐标/角落兜底前确认前台真是目标应用窗口：
         // 活动窗口是桌面/系统界面时不盲点，等下一轮
         boolean fgTarget = foregroundIsTarget(pkg);
+        // v3.41 误点首页频道根因：广告消失进首页后，信息流广告
+        // 标记仍算 adEvidence，坐标/角落兜底继续点右上角，
+        // 点开频道编辑。兜底必须画像像启动页，单有广告标记不点。
         boolean fallbackGate = fgTarget && !isBrowser(pkg)
                 && (freshSplash || lateSplash)
-                && (adEvidence || splashLike)
+                && splashLike
                 && (adEvidence ? seen < 1600 : seen < 1600)
                 && rootRect.width() > 0 && rootRect.height() > 0;
         if (wantDump) {
@@ -1421,7 +1424,7 @@ public class AdCleanService extends AccessibilityService {
             // 胶囊带，避开广告主体，点后逐次验证窗口换没换，
             // 没换继续换下一点位
             boolean fbAllowed = splashFallbackCount < 10
-                    && now - splashFallbackMs >= 450;
+                    && now - splashFallbackMs >= 300;
             if (fbAllowed) {
                 // 已认到跳过节点但前面没点掉（不可见/不可点）：
                 // 位置在角落典型区就手势点它中心
@@ -1464,9 +1467,11 @@ public class AdCleanService extends AccessibilityService {
                                 - (rootRect.left + rootRect.width() * 92 / 100))
                             + Math.abs(r.centerY()
                                 - (rootRect.top + rootRect.height() * 9 / 100));
-                        // 倒计时数字节点是跳过胶囊的强特征，优先点它
-                        if (Boolean.TRUE.equals(cornerDigit.get(i)))
-                            score -= 100000;
+                        // v3.41 只点跳过节点：无文字/短文案角落节点
+                        // 可能是首页图标，只认倒计时数字胶囊
+                        if (!Boolean.TRUE.equals(cornerDigit.get(i)))
+                            continue;
+                        score -= 100000;
                         if (score < cornerScore) {
                             cornerScore = score; cornerBest = cornerNodes.get(i);
                         }
@@ -2166,6 +2171,9 @@ public class AdCleanService extends AccessibilityService {
                 // 真机一次看清哪个点位点中/全部落空
                 appendFbResult(kind, count, changed);
                 if (changed) {
+                    // v3.41 已跳过：本轮启动页兜底立即停，
+                    // 防广告消失后继续点首页右上角误开频道等
+                    splashFallbackCount = 99;
                     if (xp > 0 && yp > 0)
                         saveSplashPoint(pkg, xp, yp);
                     recordClick("跳过", pkg);

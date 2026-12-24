@@ -954,7 +954,7 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
 
     <div class="actions">
       <button id="btnToggle" data-act aria-label="启动或停止去广告引擎">启动</button>
-      <button id="btnSync" data-act aria-label="同步当前档位规则">同步规则</button>
+      <button id="btnSync" data-act aria-label="同步当前档位 DNS 规则">同步DNS规则</button>
       <button id="btnCustomEntry" aria-label="打开手动添加规则页">自定义规则</button>
     </div>
 
@@ -1005,18 +1005,18 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
         <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button>
-        <button id="btnSkipRules" aria-label="按已填地址更新开屏跳过规则库">更新规则库</button>
-        <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入规则</button>
+        <button id="btnSkipRules" aria-label="按已填地址更新开屏跳过规则库">更新跳过规则</button>
+        <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入跳过规则</button>
         <input type="file" id="skipRulesFile" accept=".json,application/json" style="display:none"></div>
-        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用、不联网；规则库地址由你自己填（空=只用内置）。只有点「更新规则库」才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，只支持本项目自有格式（format=mylove-skip-rules/1），文件不合规会写明原因并保留旧规则；含支付/登录/下载等危险词的规则不会执行。</div>
+        <div class="d" id="skipRulesState" style="margin-top:6px">开屏跳过规则：内置离线规则默认可用、不联网；规则库地址由你自己填（空=只用内置）。只有点「更新跳过规则」才联网，且只走 https：下载规则文件 + 同目录 .sha256 与 .sig，sha256 不符、Ed25519 验签失败、版本不递增、文件不合规都拒绝并保留旧规则；http 明文源默认拒绝。导入上限 64KB，只支持本项目自有格式（format=mylove-skip-rules/1），文件不合规会写明原因并保留旧规则；含支付/登录/下载等危险词的规则不会执行。</div>
         <div class="row" style="margin-top:6px"><div class="t">规则库地址（自填，不内置第三方地址）</div>
           <div class="d">填你信任的 https:// 规则文件地址（同目录需有 .sha256 与 .sig）。留空 = 不联网更新，只用内置离线规则。</div></div>
         <div class="btns" style="margin-top:6px">
           <input id="skipRulesUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务器/skip_rules.json" aria-label="规则库更新地址" style="flex:1 1 220px;min-width:0;box-sizing:border-box">
           <button id="btnSkipRulesUrlSave" aria-label="保存规则库地址">保存地址</button>
         </div>
-        <div class="row" style="margin-top:6px"><div><div class="t">跳过规则随同步规则一起更新</div>
-          <div class="d">开：点「同步规则」时顺带更新跳过规则（需已填 https 规则库地址）。关：只点「更新规则库」才更新。</div></div>
+        <div class="row" style="margin-top:6px"><div><div class="t">跳过规则随同步DNS规则一起更新</div>
+          <div class="d">开：点「同步DNS规则」时顺带更新跳过规则（DNS规则=拦域名，跳过规则=点跳过/关闭按钮，两套分开）（需已填 https 规则库地址）。关：只点「更新跳过规则」才更新。</div></div>
           <label class="switch"><input type="checkbox" id="swSkipSync" data-act aria-label="跳过规则随同步一起更新"><i></i></label></div>
         <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；原始名单为空，勾选保存后才生效。清理速度（默认极速，闪窗最短接近人眼看不到；极速档误点风险略高，介意可调稳）：</div>
         <div class="seg" id="a11ySpeedSeg" role="group" aria-label="广告清理速度">
@@ -1748,7 +1748,7 @@ function setBusy(on, label){
     b.classList.toggle("syncing", !!on);
     b.setAttribute("aria-busy", on ? "true" : "false");
     if (label) b.textContent = label;
-    else b.textContent = b.id === "btnSync" ? "同步规则" : "立即同步"; });
+    else b.textContent = b.id === "btnSync" ? "同步DNS规则" : "立即同步"; });
   updateSaveButtons();
 }
 function updateSaveButtons(){

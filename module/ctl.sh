@@ -2079,8 +2079,8 @@ cmd_get_log() {
     fi
     total=$(wc -c < "$logf" | tr -d ' ')
     case "$total" in ''|*[!0-9]*) total=0 ;; esac
-    truncated=false; [ "$total" -gt 65536 ] && truncated=true
-    b64=$(tail -c 65536 "$logf" 2>/dev/null | base64 | tr -d '\n')
+    truncated=false; [ "$total" -gt 32768 ] && truncated=true
+    b64=$(tail -c 32768 "$logf" 2>/dev/null | base64 | tr -d '\n')
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
 }
 
@@ -2990,11 +2990,14 @@ version_linkage() { # 输出 ok|bad:原因；版本号全联动：prop/customize
 }
 
 cmd_diag() {
+    # v3.41 诊断单行限长：旧版各日志/节点树尾部合计约165KB，
+    # 超管理器桥 stdout 上限被截断成非法 JSON，诊断/上传全坏；
+    # 现尾部收紧合计约45KB。
     # v1.5 诊断区数据源：自启/引擎/meta 日志尾部 + 关键状态，
     # Young 截图即可定位自启与图标问题，不用再盲试。
     ensure_defaults
     tail_b64() {
-        if [ -f "$1" ]; then tail -c 4096 "$1" 2>/dev/null | base64 | tr -d '\n'
+        if [ -f "$1" ]; then tail -c 2048 "$1" 2>/dev/null | base64 | tr -d '\n'
         else printf ''; fi
     }
     pid=$(daemon_pid)
@@ -3139,7 +3142,7 @@ cmd_diag() {
         "$(tail_b64 "$DATA/service.log")" \
         "$(tail_b64 "$DATA/engine.log")" \
         "$(tail_b64 "$DATA/meta.log")" \
-        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
         "$(desired_get)" "${wpid_now:-0}" "$(state_get started 0)" \
         "$restarts" "$(tail_b64 "$DATA/engine.exit")" \
         "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)" \
@@ -3147,16 +3150,16 @@ cmd_diag() {
         "$a11y_clean_now" "$a11y_speed_now" "$a11y_has_browser_now" \
         "$diag_browser_listed" "$(json_escape "$diag_browser_scan")" \
         "$diag_browser_tree_ok" "$diag_browser_windows_ok" \
-        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
-        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
-        "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 32768 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/splash_tree.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
+        "$(cat "$FLOAT_DIR/browser_windows.txt" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')" \
         "$diag_a11y_backoff" "$a11y_speed_cfg" "$diag_a11y_speed_eff" "$(json_escape "$diag_a11y_fg")" \
         "$diag_a11y_scr" "$diag_a11y_apk_match" \
         "$(_hp=$(cat "$DATA/.a11y_heal_pause" 2>/dev/null | tr -d ' \r\n'); case "$_hp" in ''|*[!0-9]*) echo false ;; *) [ $(( $(date +%s) - _hp )) -lt 21600 ] && echo true || echo false ;; esac)" \
         "$([ -f "$DATA/a11y_install.err" ] && echo true || echo false)" \
         "$(json_escape "$skip_ver")" "$skip_hits" \
         "$diag_block_top" "$(json_escape "$diag_block_top_white")" "$diag_leak" \
-        "$(cat "$DATA/splash_snapshot.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
+        "$(cat "$DATA/splash_snapshot.txt" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')" \
         "$(json_escape "$diag_click_stats")" \
         "$(grep -o 'matches' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')" \
         "$(v=$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1); echo ${v:-0})" \
@@ -3189,7 +3192,7 @@ cmd_upload_issue() {
     diag_json=$(cmd_diag | sed 's/,"block_top":"[^"]*"//; s/,"leak_candidates":"[^"]*"//')
     _flt_plain=$(awk '{ if (NF >= 3) print $1, $2, "[包名已脱敏]"; else print }' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 32768)
     _flt_b64=$(printf '%s' "$_flt_plain" | base64 | tr -d '\n')
-    _eng_b64=$(grep -v '自动判定广告加入拦截' "$DATA/engine.log" 2>/dev/null | tail -c 8192 | base64 | tr -d '\n')
+    _eng_b64=$(grep -v '自动判定广告加入拦截' "$DATA/engine.log" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')
     diag_json=$(printf '%s' "$diag_json" | json_swap_field float_log "$_flt_b64" | json_swap_field engine_log "$_eng_b64")
     self_json=$(ML_SELFCHECK_WAIT=0 cmd_selfcheck)
     payload=$(printf '{"app":"mylove-adblock","ts":%s,"desc_b64":"%s","diag":%s,"selfcheck":%s}' \
