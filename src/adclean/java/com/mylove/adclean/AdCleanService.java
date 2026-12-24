@@ -13,6 +13,8 @@ package com.mylove.adclean;
 
 import android.accessibilityservice.AccessibilityService;
 import android.graphics.Rect;
+import android.graphics.Bitmap;
+import android.os.Build;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -109,6 +111,12 @@ public class AdCleanService extends AccessibilityService {
     private long splashDoneFgMs = -1;
     private long splashDoneMs = 0; // v3.43 跳过成功时刻，连续开屏重新武装用
     private long splashFallbackMs = 0;
+    // v3.45 视觉识别（只名单应用开屏 fallbackGate 内触发）：
+    // 截图找右上深色胶囊中心，找不到退回坐标点位带。
+    // 每轮前台最多截 2 次，只在开屏瞬间，不常驻识别。
+    private int visualTryCount = 0;
+    private long visualTryFgMs = -1;
+    private int[] visualPoint = null; // {x%, y%}
     // v3.26 启动页节点树摘要落盘节流（同窗口最多每 1.5 秒一帧）
     private String splashDumpSig = "";
     private long splashDumpMs = 0;
@@ -1597,6 +1605,7 @@ public class AdCleanService extends AccessibilityService {
                 splashFallbackStartMs = now;
                 splashFallbackCount = 0;
                 splashFallbackMs = 0;
+                visualPoint = null;
             }
             // v3.27 真机实锤：整屏单自绘节点、兜底触发点了
             // 3 次仍没跳掉——旧 4 点位太疏没点中胶囊。现点位
@@ -1699,9 +1708,42 @@ public class AdCleanService extends AccessibilityService {
                 // x 85~97%、y 5~16% 共 10 点逐个试，先试最常见
                 // 的中上带再向四周扩；只在胶囊带内点，避开广告
                 // 主体。手势 70ms（30ms 个别广告不认短触）
+                // 视觉优先：有识别点先点它；没有先截一张找胶囊
+                // （异步，下一轮补扫用），本轮不盲点等结果，
+                // 最多等 2 次截图，之后坐标带照常兜底不拖延
+                if (visualPoint != null && splashFallbackCount == 0) {
+                    int vx = rootRect.left + rootRect.width() * visualPoint[0] / 100;
+                    int vy = rootRect.top + rootRect.height() * visualPoint[1] / 100;
+                    if (tapAt(vx, vy, 70)) {
+                        splashFallbackCount++;
+                        splashFallbackMs = now;
+                        lastClickMs = now;
+                        appendFbLog("visual " + visualPoint[0] + "%/" + visualPoint[1] + "%",
+                                splashFallbackCount, vx, vy, rootRect);
+                        verifyFallback(pkg, lastWindowMs, "visual",
+                                splashFallbackCount, visualPoint[0], visualPoint[1]);
+                        scheduleRescans(pkg, 300, 800);
+                        return;
+                    }
+                }
+                if (visualPoint == null && splashFallbackCount == 0
+                        && Build.VERSION.SDK_INT >= 30) {
+                    if (visualTryFgMs != foregroundSinceMs) {
+                        visualTryFgMs = foregroundSinceMs;
+                        visualTryCount = 0;
+                    }
+                    if (visualTryCount < 2) {
+                        visualTryCount++;
+                        splashFallbackMs = now;
+                        takeSplashScreenshot(pkg);
+                        scheduleRescans(pkg, 250, 600);
+                        return;
+                    }
+                }
                 int[][] pts = {{92, 8}, {90, 7}, {94, 9}, {88, 8},
                         {96, 7}, {91, 11}, {93, 13}, {87, 11},
-                        {95, 14}, {89, 15}};
+                        {95, 14}, {89, 15}, {92, 6}, {90, 10},
+                        {94, 12}, {88, 13}, {96, 10}, {91, 5}};
                 // 记忆点优先：上次点中的位置排第一，其邻近
                 // 点（±2% 内）紧随，其余按原带序；自适应胶囊带
                 int[] mem = splashPointMemory(pkg);
@@ -2360,6 +2402,93 @@ public class AdCleanService extends AccessibilityService {
     // v3.25 兜底点按的记录验证：坐标/节点兜底没有明确目标
     // 可验消失，只认窗口真换了（广告页跳走）才记点击记录；
     // 窗口没换不记，防无广告时误点也记成功去误拦域名。
+    // v3.45 视觉识别：无障碍截图（API30+），只在名单应用
+    // 开屏 fallbackGate 内调用。分析右上区域深色胶囊：
+    // 网格化找最大深色连通块，尺寸像跳过胶囊（宽 6~28%、
+    // 高 1~6% 屏、密度高）才认，中心存 visualPoint。
+    // 截图不落盘、不上传，分析完即回收。
+    private void takeSplashScreenshot(final String pkg) {
+        try {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY,
+                new java.util.concurrent.Executor() {
+                    public void execute(Runnable r) { r.run(); }
+                },
+                new TakeScreenshotCallback() {
+                    public void onSuccess(ScreenshotResult result) {
+                        try {
+                            Bitmap bmp = Bitmap.wrapHardwareBuffer(
+                                result.getHardwareBuffer(),
+                                result.getColorSpace());
+                            if (bmp != null) {
+                                Bitmap sw = bmp.copy(
+                                    Bitmap.Config.ARGB_8888, false);
+                                bmp.recycle();
+                                if (sw != null) {
+                                    int[] pt = findCapsule(sw);
+                                    sw.recycle();
+                                    if (pt != null) visualPoint = pt;
+                                }
+                            }
+                        } catch (Throwable t) { }
+                        try { result.getHardwareBuffer().close(); }
+                        catch (Throwable t) { }
+                    }
+                    public void onFailure(int errorCode) { }
+                });
+        } catch (Throwable t) { }
+    }
+
+    static int[] findCapsule(Bitmap bmp) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        if (w <= 0 || h <= 0) return null;
+        int x0 = w * 68 / 100, x1 = w - 4;
+        int y0 = h * 3 / 100, y1 = h * 18 / 100;
+        int step = Math.max(4, w / 360);
+        int gw = (x1 - x0) / step, gh = (y1 - y0) / step;
+        if (gw < 8 || gh < 4) return null;
+        boolean[][] dark = new boolean[gh][gw];
+        for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
+            int px = bmp.getPixel(x0 + gx * step, y0 + gy * step);
+            int r = (px >> 16) & 0xff, g = (px >> 8) & 0xff, b = px & 0xff;
+            int lum = (r * 3 + g * 6 + b) / 10;
+            dark[gy][gx] = lum < 95;
+        }
+        boolean[][] seen = new boolean[gh][gw];
+        int[] best = null; int bestArea = 0;
+        int[][] dirs = {{1,0},{-1,0},{0,1},{0,-1}};
+        for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
+            if (!dark[gy][gx] || seen[gy][gx]) continue;
+            java.util.ArrayDeque<int[]> q = new java.util.ArrayDeque<>();
+            q.add(new int[]{gx, gy}); seen[gy][gx] = true;
+            int area = 0, minX = gx, maxX = gx, minY = gy, maxY = gy;
+            while (!q.isEmpty()) {
+                int[] c = q.poll(); area++;
+                minX = Math.min(minX, c[0]); maxX = Math.max(maxX, c[0]);
+                minY = Math.min(minY, c[1]); maxY = Math.max(maxY, c[1]);
+                for (int[] d : dirs) {
+                    int nx = c[0] + d[0], ny = c[1] + d[1];
+                    if (nx >= 0 && nx < gw && ny >= 0 && ny < gh
+                            && dark[ny][nx] && !seen[ny][nx]) {
+                        seen[ny][nx] = true; q.add(new int[]{nx, ny});
+                    }
+                }
+            }
+            int bw = (maxX - minX + 1) * step, bh = (maxY - minY + 1) * step;
+            double density = (double) area
+                / ((maxX - minX + 1) * (maxY - minY + 1));
+            if (bw >= w * 6 / 100 && bw <= w * 28 / 100
+                    && bh >= h / 100 && bh <= h * 6 / 100
+                    && bw > bh * 2 && density > 0.55
+                    && area > bestArea) {
+                bestArea = area;
+                best = new int[]{
+                    (x0 + (minX + maxX + 1) * step / 2) * 100 / w,
+                    (y0 + (minY + maxY + 1) * step / 2) * 100 / h};
+            }
+        }
+        return best;
+    }
+
     private void verifyFallback(final String pkg, final long tapWindowMs,
             final String kind, final int count,
             final int xp, final int yp) {
