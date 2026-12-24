@@ -134,6 +134,11 @@ public class AdCleanService extends AccessibilityService {
     private long visualTryFgMs = -1;
     private int[] visualPoint = null; // {x%, y%}
     // v3.26 启动页节点树摘要落盘节流（同窗口最多每 1.5 秒一帧）
+    private boolean splashVisualPending = false;
+    private boolean splashAdEvidence = false;
+    private boolean splashHomeLike = false;
+    private boolean splashCornerAllowed = false;
+    private long splashFgAgeMs = -1;
     private String splashDumpSig = "";
     private long splashDumpMs = 0;
     // v3.26 网页弹窗叉误点黑名单：点过没关掉/跳进广告的坐标
@@ -1041,7 +1046,21 @@ public class AdCleanService extends AccessibilityService {
         } catch (Throwable ignored) { }
     }
 
+    private boolean earlySkipAllowed(AccessibilityNodeInfo n, Rect rootRect, long now) {
+        long fgAge = pkgAgeMs(now);
+        if (fgAge > 1500) return false;
+        Rect r = new Rect(); n.getBoundsInScreen(r);
+        return r.width() > 0 && r.width() <= 420 && r.height() > 0 && r.height() <= 220
+            && rootRect.width() > 0 && r.centerX() > rootRect.left + rootRect.width() * 3 / 5
+            && (r.centerY() < rootRect.top + rootRect.height() / 3
+                || r.centerY() > rootRect.top + rootRect.height() * 3 / 4);
+    }
+    private String currentScanPkg = "";
+    private long pkgAgeMs(long now) {
+        return currentScanPkg.equals(foregroundSincePkg) ? now - foregroundSinceMs : Long.MAX_VALUE;
+    }
     private void scan(AccessibilityNodeInfo root, String pkg, long now) {
+        currentScanPkg = pkg;
         // v3.28 窗口内容校验：root 包名/节点 id 分布对不上
         // 目标应用整窗不扫（事件包名是目标、活动窗口是桌面
         // 时旧版把桌面树当目标树扫，点全打在桌面上）
@@ -1182,7 +1201,7 @@ public class AdCleanService extends AccessibilityService {
                 // v3.18 0 延迟：启动页时段一找到跳过就点，
                 // 不等整页节点扫完（长页面旧版要多等一轮 BFS）；
                 // v3.21 每个候选都试，隐藏占位点不动不挡真按钮
-                if (freshEarly && n.isVisibleToUser()) {
+                if (freshEarly && n.isVisibleToUser() && earlySkipAllowed(n, rootRect, now)) {
                     triedEarlySkip = true;
                     if (clickNode(n, pkg, "跳过", now)) { markSplashDone(pkg); return; }
                     // 倒计时未到/暂不可点：短间隔重试等它可点
@@ -1227,10 +1246,12 @@ public class AdCleanService extends AccessibilityService {
                         && pr.height() > 0 && pr.height() <= 220)
                     promptNode = n;
             }
-            if (idOk && (isAdLabel(label) || isShakeAdLabel(label))) {
+            if (idOk && n.isVisibleToUser() && (isAdLabel(text) || isAdLabel(desc)
+                    || isShakeAdLabel(text) || isShakeAdLabel(desc))) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
-                if (r.width() > 0 && r.width() < 400 && r.height() > 0) adLabels.add(r);
+                if (r.width() > 0 && r.width() <= 640 && r.height() > 0
+                        && r.height() <= 220) adLabels.add(r);
             }
             if (n.isVisibleToUser() && (isAdMenuLabel(label) || isAdMenuLabel(desc)))
                 adMenuEvidence++;
@@ -1266,7 +1287,7 @@ public class AdCleanService extends AccessibilityService {
                     && !skipNodes.contains(n)) {
                 skipNodes.add(n);
                 if (skipNode == null) skipNode = n;
-                if (freshEarly && n.isVisibleToUser()) {
+                if (freshEarly && n.isVisibleToUser() && earlySkipAllowed(n, rootRect, now)) {
                     triedEarlySkip = true;
                     if (clickNode(n, pkg, "跳过", now)) { markSplashDone(pkg); return; }
                     // 倒计时未到/暂不可点：短间隔重试等它可点
@@ -1487,6 +1508,16 @@ public class AdCleanService extends AccessibilityService {
         long fgAgeMs = pkg.equals(foregroundSincePkg)
                 ? now - foregroundSinceMs : Long.MAX_VALUE;
         boolean freshSplash = freshWindow && fgAgeMs < 6000;
+        boolean homeLike = (scrollableCount > 0 && textCount > 30 && clickableCount > 40)
+                || (seen >= 250 && textCount > 30 && clickableCount > 40);
+        boolean visualPending = visualPoint == null && !splashLearnDone(pkg)
+                && splashLike && !adEvidence && fgAgeMs < 6000;
+        boolean cornerAllowed = fgAgeMs <= 1500 && !homeLike;
+        splashVisualPending = visualPending;
+        splashAdEvidence = !adLabels.isEmpty();
+        splashHomeLike = homeLike;
+        splashCornerAllowed = cornerAllowed;
+        splashFgAgeMs = fgAgeMs;
         // 热启动晚出现的启动页：切前台 30 秒内画像强也兜底，
         // 但无证据坐标盲点只限刚开启 6 秒内（见下方）
         boolean lateSplash = strongSplash && fgAgeMs < 30000;
@@ -1535,7 +1566,7 @@ public class AdCleanService extends AccessibilityService {
                 cornerEvidence = true; break;
             }
         }
-        boolean fallbackGate = fgTarget && !isBrowser(pkg) && !splashDone
+        boolean fallbackGate = fgTarget && !isBrowser(pkg) && !splashDone && !homeLike
                 && (freshSplash || lateSplash)
                 && splashLike
                 && ((adEvidence || cornerEvidence)
@@ -1547,7 +1578,10 @@ public class AdCleanService extends AccessibilityService {
             lastSplashEvidence = "adEvidence=" + (adEvidence ? 1 : 0)
                     + " splashLike=" + (splashLike ? 1 : 0)
                     + " strongSplash=" + (strongSplash ? 1 : 0)
-                    + " fgAgeMs=" + fgAgeMs + " windowId=" + root.getWindowId();
+                    + " fgAgeMs=" + fgAgeMs + " homeLike=" + (homeLike ? 1 : 0)
+                    + " cornerAllowed=" + (cornerAllowed ? 1 : 0)
+                    + " visualPending=" + (visualPending ? 1 : 0)
+                    + " windowId=" + root.getWindowId();
             writeSplashScan(pkg, scanRootPkg, seen, adLabels.size(),
                     skipNodes.size(), cornerNodes.size(), fallbackGate,
                     visualPoint != null ? "found"
@@ -1641,7 +1675,7 @@ public class AdCleanService extends AccessibilityService {
                 // v3.25 右上角小节点兜底改手势点中心+窗口验证
                 // 记记录（旧 clickNode 验证认跳过文字消失，
                 // 无文字节点永远「消失」会记假成功）
-                if (cornerBest != null && splashFallbackCount < 2) {
+                if (cornerBest != null && cornerAllowed && splashFallbackCount < 2) {
                     Rect cr = new Rect();
                     cornerBest.getBoundsInScreen(cr);
                     if (tapAt(cr.centerX(), cr.centerY(), 70)) {
@@ -1959,6 +1993,10 @@ public class AdCleanService extends AccessibilityService {
 
     private boolean clickNode(AccessibilityNodeInfo n, String pkg,
                               String what, long now) {
+        if ("跳过".equals(what) && splashVisualPending && !splashAdEvidence)
+            return false;
+        if ("跳过".equals(what) && splashHomeLike && !splashAdEvidence
+                && splashFgAgeMs > 1500) return false;
         // 限速：同一按钮 2.5 秒内不重复点；每分钟最多 20 次
         Rect r = new Rect();
         n.getBoundsInScreen(r);
@@ -1988,7 +2026,11 @@ public class AdCleanService extends AccessibilityService {
                     + r.right + "," + r.bottom
                     + " id=" + (_id == null ? "-" : _id)
                     + " text=" + (_t.isEmpty() ? "-" : _t)
-                    + " winBefore=" + lastWindowMs;
+                    + " winBefore=" + lastWindowMs
+                    + " fgAgeMs=" + splashFgAgeMs
+                    + " homeLike=" + (splashHomeLike ? 1 : 0)
+                    + " cornerAllowed=" + (splashCornerAllowed ? 1 : 0)
+                    + " visualPending=" + (splashVisualPending ? 1 : 0);
         } catch (Throwable ignored) { }
         if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs()) return false;
         if (now - minuteStartMs > 60000) {
@@ -2997,7 +3039,9 @@ public class AdCleanService extends AccessibilityService {
                 || t.equals("商业推广") || t.equals("赞助广告")
                 || t.equals("赞助") || t.equals("赞助内容")
                 || t.equalsIgnoreCase("ad") || t.equalsIgnoreCase("sponsored")
-                || t.equalsIgnoreCase("promoted");
+                || t.equalsIgnoreCase("promoted")
+                || (t.length() <= 12 && (t.startsWith("广告") || t.endsWith("广告")
+                    || t.startsWith("推广") || t.endsWith("推广")));
     }
 
     // v3.48 广告菜单证据：关广告菜单特有行，正常内容菜单没有

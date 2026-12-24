@@ -28,7 +28,7 @@ try{ var _t = localStorage.getItem("ml-theme");
     _r.setProperty("--user-btn-text", _bl > 150 ? "#1a1025" : "#ffffff"); }
   var _s = localStorage.getItem("ml-style");
   document.documentElement.dataset.style =
-    ["jade","material","miuix","aurora","glass","terminal","newspaper","hud","amp","bento"].indexOf(_s) >= 0 ? _s : "bento";
+    ["jade","material","titan","miuix","aurora","glass","terminal","newspaper","hud","amp","bento"].indexOf(_s) >= 0 ? _s : "bento";
 }catch(e){ document.documentElement.dataset.style = "bento"; }
 </script>
 <style>
@@ -994,7 +994,7 @@ html[data-page-hidden="1"][data-style="material"] .card::after,
    菜单被卡片 overflow 裁掉（界面风格菜单只露最后几项）。 */
 #page-settings .card:has(.pickmenu.open),#page-home .card:has(.pickmenu.open){
   overflow:visible;position:relative;z-index:65}
-#logView{content-visibility:auto;contain-intrinsic-size:auto 260px}
+#logView{content-visibility:visible}
 /* v3.17 速度选项圆润胶囊：容器与按键同圆角、跟随各风格配色变量，不突兀 */
 .seg{display:flex;gap:4px;margin-top:8px;padding:4px;border-radius:99px;background:var(--soft);border:1px solid var(--line)}
 .seg button{flex:1;min-width:64px;padding:9px 6px;border-radius:99px;background:transparent;color:var(--muted);font-weight:700;transition:none}
@@ -1102,6 +1102,85 @@ html[data-page-hidden="1"][data-style="material"] button::before,html[data-page-
 .palette{contain:layout style}
 .swatch{box-shadow:inset 0 2px 4px rgba(255,255,255,.55)}
 html.is-scrolling *,html.is-scrolling *::before,html.is-scrolling *::after{animation-play-state:paused!important}
+
+/* v3.52 新增独立主题：钛银幻彩。熔融银液(material)不改。 */
+:root[data-style="titan"]{--press1:#46566b;--press2:#26303c;--bg:#8b97a7;--orb:#d3dae3;--card:rgba(238,242,246,.94);--card2:#c3ccd7;--soft:#aeb9c8;--text:#1f2937;--muted:#3f4c5e;--line:rgba(70,86,107,.5);--pink:#46566b;--pink2:#7c8da3;--pink-soft:rgba(124,141,163,.2);--shadow:0 18px 36px rgba(35,42,54,.28);--radius:24px}
+:root[data-style="titan"] .hero,:root[data-style="titan"] .card,:root[data-style="titan"] .choice,:root[data-style="titan"] .metric,:root[data-style="titan"] .netopt,:root[data-style="titan"] .radio-card,:root[data-style="titan"] details.adv{position:relative;overflow:hidden;isolation:isolate}
+:root[data-style="titan"] .hero>*, :root[data-style="titan"] .card>*, :root[data-style="titan"] .choice>*, :root[data-style="titan"] .metric>*, :root[data-style="titan"] .netopt>*, :root[data-style="titan"] .radio-card>*, :root[data-style="titan"] details.adv>*{position:relative;z-index:1}
+:root[data-style="titan"] .hero::before,:root[data-style="titan"] .card::before,:root[data-style="titan"] .choice::before,:root[data-style="titan"] .hero::after,:root[data-style="titan"] .card::after,:root[data-style="titan"] .choice::after{content:"";position:absolute;pointer-events:none;z-index:0;border-radius:50%;will-change:transform}
+:root[data-style="titan"] nav,:root[data-style="titan"] .seg,:root[data-style="titan"] .live{border:1px solid rgba(255,255,255,.8)}
+:root[data-style="titan"] .choice.active,:root[data-style="titan"] .netopt.active{border-color:#46566b;box-shadow:inset 0 0 0 1.5px rgba(70,86,107,.6),inset 0 3px 0 #fff,0 14px 28px -16px rgba(35,42,54,.6)}
+html.is-scrolling[data-style="titan"] .hero::before,html.is-scrolling[data-style="titan"] .hero::after,html.is-scrolling[data-style="titan"] .card::before,html.is-scrolling[data-style="titan"] .card::after,html[data-page-hidden="1"][data-style="titan"] .hero::before,html[data-page-hidden="1"][data-style="titan"] .hero::after,html[data-page-hidden="1"][data-style="titan"] .card::before,html[data-page-hidden="1"][data-style="titan"] .card::after,:root[data-style="titan"] .anim-off::before,:root[data-style="titan"] .anim-off::after{animation-play-state:paused!important}
+@media (prefers-reduced-motion:reduce){:root[data-style="titan"] .hero::before,:root[data-style="titan"] .hero::after,:root[data-style="titan"] .card::before,:root[data-style="titan"] .card::after,:root[data-style="titan"] .choice::before,:root[data-style="titan"] .choice::after{animation:none!important}}
+/* v3.52 Young定版：整体金属质感再重；整卡多色彩铺满加浓、金色再少、
+   右下无金色角；小卡片(.metric/.choice)流动不变+12色；按键低流动
+   128色均匀铺开不集中一点。只动transform/background-position，
+   滚动/隐藏/离屏暂停，不加重卡顿。 */
+:root[data-style="titan"]{--text:#1f2937;--muted:#3f4c5e}
+:root[data-style="titan"] body{background:linear-gradient(145deg,#d3dae3,#8b97a7 26%,#394454 58%,#a3aeba 84%,#eef2f6)}
+:root[data-style="titan"] .hero,:root[data-style="titan"] .card,:root[data-style="titan"] .choice{background:linear-gradient(145deg,#eef2f6,#a3aeba 24%,#465364 56%,#c3ccd7 84%,#f7f9fb);border:1px solid #fff;box-shadow:inset 0 3px 0 #fff,inset 0 -34px 42px -26px rgba(18,26,38,.92),inset 22px 0 32px -24px rgba(255,255,255,.86),inset -22px 0 32px -24px rgba(18,26,38,.72),0 24px 40px -24px rgba(35,42,54,.74)}
+:root[data-style="titan"] .hero::before,:root[data-style="titan"] .card::before{background:radial-gradient(50% 60% at 52% 56%,rgba(182,138,74,.24),transparent 72%),radial-gradient(54% 64% at 30% 90%,rgba(166,108,96,.46),transparent 72%),radial-gradient(52% 62% at 92% 30%,rgba(96,112,156,.48),transparent 72%),linear-gradient(115deg,transparent 38%,rgba(255,255,255,.58) 50%,transparent 62%);animation-duration:11s}
+:root[data-style="titan"] .hero::after,:root[data-style="titan"] .card::after{background:radial-gradient(56% 66% at 80% 84%,rgba(84,92,128,.52),transparent 72%),radial-gradient(50% 60% at 40% 102%,rgba(126,104,144,.46),transparent 72%),radial-gradient(48% 58% at 100% 48%,rgba(104,140,130,.38),transparent 72%);animation-duration:14s}
+:root[data-style="titan"] .metric,:root[data-style="titan"] .choice{background:linear-gradient(145deg,#d3dae3,#8b97a7 30%,#394454 62%,#b6c0cd 86%,#eef2f6)}
+:root[data-style="titan"] .metric{position:relative;overflow:hidden;isolation:isolate}
+:root[data-style="titan"] .metric>*{position:relative;z-index:1}
+:root[data-style="titan"] .metric::before,:root[data-style="titan"] .choice::before{content:"";position:absolute;inset:-55% -28%;border-radius:50%;pointer-events:none;z-index:0;will-change:transform;background:radial-gradient(58% 68% at 66% 64%,rgba(182,138,74,.42),transparent 72%),radial-gradient(54% 64% at 26% 92%,rgba(166,108,96,.44),transparent 72%),radial-gradient(52% 62% at 94% 28%,rgba(96,112,156,.46),transparent 72%),radial-gradient(48% 58% at 16% 16%,rgba(104,140,130,.38),transparent 70%),radial-gradient(44% 54% at 50% 40%,rgba(126,104,144,.38),transparent 70%),radial-gradient(42% 52% at 82% 82%,rgba(108,132,116,.36),transparent 70%),radial-gradient(40% 50% at 10% 70%,rgba(150,118,132,.36),transparent 70%),radial-gradient(38% 48% at 62% 14%,rgba(116,138,158,.38),transparent 70%),radial-gradient(36% 46% at 36% 62%,rgba(172,150,104,.32),transparent 70%),radial-gradient(34% 44% at 90% 56%,rgba(132,112,150,.34),transparent 70%),radial-gradient(32% 42% at 22% 40%,rgba(112,146,142,.32),transparent 70%),radial-gradient(30% 40% at 56% 86%,rgba(158,128,112,.32),transparent 70%),linear-gradient(115deg,transparent 38%,rgba(255,255,255,.62) 50%,transparent 62%);animation:mlMeltCardA 7s ease-in-out infinite alternate}
+:root[data-style="titan"] .actions button,:root[data-style="titan"] .btns button,:root[data-style="titan"] .pickbtn{background:linear-gradient(100deg,#394454,#d3dae3,#9a8a72,#a67c74,#7f86a8,#6f8f88,#8b7fa3,#a08a68,#74849c,#2c3644,#eef2f6);background-size:220% 100%;color:#fff;text-shadow:0 1px 8px rgba(18,26,38,.55);border:1px solid #fff;box-shadow:inset 0 3px 0 #fff,inset 0 -16px 22px -14px rgba(18,26,38,.9),0 16px 26px -14px rgba(35,42,54,.78);animation:mlBtn128 24s ease-in-out infinite alternate}
+@keyframes mlBtn128{to{background-position:100% 0}}
+html.is-scrolling[data-style="titan"] .metric::before,html[data-page-hidden="1"][data-style="titan"] .metric::before,html.is-scrolling[data-style="titan"] .actions button,html[data-page-hidden="1"][data-style="titan"] .actions button,html.is-scrolling[data-style="titan"] .btns button,html[data-page-hidden="1"][data-style="titan"] .btns button{animation-play-state:paused!important}
+@media (prefers-reduced-motion:reduce){:root[data-style="titan"] .metric::before,:root[data-style="titan"] .actions button,:root[data-style="titan"] .btns button{animation:none!important}}
+
+/* v3.52 钛银幻彩独立主题（熔融银液保留 v3.51 原样）：整卡灰银底，
+   鎏金/玫瑰/钛蓝紫/青灰铺满整卡、浓度加两档，低调奢华不鲜艳；
+   11/14秒流动拉伸+极慢色相微调，颜色随色团融合不断变换；
+   右下角不放金色角。背景/卡片/按钮/导航同材质，按钮静态防卡。 */
+:root[data-style="titan"] body{background:linear-gradient(158deg,#d9dee7 0%,#aeb9c8 34%,#8f9db0 58%,#a7b2c2 82%,#ccd3de 100%)}
+:root[data-style="titan"] .hero,:root[data-style="titan"] .card,
+:root[data-style="titan"] .choice,:root[data-style="titan"] .metric,
+:root[data-style="titan"] .netopt,:root[data-style="titan"] .radio-card,
+:root[data-style="titan"] details.adv,:root[data-style="titan"] .pickmenu,
+:root[data-style="titan"] .console,:root[data-style="titan"] #issueDialog>div,
+:root[data-style="titan"] #deepConfirmDialog>div,
+:root[data-style="titan"] #a11yConfirmDialog>div,
+:root[data-style="titan"] #wallDialog>div{
+  background:linear-gradient(160deg,#eef1f5 0%,#c3ccd8 28%,#98a6b8 58%,#b4bfce 84%,#dde3eb 100%);
+  color:#1f2937}
+:root[data-style="titan"] .hero::before,:root[data-style="titan"] .card::before,
+:root[data-style="titan"] .choice::before,:root[data-style="titan"] .metric::before,
+:root[data-style="titan"] .netopt::before,:root[data-style="titan"] .radio-card::before,
+:root[data-style="titan"] details.adv::before{inset:-38% -20%;
+  background:radial-gradient(46% 56% at 24% 28%,rgba(214,178,106,.50),transparent 72%),
+    radial-gradient(56% 66% at 76% 24%,rgba(154,164,214,.72),transparent 74%),
+    radial-gradient(54% 64% at 48% 58%,rgba(205,164,166,.68),transparent 74%),
+    radial-gradient(52% 62% at 18% 82%,rgba(126,151,166,.66),transparent 74%);
+  animation:mlMeltCardA 11s ease-in-out infinite alternate}
+:root[data-style="titan"] .hero::after,:root[data-style="titan"] .card::after,
+:root[data-style="titan"] .choice::after,:root[data-style="titan"] .metric::after,
+:root[data-style="titan"] .netopt::after,:root[data-style="titan"] .radio-card::after,
+:root[data-style="titan"] details.adv::after{inset:-42% -24%;
+  background:radial-gradient(56% 66% at 72% 70%,rgba(112,130,154,.74),transparent 74%),
+    radial-gradient(54% 64% at 26% 42%,rgba(190,150,190,.66),transparent 74%),
+    radial-gradient(42% 52% at 58% 18%,rgba(226,205,160,.40),transparent 72%),
+    radial-gradient(50% 60% at 84% 86%,rgba(132,150,168,.64),transparent 74%);
+  animation:mlMeltCardB 14s ease-in-out infinite alternate}
+@keyframes mlMeltCardA{0%{transform:translate(-8%,-6%) rotate(-4deg) scale(1,1);filter:hue-rotate(-7deg)}
+  45%{transform:translate(13%,11%) rotate(5deg) scale(1.18,.84);filter:hue-rotate(5deg)}
+  100%{transform:translate(20%,3%) rotate(-3deg) scale(.90,1.17);filter:hue-rotate(10deg)}}
+@keyframes mlMeltCardB{0%{transform:translate(9%,7%) rotate(4deg) scale(1.06,.94);filter:hue-rotate(8deg)}
+  50%{transform:translate(-14%,-12%) rotate(-6deg) scale(.86,1.17);filter:hue-rotate(-5deg)}
+  100%{transform:translate(-20%,-3%) rotate(3deg) scale(1.17,.86);filter:hue-rotate(-10deg)}}
+:root[data-style="titan"] .hero:after{animation:mlMeltCardB 14s ease-in-out infinite alternate}
+:root[data-style="titan"] .choices .choice:before{animation:mlMeltCardA 11s ease-in-out infinite alternate}
+:root[data-style="titan"] button:not(.choice):not(.netopt):not(.swatch):not(.pickopt):not(.link),
+:root[data-style="titan"] nav,:root[data-style="titan"] .seg,
+:root[data-style="titan"] .live{
+  background:radial-gradient(70% 110% at 18% 20%,rgba(214,178,106,.36),transparent 68%),
+    radial-gradient(90% 130% at 82% 18%,rgba(154,164,214,.54),transparent 68%),
+    radial-gradient(90% 130% at 48% 88%,rgba(205,164,166,.48),transparent 70%),
+    linear-gradient(160deg,#eef1f5 0%,#c3ccd8 42%,#a7b2c2 74%,#dde3eb 100%);
+  color:#1f2937}
+:root[data-style="titan"][data-theme="dark"] .hero,:root[data-style="titan"][data-theme="dark"] .card,
+:root[data-style="titan"][data-theme="dark"] .choice{color:#f4f7fa}
 </style>
 </head>
 <body>
@@ -1360,6 +1439,7 @@ html.is-scrolling *,html.is-scrolling *::before,html.is-scrolling *::after{anima
             <button type="button" class="pickopt" data-style-opt="glass" role="radio" aria-checked="false"><span><b>透明反光玻璃</b><small>图标同款光泽，克制保字（推荐）</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="jade" role="radio" aria-checked="false"><span><b>白玉嫩粉</b><small>白玉底、嫩粉强调、柔和阴影</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="material" role="radio" aria-checked="false"><span><b>熔融银液</b><small>浅银金属缓慢涌动变形，不晃眼</small></span><span class="tick">✓</span></button>
+            <button type="button" class="pickopt" data-style-opt="titan" role="radio" aria-checked="false"><span><b>钛银幻彩</b><small>重金属多色流动，小卡12色、按键128色</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="miuix" role="radio" aria-checked="false"><span><b>Miuix</b><small>大圆角、柔和阴影、简洁层级</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="aurora" role="radio" aria-checked="false"><span><b>极光渐变</b><small>紫粉青渐变、辉光，最华丽</small></span><span class="tick">✓</span></button>
             <button type="button" class="pickopt" data-style-opt="terminal" role="radio" aria-checked="false"><span><b>终端台账</b><small>竖排导航、等宽台账、极客绿</small></span><span class="tick">✓</span></button>
@@ -1668,7 +1748,7 @@ const CTL = "/data/adb/modules/young_hosts/ctl.sh";
 const $ = s => document.querySelector(s);
 /* v3.51 性能：点击先画反馈/选中态，重活与进桥延后到下一帧。
    真机桥 exec 可能同步占主线程，同帧进桥会让按钮/风格像没反应。 */
-let lastGestureAt = 0;
+let lastGestureAt = 0, lastScrollAt = 0;
 function afterPaint(fn){
   let done=false; const run=()=>{if(done)return;done=true;fn();};
   if(window.requestAnimationFrame) requestAnimationFrame(()=>setTimeout(run,0));
@@ -1681,7 +1761,8 @@ function idleLater(fn){
 window.__afterPaint = afterPaint;
 const hasBridge = () =>
   (typeof ksu !== "undefined" && !!ksu.exec) ||
-  (typeof apatch !== "undefined" && !!apatch.exec);
+  (typeof apatch !== "undefined" && !!apatch.exec) ||
+  (typeof APatch !== "undefined" && !!APatch.exec);
 let state = {scope:"global", profile:"light"};
 let apps = [], appsLoaded = false, appRenderLimit = 100, busy = false, lastCheckDomain = "";
 let appsListMode = "scope"; /* scope=放行/拦截 deep=深度 a11y=自动跳过 */
@@ -1726,17 +1807,11 @@ function goPage(name){
      真机表现为点导航迟迟不变色。 */
   const load = () => {
     if (name === "apps" && typeof loadApps === "function") loadApps();
-    if (name === "settings" && typeof loadSettings === "function") loadSettings();
+    if (name === "settings" && typeof loadSettings === "function")
+      idleLater(() => { if (currentPage === "settings") loadSettings(); });
     if (name === "settings" && typeof refreshSkipRulesState === "function")
-      setTimeout(() => { if (currentPage === "settings") refreshSkipRulesState(); }, 250);
-    if (name === "settings" && typeof loadDiag === "function"){
-      window.__diagLoaded = true;
-      /* 先画设置页，诊断延后自动刷新，不挡切页；60秒内不重复跑十余个 diag-part */
-      const diagLater = () => { if (currentPage !== "settings") return;
-        if (document.documentElement.classList.contains("is-scrolling")){ setTimeout(diagLater, 600); return; }
-        loadDiag(false); };
-      setTimeout(diagLater, 900);
-    }
+      idleLater(() => { if (currentPage === "settings") refreshSkipRulesState(); });
+    /* v3.52 诊断不再进设置页自动跑十余次 ctl；点诊断/复制/上传时按需跑。 */
     if (name === "custom" && typeof loadCustom === "function") loadCustom();
   };
   let loadDone = false;
@@ -1766,7 +1841,7 @@ document.querySelectorAll("nav button").forEach(b => {
 let scrollPauseTimer=null, scrollPauseQueued=false;
 window.addEventListener("scroll",()=>{
   if(scrollPauseQueued) return; scrollPauseQueued=true;
-  requestAnimationFrame(()=>{scrollPauseQueued=false;
+  requestAnimationFrame(()=>{scrollPauseQueued=false; lastScrollAt=Date.now();
     document.documentElement.classList.add("is-scrolling");
     clearTimeout(scrollPauseTimer);
     scrollPauseTimer=setTimeout(()=>document.documentElement.classList.remove("is-scrolling"),140);});
@@ -1817,19 +1892,65 @@ function setBtnBusy(btn, on){
   if (on){ btn.dataset.wasDisabled = btn.disabled ? "1" : ""; btn.disabled = true; }
   else btn.disabled = btn.dataset.wasDisabled === "1";
 }
-async function exec(cmd){
-  if (typeof ksu !== "undefined" && ksu.exec){
-    const r = await ksu.exec(cmd);
-    if (typeof r === "string") return {code:0, stdout:r, stderr:""};
-    return {code:Number(r.errno != null ? r.errno : (r.code != null ? r.code : 0)), stdout:String(r.stdout||""), stderr:String(r.stderr||"")};
-  }
-  if (typeof apatch !== "undefined" && apatch.exec){
-    const r = await apatch.exec(cmd);
+/* v3.52 根因修复：ksu.exec(cmd) 单参是同步重载，命令跑多久
+   WebView 主线程就堵多久（status 全量约 1 秒，点击只能排队）。
+   官方异步重载 exec(cmd, optionsJson, callbackName)，回调
+   (errno, stdout, stderr)；APatch 同签名。回调名唯一、完成/超时/
+   异常/重复回调都清理，绝不回退单参同步调用。 */
+let execSeq = 0;
+function normalizeExecResult(args){
+  if (args.length >= 2)
+    return {code:Number(args[0] || 0), stdout:String(args[1] || ""),
+            stderr:String(args[2] || "")};
+  const r = args[0];
+  if (typeof r === "string") return {code:0, stdout:r, stderr:""};
+  if (r && typeof r === "object")
     return {code:Number(r.errno != null ? r.errno : (r.code != null ? r.code : 0)),
-            stdout:String((r && r.stdout) || r || ""), stderr:String((r && r.stderr)||"")};
-  }
+            stdout:String(r.stdout || ""), stderr:String(r.stderr || "")};
+  return {code:0, stdout:String(r || ""), stderr:""};
+}
+function execBridge(bridge, cmd, timeoutMs){
+  return new Promise((resolve, reject) => {
+    const name = "__mlExecCb" + (++execSeq) + "_" + Date.now().toString(36);
+    let settled = false, timer = null;
+    const cleanup = () => { clearTimeout(timer); try { delete window[name]; } catch(e){ window[name] = undefined; } };
+    const finish = (fn, val) => { if (settled) return; settled = true; cleanup(); fn(val); };
+    window[name] = (...args) => finish(resolve, normalizeExecResult(args));
+    if (timeoutMs > 0) timer = setTimeout(() =>
+      finish(reject, new Error("ctl 执行超时（" + Math.round(timeoutMs/1000) +
+        "秒，后台可能仍在执行，请稍后刷新状态确认）")), timeoutMs);
+    try {
+      const ret = bridge.exec(cmd, JSON.stringify({}), name);
+      /* 个别桥把结果直接返回/Promise 返回：同样只认第一次，回调随后到会被忽略。 */
+      if (ret && typeof ret.then === "function")
+        ret.then(r => finish(resolve, normalizeExecResult([r])),
+                 e => finish(reject, e instanceof Error ? e : new Error(String(e))));
+      else if (ret !== undefined && ret !== null && ret !== "")
+        finish(resolve, normalizeExecResult([ret]));
+    } catch(e){ finish(reject, e instanceof Error ? e : new Error(String(e))); }
+  });
+}
+async function exec(cmd, timeoutMs){
+  if (typeof ksu !== "undefined" && ksu.exec) return execBridge(ksu, cmd, timeoutMs);
+  if (typeof apatch !== "undefined" && apatch.exec) return execBridge(apatch, cmd, timeoutMs);
+  if (typeof APatch !== "undefined" && APatch.exec) return execBridge(APatch, cmd, timeoutMs);
   throw new Error("preview");
 }
+window.__execBridge = execBridge;
+/* 后台任务让路：刚点击/滚动或有用户操作在途时先等，超时上限后
+   仍走异步桥，不会堵主线程。用户主动命令不走这里。 */
+async function waitForUiIdle(maxMs){
+  const start = Date.now();
+  while (Date.now() - start < (maxMs || 5000)){
+    const busyUi = Date.now() - lastGestureAt < 1200 ||
+      Date.now() - lastScrollAt < 800 ||
+      document.documentElement.classList.contains("is-scrolling") ||
+      (typeof pending !== "undefined" && pending.size > 0);
+    if (!busyUi) return;
+    await new Promise(res => setTimeout(res, 100));
+  }
+}
+window.__waitForUiIdle = waitForUiIdle;
 /* 按命令超时（P1-5）：同步后端预算锁等+下载约 300s，启动约 45s，
    普通命令 30s。旧版固定 30s 会在网络差时假失败、后端还在跑。 */
 function ctlTimeoutMs(args){
@@ -1841,16 +1962,14 @@ function ctlTimeoutMs(args){
   return 30000;
 }
 window.__ctlTimeoutMs = ctlTimeoutMs;
-async function ctl(args){
-  if (Date.now() - lastGestureAt < 120){
+async function ctl(args, opts){
+  if (opts && opts.background) await waitForUiIdle(5000);
+  else if (Date.now() - lastGestureAt < 120){
     lastGestureAt = 0;
     await new Promise(res => afterPaint(res));
   }
   const timeoutMs = ctlTimeoutMs(args);
-  const r = await Promise.race([exec("sh " + CTL + " " + args),
-    new Promise((_, rej) => setTimeout(() =>
-      rej(new Error("ctl 执行超时（" + Math.round(timeoutMs/1000) +
-        "秒，后台可能仍在执行，请稍后刷新状态确认）")), timeoutMs))]);
+  const r = await exec("sh " + CTL + " " + args, timeoutMs);
   const line = r.stdout.trim().split("\n").filter(Boolean).pop() || "";
   if (!line) throw new Error("ctl 无输出（退出码 " + r.code + "）" +
     (r.stderr ? "：" + r.stderr.trim().slice(0,120) : ""));
@@ -1923,7 +2042,15 @@ function bridgePackagesInfo(names){
   }
   return null;
 }
+let apiAppsCache = null;
 function apiApps(){
+  if (apiAppsCache) return apiAppsCache;
+  try {
+    const cached = JSON.parse(localStorage.getItem("ml-api-apps") || "null");
+    if (cached && Date.now() - cached.at < 86400000 && cached.apps?.length){
+      apiAppsCache = cached.apps; return apiAppsCache;
+    }
+  } catch(e){}
   /* 返回 [{pkg,label,system,uid}] 或 null（API 不可用/为空） */
   apiDiag.error = "";
   try {
@@ -1945,12 +2072,15 @@ function apiApps(){
     const sample = byPkg.get("com.android.settings");
     apiDiag.labelSample = sample ? String(sample.appLabel || "") : "";
     if (!byPkg.size) return null;
-    return names.map(n => {
+    apiAppsCache = names.map(n => {
       const inf = byPkg.get(n);
       return {pkg:n, label:inf ? String(inf.appLabel || "") : "",
         system: inf ? inf.isSystem === true : false,
         uid:inf ? inf.uid : 0, icon:"ksu"};
     });
+    try { localStorage.setItem("ml-api-apps",
+      JSON.stringify({at:Date.now(), apps:apiAppsCache})); } catch(e){}
+    return apiAppsCache;
   } catch(e){
     apiDiag.error = String(e && e.message || e);
     return null;
@@ -2048,20 +2178,22 @@ const PENDING_FIELDS = {toggle:["running","ready"], profile:["profile"],
   "set-mp-ad":["mp_ad","tencent_ad","wechat_ad"],
   "set-deep":["deep_mode"], "set-a11y":["a11y_clean"], "set-a11y-speed":["a11y_speed"], "set-log":["log"],
   "set-response":["response"]};
+let lastFullStatusAt = 0;
 function scheduleRefresh(){
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => refresh(), 250);
+  /* 操作后校准走空闲+快段；全量只在低频/手动时跑，不跟点击抢。 */
+  refreshTimer = setTimeout(() => idleLater(() => refresh(false, true)), 250);
 }
-async function refresh(force){
+async function refresh(force, fastOnly){
   if (refreshInFlight){
-    if (force){ await refreshInFlight; return refresh(); }
+    if (force){ await refreshInFlight; return refresh(true, fastOnly); }
     /* 在途刷新若已晚于上次操作完成启动，结果足够新，
        不再排第二次 status ctl 跟点击抢桥。 */
     if (refreshStartedAt < lastMutationDoneAt) refreshDirty = true;
     return refreshInFlight;
   }
   refreshStartedAt = Date.now();
-  refreshInFlight = refreshInner().finally(() => {
+  refreshInFlight = refreshInner(!!force, !!fastOnly).finally(() => {
     refreshInFlight = null;
     if (refreshDirty){ refreshDirty = false; scheduleRefresh(); }
   });
@@ -2092,6 +2224,7 @@ function applyFreshStatus(fresh, phase){
   const merged = Object.assign({}, state, fresh, {__updating:phase !== "full", __cached:false});
   state = merged;
   if (fresh.ui_style && !uiCtlPending.has("style") &&
+      Date.now() - (window.__styleUserAt || 0) > 5000 &&
       typeof applyStyle === "function" &&
       document.documentElement.dataset.style !== fresh.ui_style){
     applyStyle(fresh.ui_style, false);
@@ -2118,11 +2251,11 @@ if (window.requestIdleCallback) requestIdleCallback(() => {
   renderStatus("");
   if (phase === "full") saveCachedStatus(fresh);
 }
-async function ctlStatusWithRetry(cmd, timeoutMs){
+async function ctlStatusWithRetry(cmd, timeoutMs, background){
   let lastErr = null;
   for (let i = 0; i < 3; i++){
     try {
-      return await Promise.race([ctl(cmd),
+      return await Promise.race([ctl(cmd, {background:!!background}),
         new Promise((_, rej) => setTimeout(() => rej(new Error("状态读取超时")), timeoutMs))]);
     } catch(e){
       lastErr = e;
@@ -2131,7 +2264,7 @@ async function ctlStatusWithRetry(cmd, timeoutMs){
   }
   throw lastErr;
 }
-async function refreshInner(){
+async function refreshInner(force, fastOnly){
   previewMode = !hasBridge();
   let error = "";
   if (previewMode){
@@ -2142,10 +2275,20 @@ async function refreshInner(){
   if (!state.version) loadCachedStatus();
   else { state.__updating = true; renderStatus(""); }
   try {
-    const fast = await ctlStatusWithRetry("status-fast", 8000);
+    const fast = await ctlStatusWithRetry("status-fast", 8000, !force);
     applyFreshStatus(fast, "fast");
-    const full = await ctlStatusWithRetry("status", 15000);
-    applyFreshStatus(full, "full");
+    /* v3.52：12秒轮询只跑快段；全量首次/手动/操作后按需，
+       或距上次全量超过5分钟且空闲时低频校准。 */
+    const needFull = !fastOnly && (force || !lastFullStatusAt ||
+      Date.now() - lastFullStatusAt > 300000);
+    if (needFull){
+      if (!force) await waitForUiIdle(5000);
+      const full = await ctlStatusWithRetry("status", 15000, !force);
+      lastFullStatusAt = Date.now();
+      applyFreshStatus(full, "full");
+    } else {
+      state.__updating = false; renderStatus("");
+    }
   } catch(e){
     if (pending.size || state.version){
       log("读取状态失败（保留上次真实状态）： " + (e && e.message || e));
@@ -2719,8 +2862,10 @@ async function loadSettingsInner(){
     updateSaveButtons();
     return;
   }
+  const _settingsBoth = await Promise.allSettled([ctl("get-custom"), ctl("get-sources")]);
   try {
-    const _gc = await ctl("get-custom");
+    if (_settingsBoth[0].status !== "fulfilled") throw _settingsBoth[0].reason;
+    const _gc = _settingsBoth[0].value;
     const customVal = unb64(_gc.custom || "");
     if (_gc.rev) customRev = _gc.rev;
     let _draft = ""; try { _draft = localStorage.getItem("ml-custom-draft") || ""; } catch(e){}
@@ -2739,7 +2884,8 @@ async function loadSettingsInner(){
     log("自定义规则读取失败，已锁定保存");
   }
   try {
-    const sourcesVal = unb64((await ctl("get-sources")).sources || "");
+    if (_settingsBoth[1].status !== "fulfilled") throw _settingsBoth[1].reason;
+    const sourcesVal = unb64(_settingsBoth[1].value.sources || "");
     if (!editorDirty.sources) $("#sourcesText").value = sourcesVal;
     settingsLoaded.sources = true;
     $("#sourcesErr").style.display = "none";
@@ -2969,9 +3115,9 @@ $("#btnTheme").onclick = () => {
 };
 themeLabel();
 
-/* 界面风格十套（旧五套不变 + v3.2 五骨架）：点击瞬间切换，双持久化 */
-const UI_STYLES = ["jade","material","miuix","aurora","glass","terminal","newspaper","hud","amp","bento"];
-const STYLE_LABELS = {glass:"透明反光玻璃", jade:"白玉嫩粉", material:"熔融银液",
+/* 界面风格十一套（旧五套不变 + v3.2 五骨架）：点击瞬间切换，双持久化 */
+const UI_STYLES = ["jade","material","titan","titan","miuix","aurora","glass","terminal","newspaper","hud","amp","bento"];
+const STYLE_LABELS = {glass:"透明反光玻璃", jade:"白玉嫩粉", material:"熔融银液", titan:"钛银幻彩",
   miuix:"Miuix", aurora:"极光渐变", terminal:"终端台账", newspaper:"报纸头版",
   hud:"机甲 HUD", amp:"拟物音响", bento:"泡泡便当"};
 function applyStyle(name, persist){
@@ -2986,8 +3132,9 @@ function applyStyle(name, persist){
   });
   const sl = $("#styleLabel"); if (sl) sl.textContent = STYLE_LABELS[name];
   if (persist){
-    afterPaint(()=>{ try { localStorage.setItem("ml-style", name); } catch(e){}
-      uiCtl("style", "set-ui-style " + name); });
+    window.__styleUserAt = Date.now();
+    try { localStorage.setItem("ml-style", name); } catch(e){}
+    afterPaint(()=>{ uiCtl("style", "set-ui-style " + name); });
   }
 }
 function closeMenus(except){
@@ -4145,10 +4292,10 @@ async function loadCustomInner(force){
       $("#customText2").value = text;
       $("#customText").value = text;
     }
-    settingsLoaded.custom = true; customCacheLoaded = true;
+    settingsLoaded.custom = true; customCacheLoaded = true; updateSaveButtons();
     $("#customErr2").style.display = "none";
   } catch(e){
-    settingsLoaded.custom = false;
+    settingsLoaded.custom = false; updateSaveButtons();
     $("#customErr2").style.display = "";
     $("#customErr2").textContent = "自定义规则读取失败，已禁止保存防误清空：" + (e.message || e);
   }
@@ -4502,16 +4649,16 @@ async function loadDiagInner(){
     const d = await ctl("diag");
     // v3.44 诊断拆分：字段分组+日志逐个小包取（每包约
     // 1.4KB 内），防桥截断成坏 JSON；任一小包失败不拖垮整份
-    for (const part of ["diag_meta","diag_a11y","diag_rules"]) {
-      try { const r = await ctl("diag-part " + part);
-            if (r && r.ok) Object.assign(d, r); } catch(e){}
-    }
-    for (const part of ["service_log","engine_log","meta_log","last_exit",
-        "float_log","splash_tree","browser_tree","browser_windows",
-        "splash_snapshot"]) {
-      try { const r = await ctl("diag-part " + part);
-            if (r && r.ok && r.data_b64) d[part] = r.data_b64; } catch(e){}
-    }
+    const _diagParts = ["diag_meta","diag_a11y","diag_rules","service_log",
+      "engine_log","meta_log","last_exit","float_log","splash_tree",
+      "browser_tree","browser_windows","splash_snapshot"];
+    const _diagResults = await Promise.allSettled(
+      _diagParts.map(part => ctl("diag-part " + part)));
+    _diagResults.forEach((res, i) => {
+      if (res.status !== "fulfilled" || !res.value || !res.value.ok) return;
+      if (i < 3) Object.assign(d, res.value);
+      else if (res.value.data_b64) d[_diagParts[i]] = res.value.data_b64;
+    });
     try { renderDiagInsights(d); } catch(e){}
     window.__diagObject = d;
     if (d.diag_fields) lines.push("诊断字段清单: " + d.diag_fields);
@@ -4732,13 +4879,16 @@ refresh().then(() => {
 window.__refreshIntervalMs = 12000;
 setInterval(() => {
   if (document.visibilityState === "visible" && hasBridge() &&
-      pending.size === 0) refresh();
+      pending.size === 0 && Date.now() - lastGestureAt > 1500 &&
+      Date.now() - lastScrollAt > 1000 &&
+      !document.documentElement.classList.contains("is-scrolling"))
+    refresh(false, true);
 }, window.__refreshIntervalMs);
 document.addEventListener("visibilitychange", () => {
   document.documentElement.dataset.pageHidden =
     document.visibilityState === "visible" ? "0" : "1";
   if (document.visibilityState === "visible" && hasBridge() &&
-      pending.size === 0) refresh();
+      pending.size === 0) idleLater(() => refresh(false, true));
 });
 
 /* v3.47 规则库：地址默认填好可删可换；点更新/同步才联网（https + sha256 + Ed25519 验签） */
