@@ -11,8 +11,6 @@ case "$version" in v[0-9]*) ;; *) echo "错误：module.prop version 异常：$v
 case "$code" in ''|*[!0-9]*) echo "错误：versionCode 异常：$code" >&2; exit 1 ;; esac
 grep -q "My Love 去广告 $version" module/customize.sh || {
     echo "错误：customize.sh 版本与 module.prop 不一致" >&2; exit 1; }
-grep -q "My Love 去广告 $version 说明" module/说明.txt || {
-    echo "错误：说明.txt 版本与 module.prop 不一致" >&2; exit 1; }
 # P0-1：模块更新通道必须 HTTPS，未签名 HTTP 更新包禁止出包
 grep -q '^updateJson=https://' module/module.prop || {
     echo "错误：module.prop updateJson 不是 HTTPS，拒绝出包" >&2; exit 1; }
@@ -21,6 +19,10 @@ if command -v file >/dev/null 2>&1; then
     file module/young_hosts | grep -q 'ARM aarch64' || {
         echo "错误：引擎不是 aarch64，先跑 build.sh" >&2; exit 1; }
 fi
+# 版本全联动：prop/customize/adclean.version/engine 不一致拒绝出包
+[ ! -f module/说明.txt ] || { echo "错误：说明.txt 已删，不应再进包" >&2; exit 1; }
+grep -q "android:versionName=\"${version#v}\"" src/adclean/AndroidManifest.xml || {
+    echo "错误：adclean versionName 与 module.prop $version 不一致，拒绝出包" >&2; exit 1; }
 [ ! -f module/对比文档.txt ] || {
     echo "错误：对比文档.txt 不应放在 module/ 内（会进包）" >&2; exit 1; }
 
@@ -81,7 +83,7 @@ files = {
     "source/vendor/ed25519_verify.c": 0o644,
     "source/vendor/ed25519_verify.h": 0o644,
     "source/vendor/LICENSE": 0o644,
-    "说明.txt": 0o644, "救砖与春秋测试清单.txt": 0o644,
+    "救砖与春秋测试清单.txt": 0o644,
 }
 for rel in files:
     if not os.path.isfile(os.path.join("module", rel)):

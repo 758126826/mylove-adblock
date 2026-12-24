@@ -3741,6 +3741,34 @@ int verify_manifest_files(const char *manifest_path, const char *sig_path) {
     return ok ? 0 : 1;
 }
 
+
+/* v3.38 校验开屏跳过规则文件（自有格式）：合规返回 0 并打印条数，
+ * 不合规返回 1 并打印原因；只读校验，绝不写文件，坏文件不落盘
+ * 由调用方（ctl.sh）在校验通过后才原子替换。 */
+static int check_skip_rules_file(const char *path) {
+    size_t len = 0;
+    uint8_t *buf = read_file_capped(path, 65536, &len);
+    if (!buf || len == 0) { printf("bad: 规则文件不存在/为空/超过64KB\n"); free(buf); return 1; }
+    const char *t = (const char *)buf;
+    if (!strstr(t, "\"mylove-skip-rules/1\"") && !strstr(t, "\"popup_rules\"")) { printf("bad: 不是 mylove-skip-rules/1 格式\n"); free(buf); return 1; }
+    if (!strstr(t, "\"rules\"") && !strstr(t, "\"popup_rules\"")) { printf("bad: 缺 rules/popup_rules 数组\n"); free(buf); return 1; }
+    if (!strstr(t, "\"version\"")) { printf("bad: 缺 version 字段\n"); free(buf); return 1; }
+    int d1 = 0, d2 = 0, inq = 0, esc = 0, matches = 0;
+    for (size_t i = 0; i < len; i++) {
+        char ch = t[i];
+        if (inq) { if (esc) esc = 0; else if (ch == '\\') esc = 1; else if (ch == '"') inq = 0; continue; }
+        if (ch == '"') { inq = 1; if (strncmp(t + i, "\"matches\"", 9) == 0 || strncmp(t + i, "\"keywords\"", 10) == 0) matches++; continue; }
+        if (ch == '{') d1++; else if (ch == '}') d1--;
+        else if (ch == '[') d2++; else if (ch == ']') d2--;
+        if (d1 < 0 || d2 < 0) { printf("bad: 括号不配对\n"); free(buf); return 1; }
+    }
+    if (inq || d1 != 0 || d2 != 0) { printf("bad: 引号/括号不配对（文件可能被截断）\n"); free(buf); return 1; }
+    if (matches < 1) { printf("bad: 没有可执行规则（缺 matches）\n"); free(buf); return 1; }
+    if (matches > 2000) { printf("bad: 规则条数超过2000上限\n"); free(buf); return 1; }
+    printf("ok rules=%d\n", matches);
+    free(buf);
+    return 0;
+}
 /* ---------------- CLI ---------------- */
 #ifndef UNIT_TEST
 static void usage(void) {
@@ -3750,6 +3778,7 @@ static void usage(void) {
         "  --merge-rules --out FILE [--stats FILE] INPUT...\n"
         "  --check-domain DOMAIN [--data-dir DIR]\n"
         "  --verify-manifest MANIFEST_FILE SIG_FILE\n"
+        "  --check-skip-rules FILE\n"
         "  --version\n", ML_VERSION);
 }
 int main(int argc, char **argv) {
@@ -3851,6 +3880,8 @@ int main(int argc, char **argv) {
         }
         return rc;
     }
+    if (argc >= 3 && strcmp(argv[1], "--check-skip-rules") == 0)
+        return check_skip_rules_file(argv[2]);
     if (argc >= 4 && strcmp(argv[1], "--verify-manifest") == 0) {
         return verify_manifest_files(argv[2], argv[3]);
     }

@@ -99,6 +99,12 @@ esac
 rm -f "$DATA/dns.log" "$DATA/dns.log.1" "$DATA/dns.log.2"
 rm -rf "$DATA/apps_meta" "$DATA/apps_meta.old"
 rm -f "$DATA/apps_cache.json" "$DATA/apps_cache.key"
+# v3.38 运行期状态/临时文件一并清掉（配置、名单、自定义规则、skip_rules_url 保留，重装可恢复）
+rm -f "$DATA/.a11y_precheck" "$DATA/.a11y_heal_pause" "$DATA/.a11y_missing_hits" \
+      "$DATA/.a11y_missing_ts" "$DATA/.a11y_sig_log_ts" "$DATA/.skip_rules_sig" \
+      "$DATA"/.skip_rules_imp.* "$DATA"/.skip_rules_dl.* "$DATA"/.srurl.* \
+      "$DATA"/.issue-payload.* "$DATA"/a11y_install.err 2>/dev/null
+rm -rf "$DATA"/a11y_backup_* 2>/dev/null
 # 确认链已清；ctl 不可用时直接兜底清理
 clean=1
 for cmd in "${ML_IPTABLES:-iptables}" "${ML_IP6TABLES:-ip6tables}"; do
@@ -129,4 +135,7 @@ if [ "$clean" = "1" ]; then
 else
     echo "My Love 去广告卸载：拦截规则未能完全清除，重启后自动消失"
 fi
+# 卸载带版本标记：回滚/重装时可核对数据版本一起回退
+_ver=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+printf '%s %s\n' "${_ver:-unknown}" "$(date +%s)" > "$DATA/.uninstall_version" 2>/dev/null
 exit 0

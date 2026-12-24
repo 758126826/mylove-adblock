@@ -135,3 +135,6 @@ v1.2 起规则清单使用 Ed25519 签名验签：私钥只放在服务器之外
 Young 自有整理，GPL-3.0-or-later）。
 
 开屏跳过规则引擎与内置规则为本项目自研，导入只支持本项目自有格式（format=mylove-skip-rules/1）。
+
+小应用 adclean.apk 签名证书 SHA-256 指纹（固定不换，升级覆盖装以此为准）：
+2186ff33b11f3b41bc300405ec63be57a71f4e28f4d6b2cd1b71cea54ec74f51

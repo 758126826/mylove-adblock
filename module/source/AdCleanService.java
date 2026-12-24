@@ -744,22 +744,22 @@ public class AdCleanService extends AccessibilityService {
     private static final String[] RULE_DANGER = {
         "支付","付款","登录","下载","安装","授权","删除","确认支付",
         "立即下载","卸载","转账","提现","密码","验证码","同意","允许"};
-    private static class SkipRule { String pkg; String match; }
+    private static class SkipRule { String pkg; String match; int priority; }
     // 正则预编译：扫描热路径不重复 compile
     private static final Pattern RULE_VERSION_RE = Pattern.compile(
         "\"version\"\\s*:\\s*\"([^\"]{1,40})\"");
     private static final Pattern RULE_OBJ_RE = Pattern.compile(
-        "\\{[^{}]*\"matches\"\\s*:\\s*\\[[^\\]]*\\][^{}]*\\}");
+        "\\{[^{}]*\"(?:matches|keywords)\"\\s*:\\s*\\[[^\\]]*\\][^{}]*\\}");
     private static final Pattern RULE_PKG_RE = Pattern.compile(
         "\"(?:package|pkg|packageName)\"\\s*:\\s*\"([^\"]*)\"");
     private static final Pattern RULE_MATCHES_RE = Pattern.compile(
-        "\"matches\"\\s*:\\s*\\[([^\\]]*)\\]");
+        "\"(?:matches|keywords)\"\\s*:\\s*\\[([^\\]]*)\\]");
     private static final Pattern RULE_STR_RE = Pattern.compile(
         "\"((?:\\\\.|[^\"\\\\])*)\"");
     private static final Pattern RULE_COND_RE = Pattern.compile(
         "^(text|desc|id|bounds)(\\*=|\\^=|\\$=|=)(.+)$");
     private java.util.List<SkipRule> skipRulesCache = null;
-    private long skipRulesMtime = -1;
+    private String skipRulesCacheKey = "";
     private String skipRulesVersion = "builtin";
     private String lastRuleSig = ""; private long lastRuleClickMs = 0; // v3.37 同节点冷却
     private boolean sensitivePkg(String pkg) {
@@ -774,61 +774,86 @@ public class AdCleanService extends AccessibilityService {
             || s.contains("abchina") || s.contains("boc.cn")
             || s.contains("cmbchina");
     }
-    private java.util.List<SkipRule> skipRules() {
-        java.util.List<SkipRule> out = new java.util.ArrayList<>();
+    // 危险词动作层：规则可含「跳过并领取」，点前看节点实际文案，
+    // 含支付/登录/下载/安装/授权/删除等硬危险词一律不点（跳过开头也挡）
+    private boolean actionDanger(String label, String desc) {
+        String t = (label == null ? "" : label) + " " + (desc == null ? "" : desc);
+        for (String w : RULE_DANGER) if (t.contains(w)) return true;
+        return false;
+    }
+    private String readRuleFile(String name) {
         try {
-            File f = new File(floatDir(), "skip_rules.json");
-            long mt = f.exists() ? f.lastModified() : 0;
-            if (skipRulesCache != null && mt == skipRulesMtime)
-                return skipRulesCache;
-            skipRulesMtime = mt;
-            String json = "";
-            if (f.exists() && f.length() > 0 && f.length() <= 524288) {
-                FileInputStream in = new FileInputStream(f);
-                byte[] buf = new byte[(int) f.length()];
-                int n = 0, r;
-                while ((r = in.read(buf, n, buf.length - n)) > 0) n += r;
-                in.close();
-                json = new String(buf, 0, n, "UTF-8");
-            }
-            if (json.isEmpty()) {
-                json = "{\"format\":\"mylove-skip-rules/1\",\"version\":\"builtin\",\"rules\":["
+            File f = new File(floatDir(), name);
+            if (!f.exists() || f.length() == 0 || f.length() > 65536) return "";
+            FileInputStream in = new FileInputStream(f);
+            byte[] buf = new byte[(int) f.length()];
+            int n = 0, r;
+            while ((r = in.read(buf, n, buf.length - n)) > 0) n += r;
+            in.close();
+            return new String(buf, 0, n, "UTF-8");
+        } catch (Throwable e) { return ""; }
+    }
+    private java.util.List<SkipRule> skipRules() {
+        // 缓存按 key 校验：两文件 mtime+长度任一变化才重读，
+        // 扫描热路径每节点调用也不重复 stat 读文件（key 只 stat 两次/轮由调用方缓存列表）
+        File f1 = new File(floatDir(), "skip_rules.json");
+        File f2 = new File(floatDir(), "custom_a11y_rules.json");
+        String key = (f1.exists() ? f1.lastModified() + ":" + f1.length() : "0")
+            + "|" + (f2.exists() ? f2.lastModified() + ":" + f2.length() : "0");
+        if (skipRulesCache != null && key.equals(skipRulesCacheKey))
+            return skipRulesCache;
+        skipRulesCacheKey = key;
+        java.util.List<SkipRule> out = new java.util.ArrayList<>();
+        java.util.HashSet<String> seenRule = new java.util.HashSet<>();
+        try {
+            String[] jsons = { readRuleFile("skip_rules.json"),
+                               readRuleFile("custom_a11y_rules.json") };
+            if (jsons[0].isEmpty() && jsons[1].isEmpty()) {
+                jsons[0] = "{\"format\":\"mylove-skip-rules/1\",\"version\":\"builtin\",\"rules\":["
                     + "{\"package\":\"*\",\"matches\":[\"text*=跳过\"]},"
                     + "{\"package\":\"*\",\"matches\":[\"text=关闭广告\",\"desc=关闭广告\"]},"
                     + "{\"package\":\"*\",\"matches\":[\"id*=skip&text*=跳过\"]}]}";
             }
-            if (!json.contains("\"mylove-skip-rules/1\"")) {
-                skipRulesCache = out; return out; // 只支持自有格式
-            }
-            Matcher vm = RULE_VERSION_RE.matcher(json);
-            if (vm.find()) skipRulesVersion = vm.group(1);
-            // 按规则对象解析：package 在 matches 前后都行，顺序无关
-            Matcher om = RULE_OBJ_RE.matcher(json);
-            while (om.find() && out.size() < 2000) {
-                String obj = om.group();
-                String pkg = "*";
-                Matcher pm = RULE_PKG_RE.matcher(obj);
-                if (pm.find()) pkg = pm.group(1);
-                Matcher mm = RULE_MATCHES_RE.matcher(obj);
-                if (!mm.find()) continue;
-                Matcher sm = RULE_STR_RE.matcher(mm.group(1));
-                while (sm.find() && out.size() < 2000) {
-                    String m = sm.group(1).replace("\\\"", "\"")
-                        .replace("\\\\", "\\").trim();
-                    if (m.isEmpty() || m.length() > 300) continue;
-                    boolean danger = false;
-                    for (String w : RULE_DANGER)
-                        if (m.contains(w)) { danger = true; break; }
-                    if (danger) continue;
-                    String low = m.toLowerCase();
-                    boolean semantic = m.contains("跳过")
-                        || m.contains("关闭广告") || m.contains("关闭弹窗")
-                        || low.contains("skip");
-                    if (!semantic) continue;
-                    SkipRule sr = new SkipRule();
-                    sr.pkg = pkg; sr.match = m; out.add(sr);
+            for (String json : jsons) {
+                if (json.isEmpty()) continue;
+                // 自有格式，或带 popup_rules 的自定义文件；按 key 取值与字段顺序无关
+                if (!json.contains("\"mylove-skip-rules/1\"")
+                        && !json.contains("\"popup_rules\"")) continue;
+                Matcher vm = RULE_VERSION_RE.matcher(json);
+                if (vm.find()) skipRulesVersion = vm.group(1);
+                Matcher om = RULE_OBJ_RE.matcher(json);
+                while (om.find() && out.size() < 2000) {
+                    String obj = om.group();
+                    String pkg = "*";
+                    Matcher pm = RULE_PKG_RE.matcher(obj);
+                    if (pm.find()) pkg = pm.group(1);
+                    Matcher mm = RULE_MATCHES_RE.matcher(obj);
+                    if (!mm.find()) continue;
+                    Matcher sm = RULE_STR_RE.matcher(mm.group(1));
+                    while (sm.find() && out.size() < 2000) {
+                        String m = sm.group(1).replace("\\\"", "\"")
+                            .replace("\\\\", "\\").trim();
+                        if (m.isEmpty() || m.length() > 300) continue;
+                        if (!seenRule.add(pkg + "|" + m)) continue; // 去重
+                        String low = m.toLowerCase();
+                        boolean semantic = m.contains("跳过")
+                            || m.contains("关闭广告") || m.contains("关闭弹窗")
+                            || low.contains("skip");
+                        if (!semantic) continue;
+                        SkipRule sr = new SkipRule();
+                        sr.pkg = pkg; sr.match = m;
+                        // 候选优先级：精确包名 > 通配，多条件 > 单条件
+                        sr.priority = ("*".equals(pkg) ? 0 : 10)
+                            + m.split("&").length;
+                        out.add(sr);
+                    }
                 }
             }
+            java.util.Collections.sort(out, new java.util.Comparator<SkipRule>() {
+                @Override public int compare(SkipRule a, SkipRule b) {
+                    return b.priority - a.priority;
+                }
+            });
         } catch (Throwable ignored) { }
         skipRulesCache = out;
         return out;
@@ -916,6 +941,8 @@ public class AdCleanService extends AccessibilityService {
                 new java.util.ArrayList<>();
         AccessibilityNodeInfo dislikeNode = null;
         AccessibilityNodeInfo ruleNode = null; // v3.35 规则引擎候选
+        int ruleNodeScore = -1;
+        java.util.List<SkipRule> rulesOnce = sensitivePkg(pkg) ? null : skipRules(); // 每轮只取一次，不逐节点 stat
         AccessibilityNodeInfo promptNode = null;
         java.util.List<Rect> adLabels = new java.util.ArrayList<>();
         java.util.List<AccessibilityNodeInfo> closeNodes = new java.util.ArrayList<>();
@@ -1018,19 +1045,25 @@ public class AdCleanService extends AccessibilityService {
                 if (freshEarly && n.isVisibleToUser()) {
                     triedEarlySkip = true;
                     if (clickNode(n, pkg, "跳过", now)) return;
+                    // 倒计时未到/暂不可点：短间隔重试等它可点
+                    scheduleRescans(pkg, 400, 900, 1600);
                 }
             }
 
             // v3.35 规则引擎候选（非浏览器、非敏感应用、可见小按钮）
-            if (ruleNode == null && idOk && !isBrowser(pkg)
-                    && !sensitivePkg(pkg) && n.isVisibleToUser()
-                    && !n.isEditable() && !never(label)
-                    && label.length() <= 30) {
+            if (rulesOnce != null && idOk && !isBrowser(pkg)
+                    && n.isVisibleToUser() && !n.isEditable()
+                    && !never(label) && label.length() <= 30
+                    && !actionDanger(label, desc)) {
                 Rect rr = new Rect(); n.getBoundsInScreen(rr);
-                for (SkipRule sr : skipRules()) {
+                for (SkipRule sr : rulesOnce) {
+                    if (sr.priority <= ruleNodeScore) break; // 已按优先级排序
                     if (ruleMatchesNode(sr, pkg, text, desc,
                             n.getViewIdResourceName(), rr, rootRect)) {
-                        ruleNode = n; break;
+                        int sc = sr.priority + (n.isClickable() ? 2 : 0)
+                            + (rr.centerX() > rootRect.left + rootRect.width() * 3 / 5 ? 1 : 0);
+                        if (sc > ruleNodeScore) { ruleNodeScore = sc; ruleNode = n; }
+                        break;
                     }
                 }
             }
@@ -1062,6 +1095,8 @@ public class AdCleanService extends AccessibilityService {
                 if (freshEarly && n.isVisibleToUser()) {
                     triedEarlySkip = true;
                     if (clickNode(n, pkg, "跳过", now)) return;
+                    // 倒计时未到/暂不可点：短间隔重试等它可点
+                    scheduleRescans(pkg, 400, 900, 1600);
                 }
             }
             boolean sdkId = idOk && vid != null && (vid.contains("ad_close")
@@ -1419,7 +1454,7 @@ public class AdCleanService extends AccessibilityService {
                         && r.centerY() < rootRect.top
                             + rootRect.height() * 9 / 10
                         && clickNode(closeNodes.get(i), pkg,
-                            "关闭弹窗广告", now)) return;
+                            "关闭应用浮层", now)) return;
             }
             for (int i = 0; i < iconNodes.size(); i++) {
                 Rect r = iconRects.get(i);
@@ -1429,7 +1464,7 @@ public class AdCleanService extends AccessibilityService {
                         && r.centerY() < rootRect.top
                             + rootRect.height() * 9 / 10
                         && clickNode(iconNodes.get(i), pkg,
-                            "关闭弹窗广告", now)) return;
+                            "关闭应用浮层", now)) return;
             }
         }
         // 5) 浏览器弹窗广告关闭叉（用户勾选了该浏览器才进这里）
@@ -1544,6 +1579,11 @@ public class AdCleanService extends AccessibilityService {
         int maxW = "跳过".equals(what) ? 640 : 500;
         if (r.width() <= 0 || r.height() <= 0 || r.width() > maxW || r.height() > 300)
             return false;
+        if ("跳过".equals(what)) {
+            CharSequence ct = n.getText(), cd = n.getContentDescription();
+            if (actionDanger(ct == null ? "" : ct.toString(),
+                    cd == null ? "" : cd.toString())) return false;
+        }
         String sig = pkg + "|" + what + "|" + r.centerX() + "," + r.centerY();
         if (sig.equals(lastSig) && now - lastClickMs < repeatGuardMs()) return false;
         if (now - minuteStartMs > 60000) {
