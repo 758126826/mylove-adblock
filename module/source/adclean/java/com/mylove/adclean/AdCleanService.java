@@ -761,6 +761,7 @@ public class AdCleanService extends AccessibilityService {
     private java.util.List<SkipRule> skipRulesCache = null;
     private long skipRulesMtime = -1;
     private String skipRulesVersion = "builtin";
+    private String lastRuleSig = ""; private long lastRuleClickMs = 0; // v3.37 同节点冷却
     private boolean sensitivePkg(String pkg) {
         String s = pkg == null ? "" : pkg.toLowerCase();
         return s.contains("bank") || s.contains("alipay")
@@ -886,7 +887,7 @@ public class AdCleanService extends AccessibilityService {
             if (p.length >= 2) hits = Integer.parseInt(p[1]);
             FileOutputStream o = new FileOutputStream(
                 new File(floatDir(), "skip_rule_hits.txt"));
-            o.write((skipRulesVersion + " " + (hits + 1) + "\n")
+            o.write((skipRulesVersion + " " + (hits + 1) + " " + System.currentTimeMillis() + "\n")
                 .getBytes("UTF-8"));
             o.close();
         } catch (Throwable ignored) { }
@@ -1170,9 +1171,15 @@ public class AdCleanService extends AccessibilityService {
                 if (sn.isVisibleToUser()
                         && clickNode(sn, pkg, "跳过", now)) return;
             // v3.35 规则引擎命中（同一新鲜/广告证据门槛，防误点正常跳过）
-            if (ruleNode != null && ruleNode.isVisibleToUser()
-                    && clickNode(ruleNode, pkg, "跳过", now)) {
-                noteRuleHit(); return;
+            if (ruleNode != null && ruleNode.isVisibleToUser()) {
+                Rect rb = new Rect(); ruleNode.getBoundsInScreen(rb);
+                String rsig = pkg + rb.toShortString();
+                // 同一节点 5 秒内只点一次，防规则反复触发
+                if (!(rsig.equals(lastRuleSig) && now - lastRuleClickMs < 5000)
+                        && clickNode(ruleNode, pkg, "跳过", now)) {
+                    lastRuleSig = rsig; lastRuleClickMs = now;
+                    noteRuleHit(); return;
+                }
             }
         }
         // v3.22 启动页根治兜底；v3.24 放宽过严条件堵漏；

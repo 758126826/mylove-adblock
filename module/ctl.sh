@@ -548,8 +548,19 @@ a11y_splash_snapshot() {
     mv -f "$keep.tmp.$$" "$keep" 2>/dev/null && printf '%s\n' "${sp:-?}" > "$tagf" 2>/dev/null
     return 0
 }
+log_rotate() { # v3.37 日志轮转脱敏：超512KB只留尾部，邮箱/手机号打码
+    for _lf in "$DATA/service.log" "$DATA/engine.log" "$DATA/meta.log"; do
+        [ -f "$_lf" ] || continue
+        _sz=$(wc -c < "$_lf" 2>/dev/null | tr -d ' ')
+        case "$_sz" in ''|*[!0-9]*) continue ;; esac
+        if [ "$_sz" -gt 524288 ]; then
+            tail -c 262144 "$_lf" 2>/dev/null | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/[邮箱]/g; s/1[3-9][0-9]{9}/[手机号]/g' > "$_lf.tmp" 2>/dev/null && mv -f "$_lf.tmp" "$_lf" 2>/dev/null
+        fi
+    done
+}
 cmd_watchdog_check() {
     ensure_defaults
+    log_rotate
     a11y_autoblock_process
     a11y_selfheal
     a11y_splash_snapshot
@@ -2123,6 +2134,11 @@ a11y_install() {
         case "$vc" in ''|*[!0-9]*) vc=0 ;; esac
         [ "$vc" -ge "$want" ] && return 0
     fi
+    # v3.37 安装前查已装指纹：不一致先提示可能需完整重装，不自动卸载
+    if [ -n "$got_path" ] && [ -n "$want_sha" ] && [ -n "$got_sha" ] && [ "$want_sha" != "$got_sha" ]; then
+        dumpsys package "$A11Y_PKG" 2>/dev/null | grep -qi 'signatures\|signing' && \
+            elog "小应用指纹与包内不一致：覆盖装失败时请点一键全新安装完整重装"
+    fi
     was_running=$(a11y_running)
     _out=$(pm install -r --user 0 "$MODDIR/adclean.apk" 2>&1) && _ok=1 || _ok=0
     # 模块包比已装版本旧（用户从新版回刷）时允许降级装，避免卡住不装
@@ -2131,12 +2147,12 @@ a11y_install() {
             _out=$(pm install -r -d --user 0 "$MODDIR/adclean.apk" 2>&1) && _ok=1 || _ok=0 ;;
     esac
     if [ "$_ok" != "1" ]; then
-        # v3.31 签名轮换兼容：签名不同导致覆盖装失败时保留数据卸载重装
-        # （-k 保住名单/点击记录/位置记忆）
+        # v3.37 安装保护：签名冲突绝不自动卸载（旧版卸了新版装不上会丢
+        # 无障碍层）。只记冲突标记，诊断提示，用户点一键全新安装才卸。
         case "$_out" in
             *UPDATE_INCOMPATIBLE*|*update\ incompatible*|*"signatures do not match"*|*"签名"*)
-                pm uninstall -k --user 0 "$A11Y_PKG" >/dev/null 2>&1 || true
-                _out=$(pm install --user 0 "$MODDIR/adclean.apk" 2>&1) && _ok=1 || _ok=0 ;;
+                printf 'signature_conflict %s\n' "$(date +%s)" > "$DATA/.a11y_sig_conflict" 2>/dev/null
+                elog "小应用签名冲突：已保留旧版未卸载，点一键全新安装可处理" ;;
         esac
     fi
     if [ "$_ok" != "1" ]; then
@@ -2151,7 +2167,7 @@ a11y_install() {
         elog "小应用装完指纹不一致（可能被系统拦了覆盖装），诊断可查"
         return 1
     fi
-    rm -f "$DATA/a11y_install.err" 2>/dev/null
+    rm -f "$DATA/a11y_install.err" "$DATA/.a11y_sig_conflict" 2>/dev/null
     # 覆盖装会让已启用的无障碍服务停掉，原本开着就关开一次重新拉起
     if [ "$was_running" = "true" ]; then
         a11y_disable; sleep 1; a11y_enable >/dev/null 2>&1 || true
@@ -2159,7 +2175,7 @@ a11y_install() {
     return 0
 }
 a11y_enable() {
-    a11y_install || return 1
+    a11y_install || true # v3.37 安装失败也启用已有服务，不连带停用
     command -v settings >/dev/null 2>&1 || return 1
     cur=$(a11y_list_raw)
     [ "$cur" = "__FAIL__" ] && return 1 # 读不到名单不写，防冲掉其他服务
@@ -2332,7 +2348,7 @@ a11y_autoblock_process() {
             [ "$ts" -gt "$maxwm" ] && maxwm=$ts; continue ;; esac
         uid=$(a11y_pkg_uid "$pkg")
         case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
-        minsc=1; case "$what" in 关闭弹窗广告|关闭网页弹窗) minsc=2 ;; esac
+        minsc=1; case "$what" in 关闭弹窗广告|关闭网页弹窗|关闭应用浮层) minsc=2 ;; esac
         doms=$(a11y_autoblock_candidates $((ts / 1000)) "$uid" "$minsc")
         if [ -z "$doms" ]; then
             # v3.19 水位不越过未处理点击：日志还没落盘/刚开日志时
@@ -2661,6 +2677,24 @@ skip_rules_meta() { # 输出 version|hits
     case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
     printf '%s|%s' "$ver" "$hits"
 }
+cmd_a11y_fresh_install() { # v3.37 签名冲突一键全新安装：备份名单/记录，卸后装，失败回滚文件
+    ensure_defaults
+    bk="$DATA/a11y_backup_$(date +%s)"; mkdir -p "$bk" 2>/dev/null
+    for f in a11y_apps.txt a11y_clicks.txt skip_rules.json; do
+        [ -f "$FLOAT_DIR/$f" ] && cp -f "$FLOAT_DIR/$f" "$bk/" 2>/dev/null
+        [ -f "$DATA/$f" ] && cp -f "$DATA/$f" "$bk/data-$f" 2>/dev/null
+    done
+    pm uninstall --user 0 "$A11Y_PKG" >/dev/null 2>&1 || true
+    if pm install --user 0 "$MODDIR/adclean.apk" >/dev/null 2>&1; then
+        for f in a11y_apps.txt a11y_clicks.txt; do
+            [ -f "$bk/$f" ] && cp -f "$bk/$f" "$FLOAT_DIR/$f" 2>/dev/null && chmod 666 "$FLOAT_DIR/$f" 2>/dev/null
+        done
+        a11y_enable >/dev/null 2>&1 || true
+        printf '{"ok":true,"backup":"%s"}\n' "$bk"
+    else
+        printf '{"ok":false,"error":"全新安装失败，备份在 %s，可重试或刷回旧版"}\n' "$bk"; return 1
+    fi
+}
 cmd_skip_rules_info() {
     ensure_defaults
     meta=$(skip_rules_meta)
@@ -2691,8 +2725,26 @@ cmd_update_skip_rules() { # [url] [sha256] 仅用户点击调用
     if [ -z "$got" ] || [ "$got" != "$want" ]; then
         rm -f "$tmp" "$tmp.sha"; echo '{"ok":false,"error":"校验不通过，已保留旧规则"}'; return 1
     fi
+    # v3.37 规则库 Ed25519 验签：签名不对拒绝，保留旧规则回滚
+    if command -v curl >/dev/null 2>&1; then curl -fsSL --max-time 15 -o "$tmp.sig" "$url.sig" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then wget -q -T 15 -O "$tmp.sig" "$url.sig" 2>/dev/null; fi
+    if [ ! -s "$tmp.sig" ] || ! "$ENGINE" --verify-manifest "$tmp" "$tmp.sig" >/dev/null 2>&1; then
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则签名校验不通过，已保留旧规则"}'; return 1
+    fi
+    # 版本必须递增、签名必须变化，否则拒绝（防回滚/重放）
+    newver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp" 2>/dev/null | head -n 1)
+    oldver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DATA/skip_rules.json" 2>/dev/null | head -n 1)
+    if [ -n "$oldver" ] && [ -n "$newver" ] && [ "$(printf '%s\n%s\n' "$oldver" "$newver" | sort -V | tail -n 1)" != "$newver" ]; then
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则版本未递增，已保留旧规则"}'; return 1
+    fi
+    newsig=$(sha256sum "$tmp.sig" 2>/dev/null | awk '{print $1}')
+    oldsig=$(cat "$DATA/.skip_rules_sig" 2>/dev/null)
+    if [ -n "$oldsig" ] && [ "$newsig" = "$oldsig" ] && [ "$newver" = "$oldver" ]; then
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; echo '{"ok":false,"error":"规则签名未变化，已保留旧规则"}'; return 1
+    fi
     if skip_rules_install_file "$tmp"; then
-        rm -f "$tmp" "$tmp.sha"; cmd_skip_rules_info
+        printf '%s\n' "$newsig" > "$DATA/.skip_rules_sig" 2>/dev/null
+        rm -f "$tmp" "$tmp.sha" "$tmp.sig"; cmd_skip_rules_info
     else
         rm -f "$tmp" "$tmp.sha"; echo '{"ok":false,"error":"规则文件不合规，已保留旧规则"}'; return 1
     fi
@@ -2843,7 +2895,12 @@ cmd_diag() {
         bo_now=$(grep -E '^lvl=' "$DATA/.a11y_backoff" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \r')
         case "$bo_now" in ''|*[!0-9]*) ;; *) diag_a11y_backoff="$bo_now" ;; esac
     fi
-    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s"}\n' \
+    # v3.37 点击记录统计：新旧动作名全算（关闭网页弹窗/关闭应用浮层并入）
+    diag_click_stats=""
+    if [ -f "$FLOAT_DIR/a11y_clicks.txt" ]; then
+        diag_click_stats=$(awk '{c[$2]++} END{printf "跳过 %d · 关闭广告卡 %d · 关闭弹窗广告 %d · 关闭网页弹窗 %d · 关闭应用浮层 %d · 不感兴趣 %d", c["跳过"], c["关闭广告卡"], c["关闭弹窗广告"], c["关闭网页弹窗"], c["关闭应用浮层"], c["不感兴趣"]}' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
+    fi
+    printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s}\n' \
         "$(json_escape "$version")" \
         "$([ -n "$pid" ] && echo true || echo false)" "${pid:-0}" \
         "$ready_ok" \
@@ -2872,7 +2929,12 @@ cmd_diag() {
         "$([ -f "$DATA/a11y_install.err" ] && echo true || echo false)" \
         "$(json_escape "$skip_ver")" "$skip_hits" \
         "$diag_block_top" "$(json_escape "$diag_block_top_white")" "$diag_leak" \
-        "$(cat "$DATA/splash_snapshot.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')"
+        "$(cat "$DATA/splash_snapshot.txt" 2>/dev/null | tail -c 16384 | base64 | tr -d '\n')" \
+        "$(json_escape "$diag_click_stats")" \
+        "$(grep -o 'matches' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')" \
+        "$(v=$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1); echo ${v:-0})" \
+        "$([ -f "$DATA/.a11y_sig_conflict" ] && echo true || echo false)" \
+        "$(if [ -f "$DATA/skip_rules.json" ]; then head -c 4096 "$DATA/skip_rules.json" 2>/dev/null | grep -q 'mylove-skip-rules/1' && echo true || echo false; else echo true; fi)"
 }
 
 cmd_upload_issue() {
@@ -3083,6 +3145,7 @@ case "$1" in
     status) cmd_status ;;
     diag) cmd_diag ;;
     skip-rules-info) cmd_skip_rules_info ;;
+    a11y-fresh-install) cmd_a11y_fresh_install ;;
     update-skip-rules) cmd_update_skip_rules "$2" "$3" ;;
     import-skip-rules) cmd_import_skip_rules "$2" ;;
     selfcheck) cmd_selfcheck ;;
