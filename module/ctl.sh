@@ -28,6 +28,10 @@ CURL_BIN="${ML_CURL:-curl}"
 WGET_BIN="${ML_WGET:-wget}"
 BUSYBOX_BIN="${ML_BUSYBOX:-busybox}"
 SYNC_TMP=""; ADD_TMP1=""; ADD_TMP2=""
+# v3.44 诊断/上传截断口径统一：日志查看与 truncated 标记同为
+# LOG_TAIL；点击记录诊断 full 与 get-a11y-clicks 同为 CLICK_TAIL
+#（diag-part 小包受桥上限单独更小，见 cmd_diag_part）
+LOG_TAIL=8192; CLICK_TAIL=32768
 mkdir -p "$DATA" 2>/dev/null
 
 # ---------- 并发锁（v1.3 修复真机根因） ----------
@@ -1449,10 +1453,24 @@ cmd_rollback_rules() {
     # v3.40 回滚真读标记：读上次回滚版本留痕，跳过规则与快照
     # 一起退回（skip_rules.json.prev 互换、旧快照丢弃重抓），
     # 不留半新半旧
+    # v3.44 回滚标记真参与决策（旧版只读出来打印）：
+    # .uninstall_version 残留=上次卸载中断，.prev 备份可能
+    # 半删，不拿它互换跳过/自定义规则，只清标记如实报；
+    # .installed_version 与当前模块版本不一致=数据来自旧版，
+    # 快照丢弃重抓且回滚后把标记对齐当前版本；
+    # .rollback_version 记录上次回滚版本，本次一并报出
     _rb_prev=$(cat "$DATA/.rollback_version" 2>/dev/null | head -n 1)
     _rb_uninst=$(cat "$DATA/.uninstall_version" 2>/dev/null | head -n 1)
     _rb_inst=$(cat "$DATA/.installed_version" 2>/dev/null | head -n 1)
-    if [ -f "$DATA/skip_rules.json.prev" ]; then
+    _rb_cur=$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2 | tr -d '\r ')
+    _rb_prev_ver=$(printf '%s' "$_rb_prev" | awk '{print $1}')
+    _rb_inst_ver=$(printf '%s' "$_rb_inst" | awk '{print $1}')
+    _rb_note=""
+    [ -n "$_rb_uninst" ] && _rb_note="uninstall-stale-skip-prev"
+    if [ -n "$_rb_inst_ver" ] && [ "$_rb_inst_ver" != "$_rb_cur" ]; then
+        _rb_note="${_rb_note:+$_rb_note,}installed-version-mismatch"
+    fi
+    if [ -z "$_rb_uninst" ] && [ -f "$DATA/skip_rules.json.prev" ]; then
         cp -f "$DATA/skip_rules.json" "$DATA/.skip_swap.$$" 2>/dev/null
         cp -f "$DATA/skip_rules.json.prev" "$DATA/skip_rules.json" 2>/dev/null
         [ -f "$DATA/.skip_swap.$$" ] && mv -f "$DATA/.skip_swap.$$" "$DATA/skip_rules.json.prev" 2>/dev/null
@@ -1462,7 +1480,7 @@ cmd_rollback_rules() {
     fi
     # 快照与自定义规则不论跳过规则有没有上一版都一起退/丢弃重抓，
     # 不留新版本快照配旧规则（.uninstall_version 一并清，防卸载标记残留误导回滚）
-    if [ -f "$DATA/custom_a11y_rules.json.prev" ]; then
+    if [ -z "$_rb_uninst" ] && [ -f "$DATA/custom_a11y_rules.json.prev" ]; then
         cp -f "$DATA/custom_a11y_rules.json" "$DATA/.custom_swap.$$" 2>/dev/null
         cp -f "$DATA/custom_a11y_rules.json.prev" "$DATA/custom_a11y_rules.json" 2>/dev/null
         [ -f "$DATA/.custom_swap.$$" ] && mv -f "$DATA/.custom_swap.$$" "$DATA/custom_a11y_rules.json.prev" 2>/dev/null
@@ -1474,7 +1492,8 @@ cmd_rollback_rules() {
         "$FLOAT_DIR/browser_windows.txt" "$FLOAT_DIR/splash_snapshot.txt" \
         "$DATA/splash_snapshot.txt" 2>/dev/null
     [ -n "$_rb_uninst" ] && rm -f "$DATA/.uninstall_version" 2>/dev/null
-    printf '%s %s prev=%s\n' "$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)" "$(date +%s)" "${_rb_prev:-none}" > "$DATA/.rollback_version" 2>/dev/null
+    printf '%s %s prev=%s from_installed=%s note=%s\n' "$_rb_cur" "$(date +%s)" "${_rb_prev_ver:-none}" "${_rb_inst_ver:-none}" "${_rb_note:-none}" > "$DATA/.rollback_version" 2>/dev/null
+    printf '%s %s\n' "$_rb_cur" "$(date +%s)" > "$DATA/.installed_version" 2>/dev/null
     # manifest/stats 的 .prev 一并互换（版本显示与防重放口径一致）
     for f in "$statef" "$statsf"; do
         if [ -f "$f.prev" ]; then
@@ -1497,9 +1516,12 @@ cmd_rollback_rules() {
         echo '{"ok":false,"error":"上一版规则已恢复，但重载失败，重启引擎后生效"}'
         return 1
     fi
-    printf '{"ok":true,"rolled_back":true,"profile":"%s","version":"%s","black":%s}\n' \
+    printf '{"ok":true,"rolled_back":true,"profile":"%s","version":"%s","black":%s,"rollback_from":"%s","installed_version":"%s","rollback_note":"%s"}\n' \
         "$prof" "$(json_escape "$(manifest_state_get version "$prof")")" \
-        "$(count_cached "$target" black)"
+        "$(count_cached "$target" black)" \
+        "$(json_escape "${_rb_prev_ver:-}")" \
+        "$(json_escape "${_rb_inst_ver:-}")" \
+        "$(json_escape "${_rb_note:-}")"
 }
 # 就绪严格判定（外部审计 P1-4）：进程身份对 + ready 文件内容
 # 必须是该 pid（空文件/旧 pid 不算）+ runtime.state 的 pid 对且
@@ -2093,8 +2115,8 @@ cmd_get_log() {
     fi
     total=$(wc -c < "$logf" | tr -d ' ')
     case "$total" in ''|*[!0-9]*) total=0 ;; esac
-    truncated=false; [ "$total" -gt 32768 ] && truncated=true
-    b64=$(tail -c 8192 "$logf" 2>/dev/null | base64 | tr -d '\n')
+    truncated=false; [ "$total" -gt "$LOG_TAIL" ] && truncated=true
+    b64=$(tail -c "$LOG_TAIL" "$logf" 2>/dev/null | base64 | tr -d '\n')
     printf '{"ok":true,"log":"%s","truncated":%s}\n' "$b64" "$truncated"
 }
 
@@ -2812,11 +2834,15 @@ skip_rules_validate() { # v3.38 $1 候选规则文件；0=合规。不合规时�
     _sv_sz=$(wc -c < "$_sv_src" 2>/dev/null | tr -d ' ')
     case "$_sv_sz" in ''|*[!0-9]*|0) SKIP_RULES_ERR="规则文件为空"; return 1 ;; esac
     [ "$_sv_sz" -gt 65536 ] && { SKIP_RULES_ERR="规则文件 ${_sv_sz} 字节，超过 64KB 上限"; return 2; }
+    # v3.44 纯顶层 keywords 数组与多行美化 JSON 与引擎同口径放行
+    _sv_top=$(head -c 64 "$_sv_src" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)
+    if [ "$_sv_top" != "[" ]; then
     if ! grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$_sv_src" 2>/dev/null \
         && ! grep -q '"popup_rules"[[:space:]]*:' "$_sv_src" 2>/dev/null \
         && ! grep -q '"keywords"[[:space:]]*:' "$_sv_src" 2>/dev/null; then
         SKIP_RULES_ERR="不是 mylove-skip-rules/1 格式（缺 format 字段；带 popup_rules/keywords 的自定义文件可导入）"; return 1; fi
     grep -qE '"(rules|popup_rules|keywords)"[[:space:]]*:[[:space:]]*\[' "$_sv_src" 2>/dev/null || { SKIP_RULES_ERR='缺 rules/popup_rules/keywords 数组'; return 1; }
+    fi
     _sv_bal=$(skip_rules_balanced "$_sv_src") || { SKIP_RULES_ERR="JSON ${_sv_bal:-括号/引号不配对}"; return 1; }
     if grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$_sv_src" 2>/dev/null; then
         grep -qE '"version"[[:space:]]*:[[:space:]]*"[0-9A-Za-z._-]{1,40}"' "$_sv_src" 2>/dev/null || { SKIP_RULES_ERR='缺合法 version 字段（1~40 位字母数字._-）'; return 1; }
@@ -2825,18 +2851,30 @@ skip_rules_validate() { # v3.38 $1 候选规则文件；0=合规。不合规时�
     case "$_sv_cnt" in ''|*[!0-9]*) _sv_cnt=0 ;; esac
     # v3.43 popup_rules 纯 id/text 规则没有 matches/keywords 数组也算可执行
     if [ "$_sv_cnt" -lt 1 ]; then
-        grep -qE '"popup_rules"[[:space:]]*:[[:space:]]*\[[[:space:]]*\{' "$_sv_src" 2>/dev/null \
-            || { SKIP_RULES_ERR='缺少 matches 数组（没有可执行规则）'; return 1; }
+        if [ "$_sv_top" = "[" ]; then
+            grep -q '"' "$_sv_src" 2>/dev/null \
+                || { SKIP_RULES_ERR='顶层 keywords 数组为空'; return 1; }
+            _sv_cnt=1; _sv_tot=1; _sv_arr=1
+        else
+            grep -qE '"popup_rules"[[:space:]]*:[[:space:]]*\[[[:space:]]*\{' "$_sv_src" 2>/dev/null \
+                || { SKIP_RULES_ERR='缺少 matches 数组（没有可执行规则）'; return 1; }
+        fi
     fi
     [ "$_sv_cnt" -gt 2000 ] && { SKIP_RULES_ERR="规则条数 ${_sv_cnt} 超过 2000 上限"; return 2; }
     _sv_tot=$(grep -oE '"(matches|keywords)"' "$_sv_src" 2>/dev/null | wc -l | tr -d ' ')
     [ "$_sv_tot" = "$_sv_cnt" ] || { SKIP_RULES_ERR="有规则缺 matches 数组或写坏了（matches 出现 ${_sv_tot} 次，数组 ${_sv_cnt} 个）"; return 1; }
-    _sv_arr=$(grep -oE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$_sv_src" 2>/dev/null | wc -l | tr -d ' ')
+    _sv_arr=$(tr -d '\n' < "$_sv_src" 2>/dev/null | grep -oE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[[^]]*\]' | wc -l | tr -d ' ')
     [ "$_sv_arr" = "$_sv_cnt" ] || { SKIP_RULES_ERR="matches 数组写坏了（应为单层字符串数组，每个数组占一行内）"; return 1; }
-    grep -qE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]' "$_sv_src" 2>/dev/null && { SKIP_RULES_ERR='有规则 matches/keywords 是空数组'; return 1; }
+    tr -d '\n' < "$_sv_src" 2>/dev/null | grep -qE '"(matches|keywords)"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]' && { SKIP_RULES_ERR='有规则 matches/keywords 是空数组'; return 1; }
+    [ "$_sv_top" = "[" ] && tr -d ' \t\r\n' < "$_sv_src" 2>/dev/null | grep -qx '\[\]' && { SKIP_RULES_ERR='顶层 keywords 数组为空'; return 1; }
     _sv_ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][0-9]*\)\..*/\1/p' "$_sv_src" 2>/dev/null | head -n 1)
     case "$_sv_ver" in ''|*[!0-9]*) ;; *) [ "$_sv_ver" -lt 2026 ] && { SKIP_RULES_ERR="规则库版本字段过期（$_sv_ver），已拒绝"; return 1; } ;; esac
     return 0
+}
+skip_rules_ok_file() { # 诊断口径与导入一致：自有格式/popup/keywords/顶层数组都算 ok
+    [ -f "$1" ] || return 0
+    head -c 4096 "$1" 2>/dev/null | grep -qE 'mylove-skip-rules/1|"popup_rules"|"keywords"' && return 0
+    [ "$(head -c 64 "$1" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)" = "[" ]
 }
 skip_rules_install_file() { # src -> 校验后原子替换 DATA 与小应用目录；失败不落盘，返回 1/2（原因在 SKIP_RULES_ERR）
     src="$1"
@@ -2966,7 +3004,8 @@ cmd_import_skip_rules() { # b64(json)：只支持本项目自有格式 mylove-sk
     tmp="$DATA/.skip_rules_imp.$$"; rm -f "$tmp"
     if ! decode_limited "$1" "$tmp"; then rm -f "$tmp"; printf '{"ok":false,"error":"导入文件过大（上限 64KB）或解码失败"}
 '; return 1; fi
-    if grep -q '"popup_rules"[[:space:]]*:' "$tmp" 2>/dev/null \
+    if [ "$(head -c 64 "$tmp" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)" = "[" ] \
+        || grep -q '"popup_rules"[[:space:]]*:' "$tmp" 2>/dev/null \
         || { grep -q '"keywords"[[:space:]]*:' "$tmp" 2>/dev/null \
              && ! grep -q '"format"[[:space:]]*:[[:space:]]*"mylove-skip-rules/1"' "$tmp" 2>/dev/null; }; then
         if skip_rules_validate "$tmp"; then
@@ -3022,7 +3061,15 @@ cmd_diag_full() { cmd_diag_impl full; }
 # 改 diag-part 逐个取（每包 <9KB），WebUI 分段拼回；上传走
 # 内部 full 版不经桥，内容不减。
 cmd_diag_part() {
-    _f=""; _cap=4096
+    # v3.44 诊断真修：v3.42 拆分后单包仍有数 KB，真机桥
+    # 仍截断成坏 JSON。现每包压到约 1.4KB 内：字段分组
+    # diag_meta/diag_a11y/diag_rules 逐包取，日志文件每包
+    # 只带尾部 1024 字节；上传走内部 full 版内容不减。
+    case "$1" in
+        diag_meta|diag_a11y|diag_rules)
+            cmd_diag_impl "$1"; return ;;
+    esac
+    _f=""; _cap=1024
     case "$1" in
         service_log) _f="$DATA/service.log" ;;
         engine_log) _f="$DATA/engine.log" ;;
@@ -3030,9 +3077,9 @@ cmd_diag_part() {
         last_exit) _f="$DATA/engine.exit" ;;
         float_log) _f="$FLOAT_DIR/a11y_clicks.txt" ;;
         splash_tree) _f="$FLOAT_DIR/splash_tree.txt" ;;
-        browser_tree) _f="$FLOAT_DIR/browser_tree.txt"; _cap=6144 ;;
+        browser_tree) _f="$FLOAT_DIR/browser_tree.txt" ;;
         browser_windows) _f="$FLOAT_DIR/browser_windows.txt" ;;
-        splash_snapshot) _f="$DATA/splash_snapshot.txt"; _cap=6144 ;;
+        splash_snapshot) _f="$DATA/splash_snapshot.txt" ;;
         *) echo '{"ok":false,"error":"unknown diag part"}'; return 1 ;;
     esac
     _b=""
@@ -3103,7 +3150,7 @@ cmd_diag_impl() {
     if [ -f "$DATA/a11y_apps.txt" ] && grep -qiE 'browser|chrome|firefox|sbrowser|quark|ucmobile|kiwi|vivaldi|duckduckgo|ecosia|yandex|sogou' "$DATA/a11y_apps.txt" 2>/dev/null; then
         diag_browser_listed=true
     fi
-    diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r')
+    diag_browser_scan=$(head -n 1 "$FLOAT_DIR/browser_tree.txt" 2>/dev/null | tr -d '\r' | cut -c1-300)
     diag_browser_tree_ok=false; [ -f "$FLOAT_DIR/browser_tree.txt" ] && diag_browser_tree_ok=true
     diag_browser_windows_ok=false; [ -f "$FLOAT_DIR/browser_windows.txt" ] && diag_browser_windows_ok=true
     # v3.34 诊断折进：被拦域名 Top8（流量日志开着时按最近 256KB 日志统计，
@@ -3152,7 +3199,7 @@ cmd_diag_impl() {
                   out=""; for (i=1;i<=n && i<=8;i++) out=out (i>1?",":"") dd[i]
                   print out }' "$leak_cr" -)
     fi
-    [ -n "$diag_block_top" ] || diag_block_top=$(grep -E '^top=' "$DATA/runtime.state" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | cut -c1-600)
+    [ -n "$diag_block_top" ] || diag_block_top=$(grep -E '^top=' "$DATA/runtime.state" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' | cut -c1-400)
     # v3.35：诊断里同样标出「已加白」（现读白名单，与首页 Top 同口径）
     diag_block_top_white=""
     [ -n "$diag_block_top" ] && diag_block_top_white=$(printf '%s\n' "$diag_block_top" | tr ',' '\n' | sed 's/:[0-9]*$//' | white_cover_list)
@@ -3182,6 +3229,60 @@ cmd_diag_impl() {
     diag_click_stats=""
     if [ -f "$FLOAT_DIR/a11y_clicks.txt" ]; then
         diag_click_stats=$(awk '{c[$2]++} END{printf "跳过 %d · 关闭广告卡 %d · 关闭弹窗广告 %d · 关闭网页弹窗 %d · 关闭应用浮层 %d · 不感兴趣 %d", c["跳过"], c["关闭广告卡"], c["关闭弹窗广告"], c["关闭网页弹窗"], c["关闭应用浮层"], c["不感兴趣"]}' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null)
+    fi
+    # v3.44 字段全清洗：数值/布尔只许合法字面量，字符串
+    # 全转义，任一字段坏掉都不再打坏整份 JSON
+    _num() { case "$1" in ''|*[!0-9-]*) echo "${2:-0}" ;; *) echo "$1" ;; esac; }
+    _bool() { case "$1" in true|false) echo "$1" ;; *) echo false ;; esac; }
+    if [ "$_diag_mode" = "lite" ]; then
+        printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"boot_completed":"%s","profile":"%s","scope":"%s","adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"version_linkage":"%s"}\n' \
+            "$(json_escape "$version")" \
+            "$([ -n "$pid" ] && echo true || echo false)" "$(_num "${pid:-0}")" \
+            "$(_bool "$ready_ok")" "$(_num "$(cfg_bool autostart 1)")" \
+            "$boot_completed" "$(profile_get)" \
+            "$(cfg_enum scope global global apps)" \
+            "$(_num "$adclean_vc")" "$(_num "$adclean_want")" \
+            "$(_bool "$(a11y_running)")" "$(_num "$a11y_clean_now")" \
+            "$(_num "$a11y_speed_now" 2)" \
+            "$(json_escape "$(version_linkage)")"
+        return
+    fi
+    if [ "$_diag_mode" = "diag_meta" ]; then
+        printf '{"ok":true,"autostart_off_marker":%s,"meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"meta_autogen":%s}\n' \
+            "$([ -f "$DATA/.autostart_off" ] && echo true || echo false)" \
+            "$(meta_state)" "$(_num "$meta_lines")" "$(_num "$icons_count")" \
+            "$(json_escape "$tools")" "$(json_escape "$(desired_get)")" \
+            "$(_num "${wpid_now:-0}")" "$(_num "$(state_get started 0)")" \
+            "$(_num "$restarts")" \
+            "$([ "${ML_META_AUTOGEN:-}" = "1" ] && echo true || echo false)"
+        return
+    fi
+    if [ "$_diag_mode" = "diag_a11y" ]; then
+        printf '{"ok":true,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"a11y_click_stats":"%s","a11y_sig_conflict":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s}\n' \
+            "$(_bool "$a11y_has_browser_now")" "$(_bool "$diag_browser_listed")" \
+            "$(json_escape "$diag_browser_scan")" \
+            "$(_bool "$diag_browser_tree_ok")" "$(_bool "$diag_browser_windows_ok")" \
+            "$(_num "$diag_a11y_backoff")" "$(_num "$a11y_speed_cfg" 2)" \
+            "$(_num "$diag_a11y_speed_eff" -1)" "$(json_escape "$diag_a11y_fg")" \
+            "$(json_escape "$diag_a11y_scr")" "$(json_escape "$diag_a11y_apk_match")" \
+            "$(_hp=$(cat "$DATA/.a11y_heal_pause" 2>/dev/null | tr -d ' \r\n'); case "$_hp" in ''|*[!0-9]*) echo false ;; *) [ $(( $(date +%s) - _hp )) -lt 21600 ] && echo true || echo false ;; esac)" \
+            "$([ -f "$DATA/a11y_install.err" ] && echo true || echo false)" \
+            "$(json_escape "$diag_click_stats")" \
+            "$([ -f "$DATA/.a11y_sig_conflict" ] && echo true || echo false)" \
+            "$(json_escape "$(awk '{print $1}' "$DATA/.a11y_precheck" 2>/dev/null | head -n 1)")" \
+            "$(if command -v pm >/dev/null 2>&1 && pm list packages "$A11Y_PKG" 2>/dev/null | grep -qx "package:$A11Y_PKG"; then echo true; else echo false; fi)"
+        return
+    fi
+    if [ "$_diag_mode" = "diag_rules" ]; then
+        printf '{"ok":true,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"skip_rules_ok":%s}\n' \
+            "$(json_escape "$skip_ver")" "$(_num "$skip_hits")" \
+            "$(json_escape "$diag_block_top")" \
+            "$(json_escape "$diag_block_top_white")" \
+            "$(json_escape "$diag_leak")" \
+            "$(_num "$(grep -o 'matches' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')")" \
+            "$(_num "$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1)")" \
+            "$(skip_rules_ok_file "$DATA/skip_rules.json" && echo true || echo false)"
+        return
     fi
     printf '{"ok":true,"version":"%s","running":%s,"pid":%s,"ready":%s,"autostart":%s,"autostart_off_marker":%s,"boot_completed":"%s","profile":"%s","scope":"%s","meta_state":"%s","meta_lines":%s,"meta_icons":%s,"tools":"%s","service_log":"%s","engine_log":"%s","meta_log":"%s","float_log":"%s","desired":"%s","watchdog_pid":%s,"engine_started":%s,"engine_restarts":%s,"last_exit":"%s","meta_autogen":%s,"adclean_vc":%s,"adclean_want":%s,"a11y_running":%s,"a11y_clean":%s,"a11y_speed":%s,"a11y_has_browser":%s,"a11y_browser_listed":%s,"browser_scan":"%s","browser_tree_ok":%s,"browser_windows_ok":%s,"splash_tree":"%s","browser_tree":"%s","browser_windows":"%s","a11y_backoff":%s,"a11y_speed_cfg":%s,"a11y_speed_eff":%s,"a11y_fg":"%s","a11y_screen":"%s","a11y_apk_match":"%s","a11y_heal_paused":%s,"a11y_install_err":%s,"skip_rules_version":"%s","skip_rule_hits":%s,"block_top":"%s","block_top_white":"%s","leak_candidates":"%s","splash_snapshot":"%s","a11y_click_stats":"%s","skip_rules_count":%s,"skip_rule_last_hit":%s,"a11y_sig_conflict":%s,"skip_rules_ok":%s,"a11y_precheck":"%s","a11y_pkg_registered":%s,"version_linkage":"%s"}\n' \
         "$(json_escape "$version")" \
@@ -3217,7 +3318,7 @@ cmd_diag_impl() {
         "$(grep -o 'matches' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')" \
         "$(v=$(awk '{print $3+0}' "$FLOAT_DIR/skip_rule_hits.txt" 2>/dev/null | head -n 1); echo ${v:-0})" \
         "$([ -f "$DATA/.a11y_sig_conflict" ] && echo true || echo false)" \
-        "$(if [ -f "$DATA/skip_rules.json" ]; then head -c 4096 "$DATA/skip_rules.json" 2>/dev/null | grep -q 'mylove-skip-rules/1' && echo true || echo false; else echo true; fi)" \
+        "$(skip_rules_ok_file "$DATA/skip_rules.json" && echo true || echo false)" \
         "$(awk '{print $1}' "$DATA/.a11y_precheck" 2>/dev/null | head -n 1)" \
         "$(if command -v pm >/dev/null 2>&1 && pm list packages "$A11Y_PKG" 2>/dev/null | grep -qx "package:$A11Y_PKG"; then echo true; else echo false; fi)" \
         "$(json_escape "$(version_linkage)")"
@@ -3244,7 +3345,7 @@ cmd_upload_issue() {
     # v3.34：被拦 Top / 漏网候选按脱敏约定不上传（剥掉字段）
     # v3.38：点击记录只留「时间+动作」并给包名打码；引擎日志整行剥掉「自动判定广告加入拦截：域名」（不上传任何域名）
     diag_json=$(cmd_diag_full | sed 's/,"block_top":"[^"]*"//; s/,"leak_candidates":"[^"]*"//')
-    _flt_plain=$(awk '{ if (NF >= 3) print $1, $2, "[包名已脱敏]"; else print }' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c 32768)
+    _flt_plain=$(awk '{ if (NF >= 3) print $1, $2, "[包名已脱敏]"; else print }' "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | tail -c "$CLICK_TAIL")
     _flt_b64=$(printf '%s' "$_flt_plain" | base64 | tr -d '\n')
     _eng_b64=$(grep -v '自动判定广告加入拦截' "$DATA/engine.log" 2>/dev/null | tail -c 4096 | base64 | tr -d '\n')
     diag_json=$(printf '%s' "$diag_json" | json_swap_field float_log "$_flt_b64" | json_swap_field engine_log "$_eng_b64")
@@ -3605,7 +3706,7 @@ case "$1" in
         ensure_defaults
         a11y_autoblock_process
         clicks_b64=""; auto_b64=""
-        [ -f "$FLOAT_DIR/a11y_clicks.txt" ] && clicks_b64=$(tail -c 32768 "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')
+        [ -f "$FLOAT_DIR/a11y_clicks.txt" ] && clicks_b64=$(tail -c "$CLICK_TAIL" "$FLOAT_DIR/a11y_clicks.txt" 2>/dev/null | base64 | tr -d '\n')
         [ -f "$DATA/a11y_autoblock.txt" ] && auto_b64=$(tail -c 4096 "$DATA/a11y_autoblock.txt" 2>/dev/null | base64 | tr -d '\n')
         printf '{"ok":true,"clicks":"%s","autoblock":"%s"}\n' "$clicks_b64" "$auto_b64"
         ;;

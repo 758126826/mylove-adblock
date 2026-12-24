@@ -1608,7 +1608,13 @@ async function ctl(args){
     (r.stderr ? "：" + r.stderr.trim().slice(0,120) : ""));
   let parsed;
   try { parsed = JSON.parse(line); }
-  catch(e){ throw new Error("ctl 输出不是 JSON：" + line.slice(0,120)); }
+  catch(e){
+    // v3.44 多行/带杂音输出再试整段解析；仍失败报长度与
+    // 尾部，方便定位是截断还是字段坏，不只给开头 120 字
+    try { parsed = JSON.parse(r.stdout.trim()); }
+    catch(e2){ throw new Error("ctl 输出不是 JSON（长" + line.length +
+      "）：" + line.slice(0,120) + " …尾：" + line.slice(-80)); }
+  }
   if (r.code !== 0 && parsed.ok === undefined)
     throw new Error("ctl 退出码 " + r.code +
       (r.stderr ? "：" + r.stderr.trim().slice(0,120) : ""));
@@ -3999,7 +4005,12 @@ async function loadDiag(){
   }
   try {
     const d = await ctl("diag");
-    // v3.42 诊断拆分：大字段逐个小包取，防桥截断成坏 JSON
+    // v3.44 诊断拆分：字段分组+日志逐个小包取（每包约
+    // 1.4KB 内），防桥截断成坏 JSON；任一小包失败不拖垮整份
+    for (const part of ["diag_meta","diag_a11y","diag_rules"]) {
+      try { const r = await ctl("diag-part " + part);
+            if (r && r.ok) Object.assign(d, r); } catch(e){}
+    }
     for (const part of ["service_log","engine_log","meta_log","last_exit",
         "float_log","splash_tree","browser_tree","browser_windows",
         "splash_snapshot"]) {

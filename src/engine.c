@@ -3983,11 +3983,18 @@ static int check_skip_rules_file(const char *path) {
     JsonCheck j; memset(&j, 0, sizeof(j));
     j.t = (const char *)buf; j.len = len;
     jc_ws(&j);
-    if (j.pos >= j.len || j.t[j.pos] != '{') {
-        printf("bad: 顶层应为 JSON 对象（位置 %zu）\n", j.pos);
+    /* v3.44 纯顶层 keywords 数组 ["跳过","关闭广告"] 也合法，
+     * 与 shell 放行口径一致，不再报不是格式 */
+    if (j.pos < j.len && j.t[j.pos] == '[') {
+        if (!jc_array(&j, 0, "keywords")) {
+            printf("bad: JSON 解析失败（位置 %zu：%s）\n",
+                   j.err_pos, j.err_msg ? j.err_msg : "语法错误");
+            free(buf); return 1;
+        }
+    } else if (j.pos >= j.len || j.t[j.pos] != '{') {
+        printf("bad: 顶层应为 JSON 对象或 keywords 数组（位置 %zu）\n", j.pos);
         free(buf); return 1;
-    }
-    if (!jc_value(&j, 0, NULL)) {
+    } else if (!jc_value(&j, 0, NULL)) {
         printf("bad: JSON 解析失败（位置 %zu：%s）\n",
                j.err_pos, j.err_msg ? j.err_msg : "语法错误");
         free(buf); return 1;
