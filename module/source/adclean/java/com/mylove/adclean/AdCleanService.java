@@ -747,7 +747,10 @@ public class AdCleanService extends AccessibilityService {
         "立即下载","卸载","转账","提现","密码","验证码","同意","允许",
         "领取","开通","会员","续费","订购","购买","下单","确认","立即",
         "打开","查看详情","关注","分享","充值","借款","还款","开户",
-        "签约","注销","发送","拨打","接听"};
+        "签约","注销","发送","拨打","接听",
+        "开通会员","立即领取","立即购买","下载安装","继续","确定",
+        "稍后","去看看","详情","试用","体验","解锁","免费领取",
+        "同意并继续"};
     // v3.39 keywords 绑动作：规则 action 只能是动作白名单之一，
     // 语义按动作映射，映射不到整条拒绝并报错（skip_rules_error.txt）
     private static final String[] RULE_ACTIONS = {
@@ -762,16 +765,32 @@ public class AdCleanService extends AccessibilityService {
         return null; // 不在白名单：映射不到
     }
     private boolean semanticForAction(String action, String m) {
+        // v3.40 根因修复：旧版只认「关闭广告/关闭弹窗」连写，
+        // 「关闭网页弹窗/关闭应用浮层/不感兴趣/Close」全被语义
+        // 过滤丢弃，规则永远不执行。现按动作白名单认全：
+        // 动作名本身、纯 keywords、带字段前缀的写法都算。
         String n = norm(m);
-        // 收窄过宽词：单独「关闭/close」太宽不算语义，必须带广告/弹窗/
-        // 按钮等限定或 id 特征；「跳过/skip」保留（启动页专用语义）
         if ("跳过".equals(action))
             return n.contains("跳过") || n.contains("skip");
         return n.contains("关闭广告") || n.contains("关闭弹窗")
+            || n.contains("关闭网页弹窗") || n.contains("关闭应用浮层")
+            || n.contains("关闭广告卡") || n.contains("不感兴趣")
             || n.contains("关闭按钮") || n.contains("关闭此")
-            || n.contains("close_ad") || n.contains("ad_close")
+            || n.contains("closead") || n.contains("adclose")
             || n.contains("dismiss") || n.contains("text=x")
-            || n.contains("desc=x");
+            || n.contains("desc=x") || n.equals("close")
+            || n.endsWith("=close") || n.contains("text=关闭")
+            || n.contains("desc=关闭");
+    }
+    private static int actionRank(String a) {
+        // 候选优先级：跳过 > 关闭广告卡 > 关闭弹窗广告 >
+        // 关闭网页弹窗 > 关闭应用浮层
+        if ("跳过".equals(a)) return 50;
+        if ("关闭广告卡".equals(a)) return 40;
+        if ("关闭弹窗广告".equals(a)) return 30;
+        if ("关闭网页弹窗".equals(a)) return 20;
+        if ("关闭应用浮层".equals(a)) return 10;
+        return 0;
     }
     private void ruleError(String msg) {
         try {
@@ -846,15 +865,17 @@ public class AdCleanService extends AccessibilityService {
                                readRuleFile("custom_a11y_rules.json") };
             if (jsons[0].isEmpty() && jsons[1].isEmpty()) {
                 jsons[0] = "{\"format\":\"mylove-skip-rules/1\",\"version\":\"builtin\",\"rules\":["
-                    + "{\"package\":\"*\",\"matches\":[\"text*=跳过\"]},"
-                    + "{\"package\":\"*\",\"matches\":[\"text=关闭广告\",\"desc=关闭广告\"]},"
-                    + "{\"package\":\"*\",\"matches\":[\"id*=skip&text*=跳过\"]}]}";
+                    + "{\"package\":\"*\",\"action\":\"跳过\",\"keywords\":[\"跳过\",\"跳过广告\"]},"
+                    + "{\"package\":\"*\",\"action\":\"关闭广告卡\",\"keywords\":[\"关闭广告\"]},"
+                    + "{\"package\":\"*\",\"action\":\"关闭弹窗广告\",\"keywords\":[\"关闭弹窗广告\",\"关闭网页弹窗\"]},"
+                    + "{\"package\":\"*\",\"action\":\"关闭应用浮层\",\"keywords\":[\"关闭应用浮层\",\"不感兴趣\",\"Close\"]}]}";
             }
             for (String json : jsons) {
                 if (json.isEmpty()) continue;
                 // 自有格式，或带 popup_rules 的自定义文件；按 key 取值与字段顺序无关
                 if (!json.contains("\"mylove-skip-rules/1\"")
-                        && !json.contains("\"popup_rules\"")) continue;
+                        && !json.contains("\"popup_rules\"")
+                        && !json.contains("\"keywords\"")) continue;
                 Matcher vm = RULE_VERSION_RE.matcher(json);
                 if (vm.find()) skipRulesVersion = vm.group(1);
                 Matcher om = RULE_OBJ_RE.matcher(json);
@@ -886,7 +907,8 @@ public class AdCleanService extends AccessibilityService {
                         SkipRule sr = new SkipRule();
                         sr.pkg = pkg; sr.match = m; sr.action = act;
                         // 候选优先级：精确包名 > 通配，多条件 > 单条件
-                        sr.priority = ("*".equals(pkg) ? 0 : 10)
+                        sr.priority = actionRank(act)
+                            + ("*".equals(pkg) ? 0 : 10)
                             + m.split("&").length;
                         out.add(sr);
                     }
@@ -927,7 +949,8 @@ public class AdCleanService extends AccessibilityService {
                     if (!seenRule.add(pkg + "|" + m)) continue;
                     SkipRule sr = new SkipRule();
                     sr.pkg = pkg; sr.match = m; sr.action = act;
-                    sr.priority = ("*".equals(pkg) ? 0 : 10)
+                    sr.priority = actionRank(act)
+                        + ("*".equals(pkg) ? 0 : 10)
                         + m.split("&").length;
                     out.add(sr);
                 }
@@ -954,7 +977,13 @@ public class AdCleanService extends AccessibilityService {
         for (String cond : sr.match.split("&")) {
             cond = cond.trim();
             if (cond.isEmpty()) return false;
-            String field = "text", op = "*=", want = cond;
+            // v3.40 ! 排除语法：跳过&!领取 = 含跳过且不含领取
+            boolean neg = cond.startsWith("!");
+            if (neg) cond = cond.substring(1).trim();
+            if (cond.isEmpty()) return false;
+            // 纯 keywords（无字段前缀）按全等匹配，收窄过宽词：
+            // 「跳过」不再包含匹配整句，倒计时变体由原生 isSkip 认
+            String field = "text", op = "=", want = cond;
             Matcher cm = RULE_COND_RE.matcher(cond);
             if (cm.matches()) {
                 field = cm.group(1); op = cm.group(2); want = cm.group(3);
@@ -982,6 +1011,7 @@ public class AdCleanService extends AccessibilityService {
                 } catch (Throwable e) { return false; }
             } else ok = condMatch(text, op, want)
                     || condMatch(desc, op, want);
+            if (neg) ok = !ok;
             if (!ok) return false;
         }
         return r.width() > 0 && r.width() <= 640 && r.height() > 0
@@ -1141,17 +1171,18 @@ public class AdCleanService extends AccessibilityService {
                     && !actionDanger(label, desc)) {
                 Rect rr = new Rect(); n.getBoundsInScreen(rr);
                 for (SkipRule sr : rulesOnce) {
-                    if (sr.priority <= ruleNodeScore) break; // 已按优先级排序
+                    // v3.40 候选优先级修复：旧版 priority<=已选分就
+                    // break，可点/角落加分会让后面的高优先级规则
+                    // 被提前截断；现逐条评估按动作优先级选最高
                     if (ruleMatchesNode(sr, pkg, text, desc,
                             n.getViewIdResourceName(), rr, rootRect)) {
-                        int sc = sr.priority + (n.isClickable() ? 2 : 0)
+                        int sc = sr.priority * 10 + (n.isClickable() ? 2 : 0)
                             + (rr.centerX() > rootRect.left + rootRect.width() * 3 / 5 ? 1 : 0);
                         if (sc > ruleNodeScore) {
                             ruleNodeScore = sc; ruleNode = n;
                             ruleNodeAction = sr.action == null
                                 ? "跳过" : sr.action;
                         }
-                        break;
                     }
                 }
             }
@@ -1293,6 +1324,20 @@ public class AdCleanService extends AccessibilityService {
             for (AccessibilityNodeInfo sn : skipNodes)
                 if (sn.isVisibleToUser()
                         && clickNode(sn, pkg, "跳过", now)) return;
+            // v3.40 关闭类规则不受启动页新鲜窗口门槛限制：
+            // 评论区/信息流广告不在启动页时段，旧版规则候选被
+            // freshWindow 门槛挡住永远不点。跳过类仍守门槛。
+            if (ruleNode != null && ruleNode.isVisibleToUser()
+                    && !"跳过".equals(ruleNodeAction)) {
+                Rect rb0 = new Rect(); ruleNode.getBoundsInScreen(rb0);
+                String rsig0 = pkg + rb0.toShortString();
+                if (!(rsig0.equals(lastRuleSig)
+                        && now - lastRuleClickMs < 5000)
+                        && clickNode(ruleNode, pkg, ruleNodeAction, now)) {
+                    lastRuleSig = rsig0; lastRuleClickMs = now;
+                    noteRuleHit(); return;
+                }
+            }
             // v3.35 规则引擎命中（同一新鲜/广告证据门槛，防误点正常跳过）
             if (ruleNode != null && ruleNode.isVisibleToUser()) {
                 Rect rb = new Rect(); ruleNode.getBoundsInScreen(rb);
@@ -1691,7 +1736,9 @@ public class AdCleanService extends AccessibilityService {
         int maxW = "跳过".equals(what) ? 640 : 500;
         if (r.width() <= 0 || r.height() <= 0 || r.width() > maxW || r.height() > 300)
             return false;
-        if ("跳过".equals(what)) {
+        // v3.40 危险词校验覆盖全部动作（旧版只查跳过，
+        // 关闭类动作点前不校验，含领取/开通等的按钮会被点）
+        {
             CharSequence ct = n.getText(), cd = n.getContentDescription();
             if (actionDanger(ct == null ? "" : ct.toString(),
                     cd == null ? "" : cd.toString())) return false;
@@ -2394,8 +2441,10 @@ public class AdCleanService extends AccessibilityService {
             if (c == '×' || c == '✕') c = 'x';
             b.append(c);
         }
+        // v3.40 归一化补标点：中英文标点全去掉，文案与规则
+        // 关键词同一口径（「跳过！」「Close.」都能认）
         return b.toString().toLowerCase()
-            .replaceAll("[\\s\\[\\]【】()（）·|/\\-—_]", "");
+            .replaceAll("[\\s\\p{Punct}，。、？！：；·…—「」『』【】《》〈〉“”‘’]", "");
     }
     static boolean isSkip(String s) {
         if (s.isEmpty() || s.length() > 24 || never(s)) return false;
@@ -2413,23 +2462,26 @@ public class AdCleanService extends AccessibilityService {
         // v3.22 放宽：短文案里带「跳过」就算（如「广告5s·跳过」
         // 「跳过广告5秒后关闭」），整句正文（带句号逗号）不算；
         // 点不点仍受新鲜窗口/广告标记/角落位置三重校验
-        if (s.length() <= 16 && norm(s).contains("跳过")
-                && !s.contains("。") && !s.contains("，")
-                && !s.contains("、") && !s.contains("？")
-                && !s.contains("！"))
+        // v3.40 收窄过宽词：不再「含跳过就算」，只认跳过在
+        // 首尾的短文案（广告跳过/跳过广告5秒等），正文不误点
+        String nn = norm(s);
+        if (s.length() <= 16 && (nn.startsWith("跳过")
+                || nn.endsWith("跳过") || nn.contains("跳过广告")
+                || nn.contains("点击跳过")))
             return true;
-        return low.length() <= 16 && low.contains("skip")
-                && !low.contains(".") && !low.contains(",");
+        return low.length() <= 16 && (low.startsWith("skip")
+                || low.endsWith("skip") || low.contains("skipad"));
     }
 
     // v3.21 关广告后提示的关闭文案（只在刚点过广告时点，见 scan）
     static boolean isPromptDismiss(String s) {
         if (s.isEmpty() || s.length() > 10 || never(s)) return false;
         String t = norm(s);
+        // v3.40 去掉「好的/ok」通用词，防误点正常弹窗
         return t.equals("知道了") || t.equals("我知道了")
-                || t.equals("好的") || t.equals("了解了")
+                || t.equals("了解了")
                 || t.equals("关闭提示") || t.equals("不再提示")
-                || t.equalsIgnoreCase("gotit") || t.equalsIgnoreCase("ok");
+                || t.equalsIgnoreCase("gotit");
     }
 
     // 不感兴趣菜单项
@@ -2958,8 +3010,15 @@ public class AdCleanService extends AccessibilityService {
         if (t.equals("×") || t.equals("✕") || t.equals("✖")
                 || t.equals("╳") || t.equals("✗") || t.equals("✘")
                 || low.equals("x")) return true;
-        if (low.contains("关闭") || low.contains("close")
-                || low.contains("dismiss")) return true;
+        // v3.40 收窄过宽词：关闭/close 不再包含匹配，
+        // 只认全等集合与带广告/弹窗限定的文案
+        if (t.equals("关闭") || t.equals("关闭广告")
+                || t.equals("关闭弹窗") || t.equals("关闭网页弹窗")
+                || t.equals("关闭应用浮层") || t.equals("关闭广告卡")
+                || t.equals("关闭此广告") || t.equals("关闭按钮")
+                || t.equals("点击关闭") || t.equals("不感兴趣")
+                || low.equals("close") || low.equals("closead")
+                || low.equals("dismiss")) return true;
         return t.equals("不再显示");
     }
 }

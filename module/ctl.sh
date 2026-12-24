@@ -240,8 +240,19 @@ queue_num() {
 json_escape() {
     printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037\177' | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g'
 }
-json_swap_field() { # $1 字段名 $2 新值(base64 安全字符)：stdin JSON 换字段值，上传脱敏用
-    sed "s/\"$1\":\"[^\"]*\"/\"$1\":\"$2\"/"
+json_swap_field() { # $1 字段名 $2 新值(base64)：stdin JSON 换字段值
+    # v3.40 不用 sed 分隔符：base64 含 / 时旧写法报错打坏上传
+    # JSON。改 awk 按子串定位替换，值里任何字符都不影响。
+    awk -v f="$1" -v v="$2" '{
+        key = "\"" f "\":\""
+        i = index($0, key)
+        if (i > 0) {
+            rest = substr($0, i + length(key))
+            j = index(rest, "\"")
+            if (j > 0) $0 = substr($0, 1, i + length(key) - 1) v substr(rest, j)
+        }
+        print
+    }'
 }
 # ---------- 引擎进程身份（P0-3：防 PID 复用误杀） ----------
 daemon_pid() {
@@ -1078,6 +1089,8 @@ ensure_defaults_inner() {
     ensure_key a11y_speed 2
     # v3.38：规则库更新源地址由用户自填（留空=只用内置离线规则，不硬编码任何第三方地址）
     ensure_key skip_rules_url ""
+    # v3.40 跳过规则并入同步可选（默认开；关掉则只手动更新规则库）
+    ensure_key skip_rules_sync 1
     # v2.6 改名迁移：公众号去广告加强新键 mp_ad（旧 tencent_ad/wechat_ad 自动迁移）
     if ! grep -qE '^mp_ad=' "$DATA/config.conf" 2>/dev/null; then
         echo "mp_ad=$(cfg_bool tencent_ad "$(cfg_bool wechat_ad 1)")" >> "$DATA/config.conf"
@@ -1386,8 +1399,15 @@ cmd_sync() { # $1=manual|auto $2=可选档位覆盖（默认当前档位，只�
     case "$added" in ''|*[!0-9]*) added=0 ;; esac
     case "$removed" in ''|*[!0-9]*) removed=0 ;; esac
     new_version=$(manifest_state_get version "$sync_profile")
-    printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s"}\n' \
-        "$sync_profile" "$changed" "$activated" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version"
+    # v3.40 跳过规则并入同步（可选）：开关开且填了 https 源才
+    # 跟着更新；失败/无新版不影响 DNS 同步结果，手动按钮保留
+    skip_sync="off"
+    if [ "$(cfg_bool skip_rules_sync 1)" = "1" ] && [ -n "$(cfg_get skip_rules_url "")" ]; then
+        if cmd_update_skip_rules >/dev/null 2>&1; then skip_sync="updated"
+        else skip_sync="kept"; fi
+    fi
+    printf '{"ok":true,"profile":"%s","changed":%s,"activated":%s,"old_black":%s,"new_black":%s,"added":%s,"removed":%s,"old_version":"%s","version":"%s","skip_rules_sync":"%s"}\n' \
+        "$sync_profile" "$changed" "$activated" "$old_black" "$new_black" "$added" "$removed" "$old_version" "$new_version" "$skip_sync"
 }
 # 回退上一版规则（P1-11）：规则线同步时保留 .prev 备份
 # （rules_light.txt.prev / rules_full.txt.prev，及 manifest/stats 的
@@ -1426,7 +1446,21 @@ cmd_rollback_rules() {
         rm -f "$swap_tmp" "$target.tmp.$$"
         echo '{"ok":false,"error":"回退失败：写入上一版规则失败"}'; return 1; }
     if [ -f "$swap_tmp" ]; then mv -f "$swap_tmp" "$prev" 2>/dev/null; fi
-    printf '%s %s\n' "$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)" "$(date +%s)" > "$DATA/.rollback_version" 2>/dev/null
+    # v3.40 回滚真读标记：读上次回滚版本留痕，跳过规则与快照
+    # 一起退回（skip_rules.json.prev 互换、旧快照丢弃重抓），
+    # 不留半新半旧
+    _rb_prev=$(cat "$DATA/.rollback_version" 2>/dev/null | head -n 1)
+    if [ -f "$DATA/skip_rules.json.prev" ]; then
+        cp -f "$DATA/skip_rules.json" "$DATA/.skip_swap.$$" 2>/dev/null
+        cp -f "$DATA/skip_rules.json.prev" "$DATA/skip_rules.json" 2>/dev/null
+        [ -f "$DATA/.skip_swap.$$" ] && mv -f "$DATA/.skip_swap.$$" "$DATA/skip_rules.json.prev" 2>/dev/null
+        mkdir -p "$FLOAT_DIR" 2>/dev/null
+        cp -f "$DATA/skip_rules.json" "$FLOAT_DIR/skip_rules.json" 2>/dev/null
+        chmod 666 "$FLOAT_DIR/skip_rules.json" 2>/dev/null
+        rm -f "$FLOAT_DIR/splash_tree.txt" "$FLOAT_DIR/browser_tree.txt" \
+            "$FLOAT_DIR/browser_windows.txt" "$FLOAT_DIR/splash_snapshot.txt" 2>/dev/null
+    fi
+    printf '%s %s prev=%s\n' "$(grep -E '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)" "$(date +%s)" "${_rb_prev:-none}" > "$DATA/.rollback_version" 2>/dev/null
     # manifest/stats 的 .prev 一并互换（版本显示与防重放口径一致）
     for f in "$statef" "$statsf"; do
         if [ -f "$f.prev" ]; then
@@ -2182,7 +2216,7 @@ a11y_install() {
     esac
     if [ "$_ok" != "1" ]; then
         # v3.37 安装保护：签名冲突绝不自动卸载（旧版卸了新版装不上会丢
-        # 无障碍层）。只记冲突标记，诊断提示，用户点一键全新安装才卸。
+        # 无障碍层）。只记冲突标记，诊断提示，不自动卸载。
         case "$_out" in
             *UPDATE_INCOMPATIBLE*|*update\ incompatible*|*"signatures do not match"*|*"签名"*|*INCONSISTENT_CERTIFICATES*)
                 printf 'signature_conflict %s\n' "$(date +%s)" > "$DATA/.a11y_sig_conflict" 2>/dev/null
@@ -2190,7 +2224,7 @@ a11y_install() {
                 _cs=$(cat "$DATA/.a11y_sig_log_ts" 2>/dev/null | tr -d ' \r\n'); case "$_cs" in ''|*[!0-9]*) _cs=0 ;; esac
                 if [ $(( $(date +%s) - _cs )) -gt 3600 ]; then
                     printf '%s\n' "$(date +%s)" > "$DATA/.a11y_sig_log_ts" 2>/dev/null
-                    elog "小应用签名冲突：已保留旧版未卸载（不自动卸），需要时点一键全新安装"
+                    elog "小应用签名冲突：已保留旧版未卸载（不自动卸），请手动卸载旧小应用后重开广告清理"
                 fi ;;
         esac
     fi
@@ -2225,7 +2259,19 @@ a11y_enable() {
         elog "版本不一致拒绝启用广告清理：adclean.version=$_vl_av 与模块 versionCode=$_vl_code 推导不一致"
         return 1
     fi
-    a11y_install || true # v3.37 安装失败也启用已有服务，不连带停用
+    a11y_install || true
+    # v3.40 版本不一致真拦截：装完已装 versionCode 与包内仍
+    # 不一致（签名冲突装不上等）拒绝启用并报错，不静默跑旧版
+    if command -v pm >/dev/null 2>&1; then
+        _vl_iv=$(pm list packages --show-versioncode "$A11Y_PKG" 2>/dev/null | sed -n 's/.*versionCode:\([0-9]*\).*/\1/p' | head -n 1)
+        case "$_vl_iv" in ''|*[!0-9]*) ;;
+            *) if [ "$_vl_iv" != "$_vl_av" ]; then
+                elog "版本不一致拒绝启用广告清理：已装 versionCode=$_vl_iv 与包内 $_vl_av 不一致"
+                printf 'version_mismatch installed=%s want=%s %s\n' "$_vl_iv" "$_vl_av" "$(date +%s)" > "$DATA/.a11y_sig_conflict" 2>/dev/null
+                return 1
+            fi ;;
+        esac
+    fi
     command -v settings >/dev/null 2>&1 || return 1
     cur=$(a11y_list_raw)
     [ "$cur" = "__FAIL__" ] && return 1 # 读不到名单不写，防冲掉其他服务
@@ -2798,43 +2844,6 @@ skip_rules_meta() { # 输出 version|hits
     case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
     printf '%s|%s' "$ver" "$hits"
 }
-cmd_a11y_fresh_install() { # v3.38 一键全新安装：先备份点击记录/名单/规则 → 完整卸载 → 安装 → 校验指纹 → 写回
-    ensure_defaults
-    want_sha=$(a11y_apk_sha "$MODDIR/adclean.apk")
-    bk="$DATA/a11y_backup_$(date +%s)"; mkdir -p "$bk" 2>/dev/null
-    for f in a11y_apps.txt a11y_clicks.txt skip_rules.json skip_rule_hits.txt; do
-        [ -f "$FLOAT_DIR/$f" ] && cp -f "$FLOAT_DIR/$f" "$bk/" 2>/dev/null
-        [ -f "$DATA/$f" ] && cp -f "$DATA/$f" "$bk/data-$f" 2>/dev/null
-    done
-    # 只保留最近 3 份备份，旧的清掉（/data 也是用户空间）
-    _n=0
-    for _d in $(ls -1dt "$DATA"/a11y_backup_* 2>/dev/null); do
-        [ -d "$_d" ] || continue
-        _n=$((_n + 1)); [ "$_n" -gt 3 ] && rm -rf "$_d" 2>/dev/null
-    done
-    a11y_disable >/dev/null 2>&1
-    pm uninstall --user 0 "$A11Y_PKG" >/dev/null 2>&1 || true
-    pm uninstall "$A11Y_PKG" >/dev/null 2>&1 || true
-    _out=$(pm install --user 0 "$MODDIR/adclean.apk" 2>&1)
-    _ok=0; case "$_out" in *Success*) _ok=1 ;; esac
-    if [ "$_ok" != "1" ]; then
-        printf '%s\n' "$_out" > "$DATA/a11y_install.err" 2>/dev/null
-        printf '{"ok":false,"error":"全新安装失败（%s），备份在 %s，可重试或刷回旧版"}\n' \
-            "$(printf '%s' "$_out" | tr '\n\r"' '  ' | cut -c1-120)" "$bk"; return 1
-    fi
-    got_path=$(a11y_installed_path 2>/dev/null); got_sha=""
-    [ -n "$got_path" ] && got_sha=$(a11y_apk_sha "$got_path")
-    if [ -n "$want_sha" ] && [ "$want_sha" != "$got_sha" ]; then
-        printf '全新安装后指纹仍不一致：模块 %s / 已装 %s\n' "$want_sha" "${got_sha:-取不到}" > "$DATA/a11y_install.err" 2>/dev/null
-        printf '{"ok":false,"error":"装完指纹与包内不一致（可能被系统安装器拦截），备份在 %s"}\n' "$bk"; return 1
-    fi
-    for f in a11y_apps.txt a11y_clicks.txt skip_rule_hits.txt; do
-        [ -f "$bk/$f" ] && cp -f "$bk/$f" "$FLOAT_DIR/$f" 2>/dev/null && chmod 666 "$FLOAT_DIR/$f" 2>/dev/null
-    done
-    rm -f "$DATA/a11y_install.err" "$DATA/.a11y_sig_conflict" 2>/dev/null
-    a11y_enable >/dev/null 2>&1 || true
-    printf '{"ok":true,"backup":"%s","sha":"%s"}\n' "$bk" "${got_sha:-unknown}"
-}
 cmd_skip_rules_info() {
     ensure_defaults
     meta=$(skip_rules_meta)
@@ -2845,8 +2854,8 @@ cmd_skip_rules_info() {
     _si_cnt=$(grep -o '"matches"' "$DATA/skip_rules.json" 2>/dev/null | wc -l | tr -d ' ')
     case "$_si_cnt" in ''|*[!0-9]*) _si_cnt=0 ;; esac
     _si_err=$(head -n 1 "$FLOAT_DIR/skip_rules_error.txt" 2>/dev/null | cut -c1-200)
-    printf '{"ok":true,"version":"%s","hits":%s,"rules":%s,"valid":%s,"url":"%s","rule_error":"%s"}\n' \
-        "${meta%%|*}" "${meta##*|}" "$_si_cnt" "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")" "$(json_escape "$_si_err")"
+    printf '{"ok":true,"version":"%s","hits":%s,"rules":%s,"valid":%s,"url":"%s","rule_error":"%s","sync_with_dns":%s}\n' \
+        "${meta%%|*}" "${meta##*|}" "$_si_cnt" "$_si_valid" "$(json_escape "$(cfg_get skip_rules_url "")")" "$(json_escape "$_si_err")" "$(cfg_bool skip_rules_sync 1)"
 }
 cmd_update_skip_rules() { # [url] 仅用户点击调用；源地址必须由用户在 config.conf(skip_rules_url)/WebUI 自填
     ensure_defaults
@@ -3167,13 +3176,13 @@ cmd_upload_issue() {
     desc_b64="${1:-}"
     case "$desc_b64" in *[!A-Za-z0-9+/=]*) desc_b64="" ;; esac
     [ "${#desc_b64}" -gt 4096 ] && desc_b64=$(printf '%s' "$desc_b64" | cut -c1-4096)
-    # v3.38 上传前脱敏（点击包名打码、引擎日志剥域名行、Top/漏网剥字段）；
-    # 支持 https 自建地址（ML_ISSUE_URL）；默认接收端暂无 TLS 仍为 http，
-    # 界面如实披露，不硬改 https 把上传弄断（服务器开 TLS 后改默认）
-    url="${ML_ISSUE_URL:-http://121.43.61.114:8789/report}"
+    # v3.40 上传默认 https；http 明文只允许用户自己显式填
+    # ML_ISSUE_URL 时使用，不能作为默认值
+    url="${ML_ISSUE_URL:-https://121.43.61.114:8789/report}"
     case "$url" in
-        https://*|http://*) ;;
-        *) echo '{"ok":false,"error":"上传地址必须以 http:// 或 https:// 开头"}'; return 1 ;;
+        https://*) ;;
+        http://*) [ -n "${ML_ISSUE_URL:-}" ] || { echo '{"ok":false,"error":"上传地址默认只允许 https"}'; return 1; } ;;
+        *) echo '{"ok":false,"error":"上传地址必须以 https:// 开头"}'; return 1 ;;
     esac
     # v3.34：被拦 Top / 漏网候选按脱敏约定不上传（剥掉字段）
     # v3.38：点击记录只留「时间+动作」并给包名打码；引擎日志整行剥掉「自动判定广告加入拦截：域名」（不上传任何域名）
@@ -3376,7 +3385,7 @@ case "$1" in
             fi
         fi
         # v3.38 清理超 1 小时的遗留临时文件（*.tmp.* / .skip_rules_* / .issue-payload.* / *.rot.*），
-        # 一键全新安装备份只留最近 3 份（/data 空间有限，旧备份不能无限堆）
+        # 旧备份只留最近 3 份（/data 空间有限，旧备份不能无限堆）
         _now=$(date +%s)
         for _f in "$DATA"/*.tmp.* "$DATA"/*.tmp "$DATA"/.skip_rules_dl.* "$DATA"/.issue-payload.* "$DATA"/*.rot.* "$DATA"/.srurl.*; do
             [ -f "$_f" ] || continue
@@ -3392,7 +3401,9 @@ case "$1" in
     status) cmd_status ;;
     diag) cmd_diag ;;
     skip-rules-info) cmd_skip_rules_info ;;
-    a11y-fresh-install) cmd_a11y_fresh_install ;;
+    set-skip-rules-sync)
+        case "$2" in 0|1) ensure_defaults; cfg_set skip_rules_sync "$2"; echo '{"ok":true}' ;;
+            *) echo '{"ok":false}'; exit 1 ;; esac ;;
     update-skip-rules) cmd_update_skip_rules "$2" "$3" ;;
     set-skip-rules-url) cmd_set_skip_rules_url "$2" ;;
     import-skip-rules) cmd_import_skip_rules "$2" ;;

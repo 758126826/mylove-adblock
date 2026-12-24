@@ -1005,7 +1005,6 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
         <div class="d" id="a11yState" style="margin-top:6px"></div><div class="btns" style="margin-top:8px"><button id="btnA11ySettings" aria-label="打开系统无障碍设置">打开系统无障碍设置</button>
         <button id="btnA11yApps" aria-label="选择自动跳过应用">选跳过应用</button>
         <button id="btnA11yClicks" aria-label="查看自动点击记录">点击记录</button>
-        <button id="btnA11yFresh" aria-label="签名冲突一键全新安装广告清理小应用">一键全新安装</button>
         <button id="btnSkipRules" aria-label="按已填地址更新开屏跳过规则库">更新规则库</button>
         <button id="btnSkipRulesImport" aria-label="导入开屏跳过规则文件">导入规则</button>
         <input type="file" id="skipRulesFile" accept=".json,application/json" style="display:none"></div>
@@ -1016,6 +1015,9 @@ button.pressing:disabled,button.syncing:disabled{opacity:1}
           <input id="skipRulesUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务器/skip_rules.json" aria-label="规则库更新地址" style="flex:1 1 220px;min-width:0;box-sizing:border-box">
           <button id="btnSkipRulesUrlSave" aria-label="保存规则库地址">保存地址</button>
         </div>
+        <div class="row" style="margin-top:6px"><div><div class="t">跳过规则随同步规则一起更新</div>
+          <div class="d">开：点「同步规则」时顺带更新跳过规则（需已填 https 规则库地址）。关：只点「更新规则库」才更新。</div></div>
+          <label class="switch"><input type="checkbox" id="swSkipSync" data-act aria-label="跳过规则随同步一起更新"><i></i></label></div>
         <div class="d" style="margin-top:6px">点「选跳过应用」像选深度应用一样勾选，不用记包名；原始名单为空，勾选保存后才生效。清理速度（默认极速，闪窗最短接近人眼看不到；极速档误点风险略高，介意可调稳）：</div>
         <div class="seg" id="a11ySpeedSeg" role="group" aria-label="广告清理速度">
           <button type="button" data-speed="0" aria-label="清理速度稳">稳</button>
@@ -3280,17 +3282,6 @@ document.querySelectorAll("#a11ySpeedSeg button").forEach(b => {
     act("set-a11y-speed " + v, "清理速度已保存", {key:"set-a11y-speed"});
   };
 });
-const bfr = $("#btnA11yFresh");
-if (bfr) bfr.onclick = async () => {
-  if (bfr.dataset.busy === "1") return; /* v3.38 防重复点击：卸载重装期间再点不再发第二次 */
-  if (!confirm("签名冲突时用：先备份点击记录和名单，再完整卸载重装广告清理小应用，装好后校验指纹并自动写回名单。继续？")) return;
-  bfr.dataset.busy = "1"; setBtnBusy(bfr, true);
-  try {
-    const r = await ctl("a11y-fresh-install");
-    toast(r && r.ok ? "全新安装完成，名单和点击记录已恢复" : ((r && r.error) || "全新安装失败，备份已保留，可重试"));
-  } catch(e){ toast("全新安装失败：" + (e.message || e)); }
-  finally { delete bfr.dataset.busy; setBtnBusy(bfr, false); }
-};
 const bck = $("#btnA11yClicks");
 if (bck) bck.onclick = async () => {
   const box = $("#a11yClicks");
@@ -4044,7 +4035,7 @@ async function loadDiag(){
         none:"当前未安装"}[(d.a11y_precheck)] || d.a11y_precheck);
       lines.push("小应用装前预检: " + pcTxt +
         "，包记录=" + (d.a11y_pkg_registered ? "在系统包列表里" : "不在") +
-        "，签名冲突=" + (d.a11y_sig_conflict ? "有（保留旧版未卸载；要换包内这版点一键全新安装）" : "无") +
+        "，签名冲突=" + (d.a11y_sig_conflict ? "有（保留旧版未卸载；请手动卸载旧小应用后重开广告清理）" : "无") +
         "，点击统计=" + (d.a11y_click_stats || "（暂无）"));
     }
     if (d.a11y_install_err)
@@ -4230,6 +4221,7 @@ async function refreshSkipRulesState(){
         r.hits + " 次" + (r.valid === false ? "（当前规则文件校验不通过，建议重新导入）" : "") +
         "。规则库地址：" + (cur ? cur : "未填（只用内置离线规则）") +
         "。更新走 https + sha256 + Ed25519 验签，任何一步失败都保留旧规则；导入只支持本项目自有格式 mylove-skip-rules/1。";
+      const sw = $("#swSkipSync"); if (sw) sw.checked = (r.sync_with_dns !== 0 && r.sync_with_dns !== false);
     }
   } catch(e) { }
 }
@@ -4256,6 +4248,11 @@ $("#btnSkipRules").onclick = async (e) => {
     const r = await act("update-skip-rules", "规则库已更新");
     if (r && r.ok) toast("规则库已更新：版本 " + r.version + "，规则 " + (r.rules != null ? r.rules : "?") + " 条");
   } finally { setBtnBusy(btn, false); refreshSkipRulesState(); }
+};
+$("#swSkipSync").onchange = async (e) => {
+  const r = await act("set-skip-rules-sync " + (e.target.checked ? "1" : "0"),
+    e.target.checked ? "跳过规则将随同步一起更新" : "跳过规则改为只手动更新");
+  if (!r || !r.ok) e.target.checked = !e.target.checked;
 };
 $("#btnSkipRulesImport").onclick = () => $("#skipRulesFile").click();
 $("#skipRulesFile").onchange = async (e) => {
