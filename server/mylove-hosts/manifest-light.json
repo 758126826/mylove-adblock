@@ -1,11 +1,11 @@
 {
   "name": "My Love 去广告轻量云规则",
-  "version": "2026.12.24.2",
-  "updated": 1798092159,
-  "expires": 1801980159,
+  "version": "2026.12.30.1",
+  "updated": 1798598628,
+  "expires": 1802486628,
   "rules_file": "rules-light.txt.gz",
-  "sha256": "c72e83f60fd313c858348264972302d755e7d5911690f77eff5fa9a4615e24df",
-  "black": 20400,
+  "sha256": "4cc44168cdd072abd3696a99c0395876a96f109ba54134e2f4aa5a31cfa4406d",
+  "black": 20328,
   "white": 260,
   "sources": [
     "去广告 hosts 种子 13211 条",
@@ -15,7 +15,7 @@
     "国内色情/弹窗广告域",
     "hosts 补充源"
   ],
-  "added": 3,
-  "removed": 0,
-  "prev_version": "2026.12.24.1"
+  "added": 19,
+  "removed": 91,
+  "prev_version": "2026.12.24.2"
 }

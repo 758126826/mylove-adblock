@@ -1,11 +1,11 @@
 {
   "name": "My Love 去广告规则",
-  "version": "2026.12.24.2",
-  "updated": 1798092159,
-  "expires": 1801980159,
+  "version": "2026.12.30.1",
+  "updated": 1798598628,
+  "expires": 1802486628,
   "rules_file": "rules.txt.gz",
-  "sha256": "dc43e11b340d7f602caaecb9eb5152faa06cd04f8d04707509bf9fc3aee29542",
-  "black": 437066,
+  "sha256": "e8f8a3c6e07d152bcd328b053184e6f44fc2c126da46107505f1a9d91d5ba516",
+  "black": 446048,
   "white": 260,
   "sources": [
     "去广告 hosts 种子 13211 条",
@@ -19,7 +19,7 @@
     "国内广告SDK精选与预测扩展",
     "hosts 补充源"
   ],
-  "added": 2,
-  "removed": 0,
-  "prev_version": "2026.12.24.1"
+  "added": 9615,
+  "removed": 633,
+  "prev_version": "2026.12.24.2"
 }
